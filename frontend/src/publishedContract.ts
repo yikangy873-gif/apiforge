@@ -1,7 +1,7 @@
-import type { ParamRow, ScriptTestResult } from './types'
+import type { ParamRow, ScriptTestResult, FlowFields } from './types'
 import { extractPlaceholderName, readResultCodes, responseTemplateError } from './open/call'
 
-export interface PublishedContract {
+export interface PublishedContract extends FlowFields {
   revisionId: string
   method: 'GET' | 'POST'
   path: string
@@ -60,6 +60,7 @@ export function requestExample(contract: PublishedContract): string {
 
 /** Mirrors ResponseRenderer shape/template rules with clearly marked symbolic row values. */
 export function responseStructureExample(contract: PublishedContract): string {
+  if (contract.mode === 'workflow') return '流程响应映射（ref 为数据路径；实际响应见测试预览）\n' + JSON.stringify(contract.responseMapping ?? {}, null, 2)
   const row = { '<列名>': '<值；类型以实际执行结果为准>' }
   const shape = contract.responseShape ?? 'rows'
   let body: unknown = shape === 'object' ? row : shape === 'array' ? [row] : { rows: [row] }

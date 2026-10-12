@@ -31,13 +31,14 @@ public final class ContractServer {
         return bound;
     }
 
-    public void stop() { if (server != null) server.stop(0); }
+    public void stop() { if (server != null) server.stop(0); platform.close(); }
 
     private void handle(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         String path = exchange.getRequestURI().getPath();
         String query = exchange.getRequestURI().getRawQuery();
         String requestId = resolveRequestId(exchange);
+        exchange.setAttribute("lingye.requestId",requestId);
         try {
             if ("DELETE".equals(method) && (path.matches("/api/apps/[^/]+") || path.matches("/api/apps/[^/]+/endpoints/[^/]+"))) {
                 route(method, path, query, "", exchange);
@@ -90,9 +91,21 @@ public final class ContractServer {
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+")) return platform.getApp(seg(path, 3));
         if ("PUT".equals(method) && path.matches("/api/apps/[^/]+")) return platform.updateApp(seg(path, 3), body);
         if ("DELETE".equals(method) && path.matches("/api/apps/[^/]+")) { platform.deleteApp(seg(path, 3)); return null; }
+        if(path.matches("/api/apps/[^/]+/sql-assets")) {
+            if("GET".equals(method))return platform.listSqlAssets(seg(path,3));
+            if("POST".equals(method))return platform.createSqlAsset(seg(path,3),body);
+        }
+        if(path.matches("/api/apps/[^/]+/sql-assets/[^/]+")) {
+            if("GET".equals(method))return platform.getSqlAsset(seg(path,3),seg(path,5));
+            if("PUT".equals(method))return platform.updateSqlAsset(seg(path,3),seg(path,5),body);
+            if("DELETE".equals(method)){platform.deleteSqlAsset(seg(path,3),seg(path,5));return Map.of("deleted",true);}
+        }
+        if("GET".equals(method)&&path.matches("/api/apps/[^/]+/sql-assets/[^/]+/revisions"))return platform.sqlAssetRevisions(seg(path,3),seg(path,5));
+        if("GET".equals(method)&&path.matches("/api/apps/[^/]+/sql-assets/[^/]+/references"))return platform.sqlAssetReferences(seg(path,3),seg(path,5));
+        if("POST".equals(method)&&path.matches("/api/apps/[^/]+/sql-assets/[^/]+/test"))return platform.testSqlAsset(seg(path,3),seg(path,5),body);
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints")) return platform.listEndpoints(seg(path, 3));
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints")) return platform.createEndpoint(seg(path, 3), body);
-        if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/test")) return platform.testEndpoint(seg(path, 3), seg(path, 5), body);
+        if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/test")) return platform.testEndpoint(seg(path, 3), seg(path, 5), body,(String)exchange.getAttribute("lingye.requestId"));
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/publish")) return platform.publish(seg(path, 3), seg(path, 5));
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/offline")) return platform.offline(seg(path, 3), seg(path, 5));
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/rollback")) return platform.rollback(seg(path, 3), seg(path, 5), body);
@@ -113,7 +126,8 @@ public final class ContractServer {
         if ("PUT".equals(method) && path.matches("/api/datasources/[^/]+")) return platform.updateSource(seg(path, 3), body);
         if ("DELETE".equals(method) && path.matches("/api/datasources/[^/]+")) return platform.deleteSource(seg(path, 3), query != null && query.contains("force=true"));
         if (path.startsWith("/api/open/") && ("POST".equals(method) || "GET".equals(method))) {
-            return platform.openInvoke(method, path.substring("/api/open/".length()), body, clientAddress(exchange), query);
+            Map<String,Object> headers=new java.util.LinkedHashMap<>();exchange.getRequestHeaders().forEach((k,v)->headers.put(k.toLowerCase(java.util.Locale.ROOT),v.isEmpty()?"":v.getFirst()));
+            return platform.openInvoke(method, path.substring("/api/open/".length()), body, clientAddress(exchange), query,headers,(String)exchange.getAttribute("lingye.requestId"));
         }
         throw RuleException.bad("没有这个接口");
     }

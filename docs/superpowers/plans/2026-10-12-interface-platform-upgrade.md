@@ -201,10 +201,10 @@ batch.index       当前批量项序号
 
 ### 阶段 A 运行底座与兼容基线
 
-- [ ] A1 固化现有 GET/POST、默认值、数组/JSON、空结果、RETURNING、发布快照、保存冲突与历史恢复的契约样例。复用现有测试并补迁移前后响应对照。
-- [ ] A2 通过仓储边界接通 PostgreSQL 元库；发布记录、修订及路由在同一事务变更，读取不再依赖进程内文件副本。完善数据源修订引用。
-- [ ] A3 将主执行链路接入现有 Hikari 池，覆盖连接获取超时、归还连接时的事务/会话状态清理、修订更新后旧池排空。
-- [ ] A4 改造迁移器，建立独立目标库预演、幂等导入、差异报告与回切步骤。
+- [x] A1 固化现有 GET/POST、默认值、数组/JSON、空结果、RETURNING、发布快照、保存冲突与历史恢复的契约样例。复用现有测试并补迁移前后响应对照。
+- [x] A2 通过仓储边界接通 PostgreSQL 元库；发布记录、修订及路由在同一事务变更，读取不再依赖进程内文件副本。完善数据源修订引用。
+- [x] A3 将主执行链路接入现有 Hikari 池，覆盖连接获取超时、归还连接时的事务/会话状态清理、修订更新后旧池排空。
+- [x] A4 改造迁移器，建立独立目标库预演、幂等导入、差异报告与回切步骤。
 
 文件边界：`Platform.java`、`PlatformConfiguration.java`、`BusinessPoolConfiguration.java`、`HikariBusinessDataSourcePool.java`、`CatalogMigrator.java`、新增 catalog 仓储及 `V2__catalog_runtime.sql`。
 
@@ -214,10 +214,10 @@ batch.index       当前批量项序号
 
 ### 阶段 B 同库配置能力 最小产品闭环
 
-- [ ] B1 增加应用内 SQL 资产、不可变版本和引用管理；支持内嵌脚本升级为资产的新草稿，删除已引用修订时阻止操作。
-- [ ] B2 增加上下文、路径映射、命名 SQL 步骤、条件和断言；抽取语句执行与调用级事务管理，第一版全部步骤绑定一个数据源。
-- [ ] B3 增加多结果响应映射、类型保留和提交前响应校验；将完整步骤依赖纳入配置指纹与发布快照。
-- [ ] B4 完成 SQL 库、步骤列表、映射编辑和逐步测试结果的前端闭环。
+- [x] B1 增加应用内 SQL 资产、不可变版本和引用管理；支持内嵌脚本升级为资产的新草稿，删除已引用修订时阻止操作。
+- [x] B2 增加上下文、路径映射、命名 SQL 步骤、条件和断言；抽取语句执行与调用级事务管理，第一版全部步骤绑定一个数据源。
+- [x] B3 增加多结果响应映射、类型保留和提交前响应校验；将完整步骤依赖纳入配置指纹与发布快照。
+- [x] B4 完成 SQL 库、步骤列表、映射编辑和逐步测试结果的前端闭环。
 
 文件边界：新增 sqlasset/workflow/response/release 包；修改 `ScriptExecutor.java`、`SqlSession.java`、`JdbcSqlSession.java`、`ParamBinder.java`、`Platform.java`；新增 `V3__sql_assets_and_workflows.sql`；新增 `SqlAssetsView.vue`、`WorkflowPanel.vue`、`BindingPanel.vue`、`ResponseMappingPanel.vue`。
 
@@ -317,3 +317,6 @@ npm run build
 | 迁移工具需要改造 | 灵页 `migrate/CatalogMigrator.java` 的 clearMeta、buildSnapshot；`V1__lingye_meta_schema.sql` |
 
 建议批准的首轮范围为阶段 A 与 B，并用一个包含条件判断、前后步骤传参和组合响应的真实接口作为端到端验收样例。批量和完整治理按阶段 C 推进；对外开放之前完成权限门槛。跨库写、XML、旧协议导入和多实例缓存分别按实际调用方需求立项。
+
+
+2026-10-12：阶段 A、B 已完成本机实施与验收，见 [实施记录](../../改造/2026-10-12-阶段AB实施.md)。阶段 C、D 保持待办。

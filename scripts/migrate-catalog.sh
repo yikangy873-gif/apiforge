@@ -2,6 +2,7 @@
 # JSON → lingye_meta 迁移。口令仅环境变量，不打印。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/scripts/runtime.sh"
 SERVER="$ROOT/server"
 RUN_DIR="$ROOT/scripts/run"
 mkdir -p "$RUN_DIR" "$ROOT/docs/改造/reports"
@@ -10,7 +11,8 @@ export LINGYE_DATA="${LINGYE_DATA:-$ROOT/data}"
 export LINGYE_META_URL="${LINGYE_META_URL:-jdbc:postgresql://127.0.0.1:16332/lingye_meta}"
 export LINGYE_META_USER="${LINGYE_META_USER:-lingye}"
 
-MVN="${MVN:-/home/box/.m2/wrapper/dists/apache-maven-3.9.9/3477a4f1/bin/mvn}"
+lingye_maven
+JAVA_BIN="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 cd "$SERVER"
 "$MVN" -q -DskipTests compile
 "$MVN" -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
@@ -20,7 +22,7 @@ CP="target/classes:$(cat "$RUN_DIR/migrate-cp.txt")"
 if [[ -z "${LINGYE_META_PASSWORD:-}" ]]; then
   PASS_FILE="$RUN_DIR/meta.pass"
   umask 077
-  java -cp "$CP" com.lingye.server.bootstrap.MetaPasswordExporter "$LINGYE_DATA" "$PASS_FILE"
+  "$JAVA_BIN" -cp "$CP" com.lingye.server.bootstrap.MetaPasswordExporter "$LINGYE_DATA" "$PASS_FILE"
   export LINGYE_META_PASSWORD="$(cat "$PASS_FILE")"
   rm -f "$PASS_FILE"
 fi
@@ -35,4 +37,4 @@ elif [[ "$MODE" != "apply" ]]; then
   exit 2
 fi
 
-java -cp "$CP" com.lingye.server.migrate.CatalogMigrator "${ARGS[@]}"
+"$JAVA_BIN" -cp "$CP" com.lingye.server.migrate.CatalogMigrator "${ARGS[@]}"

@@ -12,6 +12,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class HikariBusinessDataSourcePool implements BusinessDataSourcePool {
     private final String key;
     private final HikariDataSource ds;
+    private int borrowers;
+    private boolean retired;
 
     public HikariBusinessDataSourcePool(String key, PoolConfig config) {
         this.key = key;
@@ -36,7 +38,22 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
 
     @Override
     public Connection borrow() throws SQLException {
-        return ds.getConnection();
+        synchronized (this) {
+            if (retired) throw new SQLException("连接池已退役");
+            borrowers++;
+        }
+        try {
+            Connection connection = ds.getConnection();
+            java.util.concurrent.atomic.AtomicBoolean returned = new java.util.concurrent.atomic.AtomicBoolean();
+            return (Connection) java.lang.reflect.Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[]{Connection.class}, (proxy, method, args) -> {
+                if (method.getName().equals("close")) {
+                    if (returned.compareAndSet(false, true)) try { connection.close(); } finally { returned(); }
+                    return null;
+                }
+                try { return method.invoke(connection, args); }
+                catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+            });
+        } catch (SQLException | RuntimeException e) { returned(); throw e; }
     }
 
     @Override
@@ -48,8 +65,14 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
     }
 
     @Override
-    public void close() {
-        ds.close();
+    public synchronized void close() {
+        retired = true;
+        if (borrowers == 0) ds.close();
+    }
+
+    private synchronized void returned() {
+        borrowers--;
+        if (retired && borrowers == 0) ds.close();
     }
 
     public static final class SimpleRegistry implements Registry {
@@ -70,6 +93,13 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
             BusinessDataSourcePool removed = pools.remove(key);
             if (removed != null) {
                 removed.close();
+            }
+        }
+
+        /** Retire unreferenced pools; in-flight borrowers close the pool when the final lease returns. */
+        public void retainKeys(java.util.Set<String> liveKeys) {
+            for (var entry : pools.entrySet()) {
+                if (!liveKeys.contains(entry.getKey()) && pools.remove(entry.getKey(), entry.getValue())) entry.getValue().close();
             }
         }
 

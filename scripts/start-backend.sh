@@ -30,7 +30,7 @@ LOG="${LINGYE_BACKEND_LOG:-/tmp/lingye-${LINGYE_PORT}.log}"
 PID_FILE="$RUN_DIR/backend.pid"
 
 JAVA_BIN="${JAVA_HOME:+$JAVA_HOME/bin/}java"
-nohup "$JAVA_BIN" -cp "$CP" com.lingye.server.Main >"$LOG" 2>&1 &
+nohup bash "$ROOT/scripts/run-backend.sh" >"$LOG" 2>&1 &
 echo $! >"$PID_FILE"
 for ((i=0; i<30; i++)); do
   if ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then

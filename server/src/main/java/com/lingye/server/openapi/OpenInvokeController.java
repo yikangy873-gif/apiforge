@@ -36,7 +36,8 @@ public class OpenInvokeController {
         String query = request.getQueryString();
         String requestId = RequestIdFilter.current(request);
         try {
-            Object result = platform.openInvoke(request.getMethod(), suffix, payload, request.getRemoteAddr(), query);
+            Map<String,Object> headers=new LinkedHashMap<>();java.util.Collections.list(request.getHeaderNames()).forEach(k->headers.put(k.toLowerCase(java.util.Locale.ROOT),request.getHeader(k)));
+            Object result = platform.openInvoke(request.getMethod(), suffix, payload, request.getRemoteAddr(), query,headers,requestId);
             return ResponseEntity.ok(result);
         } catch (RuleException e) {
             RuleException err = e.errorId == null ? e.withErrorId() : e;
@@ -50,6 +51,7 @@ public class OpenInvokeController {
 
     private static Map<String, Object> mapish(RuleException e, String requestId) {
         LinkedHashMap<String, Object> body = new LinkedHashMap<>();
+        body.put("code", e.resolvedCode());
         body.put("message", e.getMessage());
         if (e.field != null) body.put("field", e.field);
         if (e.errorId != null) body.put("errorId", e.errorId);

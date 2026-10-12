@@ -62,7 +62,28 @@ export interface EndpointSummary {
   rowVersion?: number
 }
 
-export interface Endpoint {
+export interface WorkflowStep {
+  name: string
+  type: 'sql' | 'assert'
+  sql?: string
+  sqlAssetCode?: string
+  sqlRevision?: number
+  datasourceId?: string
+  params?: ParamRow[]
+  bindings?: Record<string, unknown>
+  output?: 'one' | 'many' | 'none'
+  condition?: unknown
+  errorCode?: string
+  errorMessage?: string
+}
+export interface WorkflowConfig { schemaVersion?: number; steps: WorkflowStep[]; allowedHeaders?: string[] }
+export interface FlowFields { mode?: 'script' | 'workflow'; workflow?: WorkflowConfig; responseMapping?: unknown }
+export interface SqlAssetRevision { revision: number; datasourceId: string; sql: string; params: ParamRow[]; createdAt: string }
+export interface SqlAsset { id: string; appId: string; code: string; name: string; rowVersion: number; latestRevision: number; revisions: SqlAssetRevision[]; createdAt: string; updatedAt: string }
+export interface SqlAssetInput { code: string; name: string; datasourceId: string; sql: string; params: ParamRow[]; rowVersion?: number }
+export interface SqlAssetReference { kind?: 'draft' | 'published' | 'history'; endpointId: string; endpointName?: string; name?: string; revisionId?: string; stepName?: string; published?: boolean }
+
+export interface Endpoint extends FlowFields {
   publishedContract?: PublishedContract | null
   id: string
   appId: string
@@ -113,7 +134,7 @@ export interface Endpoint {
   updatedAt: string
 }
 
-export interface EndpointInput {
+export interface EndpointInput extends FlowFields {
   name: string
   path: string
   method: HttpMethod
@@ -225,6 +246,9 @@ export type LimitExceeded = 'timeout' | 'maxReturnRows' | 'maxAffectedRows'
 export type TransactionStatus = 'not_started' | 'committed' | 'rolled_back' | 'unknown'
 
 export interface RealScriptTest {
+  workflowSteps?: { name: string; status: string; durationMs?: number; affectedRows?: number; data?: unknown; error?: string }[]
+  failedStep?: string
+
   field?: string
   unreachable: false
   /** 契约要求测试不提交。页面原样使用后端返回值，不改写成 false。 */
@@ -276,7 +300,9 @@ export interface SqlAnalysis {
   status: 'valid' | 'invalid' | 'unverified'
 }
 
-export interface ScriptTestRequest {
+export interface ScriptTestRequest extends FlowFields {
+  headers?: Record<string, string>
+  query?: Record<string, unknown>
   draft?: boolean
   revisionId?: string
   responseEncoding?: 'legacy' | 'structured'

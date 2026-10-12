@@ -38,7 +38,7 @@ public final class JdbcSqlSession implements SqlSession {
             try (Statement statement = connection.createStatement()) {
                 if (schema != null && !schema.isBlank()) {
                     if (!schema.matches("[A-Za-z_][A-Za-z0-9_]*")) throw RuleException.bad("Schema 不合法");
-                    statement.execute("SET search_path TO \"" + schema + "\"");
+                    statement.execute("SET LOCAL search_path TO \"" + schema + "\"");
                 }
                 statement.execute("SET LOCAL statement_timeout = '" + (timeoutSeconds * 1000L) + "ms'");
             }

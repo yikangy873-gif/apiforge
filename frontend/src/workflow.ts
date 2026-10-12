@@ -54,7 +54,7 @@ export async function saveThenTest<S, R>(input: EndpointInput, payload: unknown,
   return test(saved, snapshot, payloadSnapshot)
 }
 export function testRequest(input: EndpointInput, payload: unknown): ScriptTestRequest {
-  return { method: input.method, datasourceId: input.datasourceId ?? '', sql: input.sql,
+  return { mode: input.mode, workflow: input.workflow, responseMapping: input.responseMapping, method: input.method, datasourceId: input.datasourceId ?? '', sql: input.sql,
     params: input.params.map(row => ({ ...row })), payload, timeoutSec: input.timeoutSec,
     maxReturnRows: input.maxReturnRows, maxAffectedRows: input.maxAffectedRows,
     responseEncoding: input.responseEncoding, responseShape: input.responseShape, responseTemplate: input.responseTemplate,

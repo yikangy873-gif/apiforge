@@ -1,6 +1,8 @@
 package com.lingye.server.contract;
 
 import com.lingye.server.RuleException;
+import com.lingye.server.workflow.WorkflowEngine;
+import com.lingye.server.sqlasset.SqlAssetLibrary;
 import com.lingye.server.datasource.AuditLog;
 import com.lingye.server.engine.ParamBinder;
 import com.lingye.server.engine.TransactionStatus;
@@ -42,12 +44,16 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * 页面实际调用的目录。连接口令只进密文，任何查询视图都不带 password。
  */
-public final class Platform {
+public final class Platform implements AutoCloseable {
     private static final ZoneId TAIPEI = ZoneId.of("Asia/Taipei");
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
     private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{N}_\\-]{1,40}");
     private static final Pattern PATH = Pattern.compile("/[A-Za-z0-9/_\\-]{0,120}");
 
+    private final com.lingye.server.store.CatalogRepository repository;
+    private com.lingye.server.store.CatalogRepository.Session catalogSession;
+    private ObjectNode catalogExtras;
+    private final com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry pools = new com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry();
     private final Path file;
     private final SecretBox secrets;
     private final AuditLog audit;
@@ -66,8 +72,14 @@ public final class Platform {
     private final int callLogMax;
     private final List<Map<String, Object>> openCalls = new ArrayList<>();
     private int listenPort = 18080;
+    private Platform callOwner;
 
     public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions) {
+        this(dataDir, connections, versions, sessions, null);
+    }
+
+    public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions, com.lingye.server.store.CatalogRepository repository) {
+        this.repository = repository;
         try {
             Files.createDirectories(dataDir);
             this.dataDir = dataDir;
@@ -79,8 +91,9 @@ public final class Platform {
             this.audit = new AuditLog();
             this.connections = connections;
             this.versions = versions;
-            this.sessions = sessions;
-            load();
+            this.sessions = sessions == null ? this::openPooled : sessions;
+            if (repository == null) load();
+            else try (var transaction = repository.begin()) { loadRoot(transaction.read()); transaction.commit(); }
             loadCalls();
         } catch (RuleException e) {
             throw e;
@@ -90,8 +103,61 @@ public final class Platform {
     }
 
     public static Platform open(Path dataDir) {
-        VersionRegistry versions = new VersionRegistry(dataDir.resolve("tested-versions.json"));
-        return new Platform(dataDir, new PgConnectionTester(), versions, Platform::openJdbc);
+        if ("postgres".equalsIgnoreCase(System.getenv("LINGYE_CATALOG_MODE"))) {
+            return openPostgres(dataDir, requiredEnv("LINGYE_META_URL"), requiredEnv("LINGYE_META_USER"), requiredEnv("LINGYE_META_PASSWORD"));
+        }
+        return new Platform(dataDir, new PgConnectionTester(), new VersionRegistry(dataDir.resolve("tested-versions.json")), null);
+    }
+
+    private static String requiredEnv(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) throw new IllegalStateException("缺少环境变量 " + name);
+        return value;
+    }
+
+    public static Platform openPostgres(Path dataDir, String url, String user, String password) {
+        return new Platform(dataDir, new PgConnectionTester(), new VersionRegistry(dataDir.resolve("tested-versions.json")), null,
+                new com.lingye.server.store.PostgresCatalogRepository(url, user, password));
+    }
+
+    @Override public void close() { pools.closeAll(); }
+
+    private <T> T catalogOperation(java.util.function.Supplier<T> action) {
+        if (repository == null) return action.get();
+        synchronized (this) {
+        if (catalogSession != null) return action.get();
+        try (var transaction = repository.begin()) {
+            catalogSession = transaction;
+            loadRoot(transaction.read());
+            T result = action.get();
+            transaction.commit();
+            return result;
+        } catch (RuntimeException e) { throw e; }
+        catch (Exception e) { throw new IllegalStateException("无法读取元库", e); }
+        finally { catalogSession = null; }
+        }
+    }
+
+    /** Business execution uses a detached request snapshot; no metadata lock is held while SQL runs. */
+    private <T> T executionOperation(java.util.function.Function<Platform,T> action) {
+        if (repository == null) return action.apply(this);
+        Platform request = new Platform(dataDir, connections, versions, sessions, repository);
+        request.listenPort = listenPort;
+        request.callOwner = callOwner == null ? this : callOwner;
+        return action.apply(request);
+    }
+
+    private SqlSession openPooled(Source source, SecretBox secrets, int timeoutSec) {
+        String password = secrets.decrypt(source.passwordCipher);
+        try {
+            PgConnections.requireSafe(source.host, source.port, source.database, source.schema, source.username);
+            var config = new com.lingye.server.datasource.BusinessDataSourcePool.PoolConfig(
+                PgConnections.jdbcUrl(source.host, source.port, source.database, parseOptions(source.options)),
+                source.username, password, source.schema, 8, 0, Math.min(5000L, timeoutSec * 1000L));
+            return new JdbcSqlSession(pools.getOrCreate(source.id + "@" + source.configVersion, config).borrow(), source.schema);
+        } catch (Exception e) {
+            throw RuleException.coded(503, "数据库连接失败：" + PgConnections.redact(e.getMessage(), password));
+        }
     }
 
     /** 实际监听端口，供 callUrl 使用；ContractServer.start 绑定后写入。 */
@@ -149,6 +215,10 @@ public final class Platform {
     }
 
     private synchronized void recordOpenCall(App app, Endpoint endpoint, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId) {
+        if (callOwner != null) {
+            callOwner.recordOpenCall(app, endpoint, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId);
+            return;
+        }
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", id());
         row.put("at", now());
@@ -173,7 +243,7 @@ public final class Platform {
         saveCalls();
     }
 
-    public Map<String, Object> listCalls(String appId, String endpointId, int limit, int offset) {
+    private Map<String, Object> listCallsLocal(String appId, String endpointId, int limit, int offset) {
         requireEndpoint(appId, endpointId);
         int safeLimit = limit < 1 ? 50 : Math.min(limit, 200);
         int safeOffset = Math.max(0, offset);
@@ -239,10 +309,10 @@ public final class Platform {
         }
     }
 
-    public List<Map<String, Object>> listApps() { return apps.stream().map(this::appView).toList(); }
-    public Map<String, Object> getApp(String id) { return appView(requireApp(id)); }
+    private List<Map<String, Object>> listAppsLocal() { return apps.stream().map(this::appView).toList(); }
+    private Map<String, Object> getAppLocal(String id) { return appView(requireApp(id)); }
 
-    public Map<String, Object> createApp(JsonNode body) {
+    private Map<String, Object> createAppLocal(JsonNode body) {
         String name = requiredName(body, "应用名称");
         String code = requiredCode(body, null);
         App app = new App(id(), name, code, now());
@@ -252,7 +322,7 @@ public final class Platform {
         return appView(app);
     }
 
-    public Map<String, Object> updateApp(String id, JsonNode body) {
+    private Map<String, Object> updateAppLocal(String id, JsonNode body) {
         App app = requireApp(id);
         app.name = requiredName(body, "应用名称");
         app.code = requiredCode(body, id);
@@ -262,19 +332,20 @@ public final class Platform {
         return appView(app);
     }
 
-    public synchronized void deleteApp(String id) {
+    private synchronized void deleteAppLocal(String id) {
         App app = requireApp(id);
         endpoints.removeIf(endpoint -> endpoint.appId.equals(id));
+        ArrayNode assets=sqlAssets(); for(int i=assets.size()-1;i>=0;i--)if(assets.get(i).path("appId").asString().equals(id))assets.remove(i);
         apps.remove(app);
         note("app.delete", app.name, "deleted");
         save();
     }
 
-    public List<Map<String, Object>> listSources() { return sources.stream().map(this::sourceView).toList(); }
-    public Map<String, Object> getSource(String id) { return sourceView(requireSource(id)); }
-    public List<Map<String, Object>> references(String id) { return referenceViews(requireSource(id)); }
+    private List<Map<String, Object>> listSourcesLocal() { return sources.stream().map(this::sourceView).toList(); }
+    private Map<String, Object> getSourceLocal(String id) { return sourceView(requireSource(id)); }
+    private List<Map<String, Object>> referencesLocal(String id) { return referenceViews(requireSource(id)); }
 
-    public Map<String, Object> testConnection(JsonNode body) {
+    private Map<String, Object> testConnectionLocal(JsonNode body) {
         String existingId = body.path("id").asString("").trim();
         Draft draft;
         synchronized (this) { draft = draft(body, existingId.isBlank() ? null : requireSource(existingId)); }
@@ -291,7 +362,7 @@ public final class Platform {
         return Map.of("ok", true);
     }
 
-    public synchronized Map<String, Object> createSource(JsonNode body) {
+    private synchronized Map<String, Object> createSourceLocal(JsonNode body) {
         Draft draft = draft(body, null);
         Source source = new Source(id(), draft, now());
         source.passwordCipher = secrets.encrypt(draft.password);
@@ -302,7 +373,7 @@ public final class Platform {
         return sourceView(source);
     }
 
-    public synchronized Map<String, Object> updateSource(String id, JsonNode body) {
+    private synchronized Map<String, Object> updateSourceLocal(String id, JsonNode body) {
         Source source = requireSource(id);
         Draft draft = draft(body, source);
         boolean materialChanged = changed(source, draft);
@@ -344,7 +415,7 @@ public final class Platform {
      * 兼容旧前端「输入即 invalidate」。S02：不再改生效连接状态；线上继续用已保存配置。
      * 显式作废生效证明请调 {@link #invalidateActive(String)}。
      */
-    public Map<String, Object> invalidate(String id) {
+    private Map<String, Object> invalidateLocal(String id) {
         Source source = requireSource(id);
         note("datasource.invalidate", source.name, "ignored-active-preserved");
         Map<String, Object> view = sourceView(source);
@@ -354,7 +425,7 @@ public final class Platform {
     }
 
     /** 显式作废生效连接证明（保存新配置或运维操作）。 */
-    public synchronized Map<String, Object> invalidateActive(String id) {
+    private synchronized Map<String, Object> invalidateActiveLocal(String id) {
         Source source = requireSource(id);
         source.configVersion++;
         source.forceStale = true;
@@ -371,9 +442,11 @@ public final class Platform {
         return source.status;
     }
 
-    public synchronized Map<String, Object> deleteSource(String id, boolean force) {
+    private synchronized Map<String, Object> deleteSourceLocal(String id, boolean force) {
         Source source = requireSource(id);
         List<Map<String, Object>> refs = referenceViews(source);
+        if(refs.stream().anyMatch(ref->"sqlAsset".equals(ref.get("kind"))||"workflow".equals(ref.get("mode"))))
+            throw RuleException.conflict("SQL 资产或流程修订仍引用此数据源",Map.of("deleted",false,"references",refs));
         if (!refs.isEmpty() && !force) throw RuleException.conflict("还有接口在用这个数据源", Map.of("deleted", false, "references", refs));
         if (force) {
             for (Endpoint endpoint : endpoints) {
@@ -393,14 +466,14 @@ public final class Platform {
         return Map.of("deleted", true, "references", refs);
     }
 
-    public List<Map<String, Object>> listEndpoints(String appId) {
+    private List<Map<String, Object>> listEndpointsLocal(String appId) {
         requireApp(appId);
         return endpoints.stream().filter(endpoint -> endpoint.appId.equals(appId)).map(this::endpointSummary).toList();
     }
 
-    public Map<String, Object> getEndpoint(String appId, String id) { return endpointView(requireEndpoint(appId, id)); }
+    private Map<String, Object> getEndpointLocal(String appId, String id) { return endpointView(requireEndpoint(appId, id)); }
 
-    public synchronized Map<String, Object> createEndpoint(String appId, JsonNode body) {
+    private synchronized Map<String, Object> createEndpointLocal(String appId, JsonNode body) {
         requireApp(appId);
         Endpoint endpoint = endpointFrom(appId, id(), body, null);
         endpoint.revisionId = id();
@@ -410,7 +483,7 @@ public final class Platform {
         return endpointView(endpoint);
     }
 
-    public synchronized Map<String, Object> updateEndpoint(String appId, String id, JsonNode body) {
+    private synchronized Map<String, Object> updateEndpointLocal(String appId, String id, JsonNode body) {
         Endpoint current = requireEndpoint(appId, id);
         Long expectedVersion = readOptionalRowVersion(body);
         if (expectedVersion != null && expectedVersion.longValue() != current.rowVersion) {
@@ -455,7 +528,7 @@ public final class Platform {
         return view;
     }
 
-    public synchronized void deleteEndpoint(String appId, String id) {
+    private synchronized void deleteEndpointLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
         endpoints.remove(endpoint);
         note("endpoint.delete", endpoint.name, "deleted");
@@ -475,8 +548,10 @@ public final class Platform {
         return result;
     }
 
-    public Map<String, Object> testEndpoint(String appId, String id, JsonNode body) {
+    private Map<String,Object> testEndpointLocal(String appId,String id,JsonNode body) {return testEndpointLocal(appId,id,body,null);}
+    private Map<String, Object> testEndpointLocal(String appId, String id, JsonNode body,String requestId) {
         Endpoint endpoint = testConfiguration(appId, id);
+        if("workflow".equals(text(body,"mode",endpoint.mode))) return testWorkflow(appId,id,body,endpoint,requestId);
         String sql = text(body, "sql", endpoint.sql);
         String method = text(body, "method", endpoint.method).toUpperCase();
         List<Param> params = body.path("params").isArray() ? params(body.path("params")) : endpoint.params;
@@ -502,6 +577,8 @@ public final class Platform {
         // 试跑只用请求里的临时配置；绝不改已保存的 sql/params/method/limits/datasourceId/published。
         // 仅当试跑指纹与已保存版本一致时，才把 testStatus 等写回已保存版本（发布门禁只认已保存版本）。
         long testedSourceVersion = sourceVersion;
+        final Map<String, Object> completed = result;
+        return catalogOperation(() -> {
         synchronized (this) {
         String draftStamp = configStamp(method, endpoint.path, sql, timeout, maxReturn, maxAffected, endpoint.jsonExample, datasourceId, params) + "\n" + response;
         Endpoint current = requireEndpoint(appId, id);
@@ -513,33 +590,34 @@ public final class Platform {
                 && (!body.has("revisionId") || Objects.equals(body.path("revisionId").asString(), endpoint.revisionId))
                 && (!body.has("path") || Objects.equals(body.path("path").asString(), endpoint.path))
                 && (!body.has("jsonExample") || Objects.equals(body.path("jsonExample").asString(), endpoint.jsonExample));
-        result.put("draft", !matchesSaved);
-        result.put("revisionId", endpoint.revisionId);
+        completed.put("draft", !matchesSaved);
+        completed.put("revisionId", endpoint.revisionId);
         if (matchesSaved) {
-            current.testStatus = String.valueOf(result.get("outcome"));
-            current.testedAt = String.valueOf(result.get("testedAt"));
+            current.testStatus = String.valueOf(completed.get("outcome"));
+            current.testedAt = String.valueOf(completed.get("testedAt"));
             current.testedRevisionId = current.revisionId;
-            current.testedSourceVersion = sourceVersion;
+            current.testedSourceVersion = testedSourceVersion;
             // testedStamp = 配置指纹/修订 ID，禁止再写时间（修 S03）
             current.testedStamp = current.revisionId;
-            current.outputFields = "passed".equals(result.get("outcome")) ? strings(result.get("outputFields")) : List.of();
-            Map<String, Object> summary = new LinkedHashMap<>(result);
+            current.outputFields = "passed".equals(completed.get("outcome")) ? strings(completed.get("outputFields")) : List.of();
+            Map<String, Object> summary = new LinkedHashMap<>(completed);
             summary.remove("result");
             summary.remove("responsePreview");
             current.lastTest = mapper.writeValueAsString(summary);
             current.updatedAt = now();
-            result.put("testedRevisionId", current.testedRevisionId);
+            completed.put("testedRevisionId", current.testedRevisionId);
             note("current.test", current.name, current.testStatus);
             save();
         } else {
-            result.put("testedRevisionId", null);
-            note("endpoint.test", endpoint.name, "draft:" + result.get("outcome"));
+            completed.put("testedRevisionId", null);
+            note("endpoint.test", endpoint.name, "draft:" + completed.get("outcome"));
         }
-        return result;
+        return completed;
         }
+        });
     }
 
-    public synchronized Map<String, Object> publish(String appId, String id) {
+    private synchronized Map<String, Object> publishLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
         String message;
         boolean ok = false;
@@ -595,7 +673,7 @@ public final class Platform {
     }
 
     /** 下线：移除生效路由/快照；草稿保留。在途已取快照的请求仍可跑完。 */
-    public synchronized Map<String, Object> offline(String appId, String id) {
+    private synchronized Map<String, Object> offlineLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
         boolean was = endpoint.published;
         clearPublished(endpoint);
@@ -614,7 +692,7 @@ public final class Platform {
      * 不改写历史快照，也不立刻切换线上；需再测再发。
      * 未传 revisionId 时：兼容旧行为——当前已测草稿重新 publish。
      */
-    public synchronized Map<String, Object> rollback(String appId, String id, JsonNode body) {
+    private synchronized Map<String, Object> rollbackLocal(String appId, String id, JsonNode body) {
         Endpoint endpoint = requireEndpoint(appId, id);
         String targetRev = body == null ? "" : body.path("revisionId").asString("").trim();
         if (targetRev.isEmpty() && body != null && body.has("releaseId")) {
@@ -646,7 +724,7 @@ public final class Platform {
     }
 
     /** 修订历史列表（含当前草稿与已归档快照）。 */
-    public List<Map<String, Object>> listRevisions(String appId, String id) {
+    private List<Map<String, Object>> listRevisionsLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
         List<Map<String, Object>> rows = new ArrayList<>();
         Set<String> seen = new java.util.HashSet<>();
@@ -665,18 +743,24 @@ public final class Platform {
     }
 
     /** 已发布接口的正式调用。请求体就是业务 JSON，不是测试用的 payload 包裹。成功才提交。外形只影响成功时的正文。 */
-    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body) {
-        return openInvoke(httpMethod, appCodeAndPath, body, null, null);
+    private Object openInvokeLocal(String httpMethod, String appCodeAndPath, JsonNode body) {
+        return openInvokeLocal(httpMethod, appCodeAndPath, body, null, null);
     }
 
-    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress) {
-        return openInvoke(httpMethod, appCodeAndPath, body, clientAddress, null);
+    private Object openInvokeLocal(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress) {
+        return openInvokeLocal(httpMethod, appCodeAndPath, body, clientAddress, null);
     }
 
     /**
      * @param queryString GET 时从 query 绑定同名参数（契约 03 §3）；POST 等仍用 body。
      */
-    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress, String queryString) {
+    private Object openInvokeLocal(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress, String queryString) {
+        return openInvokeLocal(httpMethod,appCodeAndPath,body,clientAddress,queryString,Map.of());
+    }
+    private Object openInvokeLocal(String httpMethod,String appCodeAndPath,JsonNode body,String clientAddress,String queryString,Map<String,Object> headers) {
+        return openInvokeLocal(httpMethod,appCodeAndPath,body,clientAddress,queryString,headers,null);
+    }
+    private Object openInvokeLocal(String httpMethod,String appCodeAndPath,JsonNode body,String clientAddress,String queryString,Map<String,Object> headers,String requestId) {
         long started = System.currentTimeMillis();
         App app = null;
         Endpoint endpoint = null;
@@ -704,9 +788,16 @@ public final class Platform {
             }
             if (!snap.method.equalsIgnoreCase(httpMethod)) throw RuleException.coded(400, "这个接口要用 " + snap.method + " 调用。");
             if (snap.datasourceId == null || snap.datasourceId.isBlank()) throw RuleException.coded(400, "请先选择数据源");
-            Source source = sourceSnapshot(snap.datasourceId);
+            Source source = snap.frozenSource != null ? sourceNode(snap.frozenSource) : sourceSnapshot(snap.datasourceId);
             // 正式调用用生效数据源配置（active）；草稿编辑不污染此处（S02）
             if (!"connected".equals(activeStatus(source))) throw RuleException.coded(503, "数据库不可用：数据源还没连接成功");
+            if("workflow".equals(snap.mode)) {
+                long deadline=System.nanoTime()+snap.timeoutSec*1_000_000_000L;
+                var result=WorkflowEngine.execute(snap.frozenWorkflow,new WorkflowEngine.Request(payload(body),rawQuery(queryString),headers,workflowContext(requestId,httpMethod,"/api/open/"+appCodeAndPath)),new ScriptExecutor.Limits(snap.timeoutSec,snap.maxReturnRows,snap.maxAffectedRows),sessions.open(source,secrets,snap.timeoutSec),true,snap.responseEncoding,deadline);
+                if(!result.ok())throw new RuleException("TIMEOUT".equals(result.code())?504:"unknown".equals(result.transactionStatus())?500:400,result.error(),result.failedStep(),null,"unknown".equals(result.transactionStatus())?"未知":null,null,result.code());
+                recordOpenCall(app,endpoint,clientAddress,Map.of(),"success","0000",200,System.currentTimeMillis()-started,null,null,null);
+                return result.body();
+            }
             Map<String, Object> payload;
             if ("GET".equalsIgnoreCase(httpMethod)) {
                 // GET：参数来自 query（忽略 body），按声明类型从字符串转换
@@ -722,7 +813,7 @@ public final class Platform {
                 ParameterPolicy.validate(snap.sql, snap.method, snap.params);
                 try (SqlSession session = sessions.open(source, secrets, snap.timeoutSec)) {
                     session.setResponseEncoding(snap.responseEncoding);
-                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true);
+                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> renderer.render(responseConfig(snap),ResultSelector.select(r).rows()));
                     if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) {
                         throw openFault(report);
                     }
@@ -817,11 +908,11 @@ public final class Platform {
         }
     }
 
-    public Object openFailure(String appCodeAndPath, String reason) {
+    private Object openFailureLocal(String appCodeAndPath, String reason) {
         return openFailure(appCodeAndPath, reason, null);
     }
 
-    public Object openFailure(String appCodeAndPath, String reason, String errorId) {
+    private Object openFailureLocal(String appCodeAndPath, String reason, String errorId) {
         Endpoint endpoint = publishedEndpoint(appCodeAndPath);
         if (endpoint == null || endpoint.publishedSnapshot == null) return null;
         ResponseRenderer.Config config = responseConfig(endpoint.publishedSnapshot);
@@ -869,6 +960,7 @@ public final class Platform {
     }
 
     private static void copyPublished(Endpoint from, Endpoint to) {
+        to.extensions = from.extensions;
         to.published = from.published;
         to.publishedAt = from.publishedAt;
         to.publishedStamp = from.publishedStamp;
@@ -917,6 +1009,7 @@ public final class Platform {
     /** 历史快照 → 新草稿；不改 published*；测试状态重置。 */
     private void applySnapshotAsNewDraft(Endpoint endpoint, PublishedSnapshot snap) {
         endpoint.name = endpoint.name; // 名称保留
+        endpoint.mode=snap.mode; endpoint.workflow=snap.workflow; endpoint.responseMapping=snap.responseMapping; endpoint.frozenWorkflow=snap.frozenWorkflow;
         endpoint.path = snap.path;
         endpoint.method = snap.method;
         endpoint.contentType = snap.contentType;
@@ -946,6 +1039,7 @@ public final class Platform {
     private Map<String, Object> revisionSummary(PublishedSnapshot snap, boolean published, boolean currentDraft) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("revisionId", snap.revisionId);
+        row.put("mode",snap.mode); row.put("workflow",snap.workflow); row.put("responseMapping",snap.responseMapping); row.put("frozenWorkflow",snap.frozenWorkflow);
         row.put("stamp", snap.stamp);
         row.put("method", snap.method);
         row.put("path", snap.path);
@@ -967,7 +1061,7 @@ public final class Platform {
     private PublishedSnapshot snapshotOf(Endpoint endpoint) { return snapshotOf(endpoint, configStamp(endpoint)); }
 
     private PublishedSnapshot snapshotOf(Endpoint endpoint, String stamp) {
-        return new PublishedSnapshot(
+        PublishedSnapshot snapshot = new PublishedSnapshot(
                 endpoint.revisionId,
                 stamp,
                 endpoint.method,
@@ -988,6 +1082,9 @@ public final class Platform {
                 endpoint.jsonExample == null ? "" : endpoint.jsonExample,
                 endpoint.responseEncoding
         );
+        snapshot.mode=endpoint.mode; snapshot.workflow=endpoint.workflow; snapshot.responseMapping=endpoint.responseMapping; snapshot.frozenWorkflow=endpoint.frozenWorkflow;
+        if (endpoint.datasourceId != null) snapshot.frozenSource = mapper.valueToTree(sourceSnapshot(endpoint.datasourceId));
+        return snapshot;
     }
 
     private static void requireReliableAffectedCount(ScriptPolicy.Prepared prepared) {
@@ -1011,7 +1108,7 @@ public final class Platform {
             Map<String, Object> values = ParamBinder.bind(params, payload);
             try (SqlSession session = sessions.open(source, secrets, timeout)) {
                 session.setResponseEncoding(response.responseEncoding());
-                ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false);
+                ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> renderer.render(response,ResultSelector.select(r).rows()));
                 Map<String, Object> result = toTestResponse(prepared, report);
                 Object previewBody;
                 int status;
@@ -1194,6 +1291,14 @@ public final class Platform {
         int maxAffected = number(body, "maxAffectedRows", current == null ? 1 : current.maxAffectedRows, 1, 100_000, "影响行数");
         String now = now();
         Endpoint endpoint = new Endpoint(id, appId, name, path, method, contentType, datasourceId, jsonExample, params, sql, timeout, maxReturn, maxAffected, now);
+        endpoint.mode=text(body,"mode",current==null?"script":current.mode);
+        if (!Set.of("script","workflow").contains(endpoint.mode)) throw RuleException.bad("mode 必须是 script 或 workflow");
+        endpoint.workflow=body.has("workflow")?body.get("workflow"):current==null?null:current.workflow;
+        endpoint.responseMapping=body.has("responseMapping")?body.get("responseMapping"):current==null?null:current.responseMapping;
+        if ("workflow".equals(endpoint.mode)) {
+            if(datasourceId==null)throw RuleException.bad("流程必须选择数据源");
+            endpoint.frozenWorkflow=WorkflowEngine.prepare(endpoint.workflow,endpoint.responseMapping,method,datasourceId,(code,rev)->SqlAssetLibrary.resolve(sqlAssets(),appId,code,rev));
+        }
         endpoint.responseEncoding = responseEncoding(body, current);
         endpoint.responseShape = responseShape(body, current);
         endpoint.responseTemplate = responseTemplate(body, current);
@@ -1369,11 +1474,31 @@ public final class Platform {
     private static boolean publishedConfigMatches(Endpoint endpoint) {
         PublishedSnapshot snap = endpoint.publishedSnapshot;
         return snap != null && configStamp(endpoint).equals(configStamp(snap.method, snap.path, snap.sql, snap.timeoutSec,
-                snap.maxReturnRows, snap.maxAffectedRows, snap.jsonExample, snap.datasourceId, snap.params) + "\n" + responseConfig(snap));
+                snap.maxReturnRows, snap.maxAffectedRows, snap.jsonExample, snap.datasourceId, snap.params) + "\n" + responseConfig(snap) + workflowStamp(snap.mode,snap.workflow,snap.responseMapping));
+    }
+
+    private static final ObjectMapper FINGERPRINT_JSON = new ObjectMapper();
+    private static String workflowStamp(String mode, JsonNode workflow, JsonNode mapping) {
+        return "script".equals(mode) ? "" : "\n" + mode + "\n" + canonicalWorkflow(workflow) + "\n" + canonicalWorkflow(mapping);
+    }
+    /** PostgreSQL JSONB reorders object keys; configuration identity must not depend on that order. */
+    private static JsonNode canonicalWorkflow(JsonNode value) {
+        if (value == null) return FINGERPRINT_JSON.nullNode();
+        if (value.isObject()) {
+            ObjectNode result = FINGERPRINT_JSON.createObjectNode();
+            value.properties().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> result.set(entry.getKey(), canonicalWorkflow(entry.getValue())));
+            return result;
+        }
+        if (value.isArray()) {
+            ArrayNode result = FINGERPRINT_JSON.createArrayNode();
+            for (JsonNode item : value) result.add(canonicalWorkflow(item));
+            return result;
+        }
+        return value;
     }
 
     private static String configStamp(Endpoint endpoint) {
-        return configStamp(endpoint.method, endpoint.path, endpoint.sql, endpoint.timeoutSec, endpoint.maxReturnRows, endpoint.maxAffectedRows, endpoint.jsonExample, endpoint.datasourceId, endpoint.params) + "\n" + responseConfig(endpoint);
+        return configStamp(endpoint.method, endpoint.path, endpoint.sql, endpoint.timeoutSec, endpoint.maxReturnRows, endpoint.maxAffectedRows, endpoint.jsonExample, endpoint.datasourceId, endpoint.params) + "\n" + responseConfig(endpoint) + workflowStamp(endpoint.mode,endpoint.workflow,endpoint.responseMapping);
     }
 
     private static String configStamp(String method, String path, String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, String jsonExample, String datasourceId, List<Param> params) {
@@ -1417,9 +1542,16 @@ public final class Platform {
     private List<Map<String, Object>> referenceViews(Source source) {
         List<Map<String, Object>> refs = new ArrayList<>();
         for (Endpoint endpoint : endpoints) {
-            if (!source.id.equals(endpoint.datasourceId)) continue;
             App app = requireApp(endpoint.appId);
-            refs.add(Map.of("appId", app.id, "appName", app.name, "endpointId", endpoint.id, "endpointName", endpoint.name, "path", endpoint.path));
+            if(source.id.equals(endpoint.datasourceId))refs.add(Map.of("appId",app.id,"appName",app.name,"endpointId",endpoint.id,"endpointName",endpoint.name,"path",endpoint.path,"mode",endpoint.mode,"kind","draft"));
+            List<PublishedSnapshot> snapshots=new ArrayList<>(endpoint.revisionHistory);
+            if(endpoint.publishedSnapshot!=null)snapshots.add(endpoint.publishedSnapshot);
+            for(PublishedSnapshot revision:snapshots)if("workflow".equals(revision.mode)&&source.id.equals(revision.datasourceId))
+                refs.add(Map.of("appId",app.id,"appName",app.name,"endpointId",endpoint.id,"endpointName",endpoint.name,"path",revision.path,"mode","workflow","kind","revision","revisionId",revision.revisionId));
+        }
+        for(JsonNode asset:sqlAssets())for(JsonNode revision:asset.path("revisions"))if(source.id.equals(revision.path("datasourceId").asString())) {
+            String appId=asset.path("appId").asString();App app=requireApp(appId);
+            refs.add(Map.of("appId",appId,"appName",app.name,"sqlAssetId",asset.path("id").asString(),"sqlAssetCode",asset.path("code").asString(),"sqlRevision",revision.path("revision").asInt(),"endpointName",asset.path("name").asString(),"path","","kind","sqlAsset"));
         }
         return refs;
     }
@@ -1457,6 +1589,7 @@ public final class Platform {
         view.put("id", endpoint.id); view.put("appId", endpoint.appId); view.put("name", endpoint.name);
         view.put("path", endpoint.path); view.put("method", endpoint.method); view.put("contentType", endpoint.contentType);
         view.put("datasourceId", endpoint.datasourceId); view.put("jsonExample", endpoint.jsonExample);
+        view.put("mode",endpoint.mode); view.put("workflow",endpoint.workflow); view.put("responseMapping",endpoint.responseMapping);
         view.put("params", endpoint.params);
         view.put("sql", endpoint.sql); view.put("timeoutSec", endpoint.timeoutSec); view.put("maxReturnRows", endpoint.maxReturnRows); view.put("maxAffectedRows", endpoint.maxAffectedRows);
         view.put("responseEncoding", endpoint.responseEncoding);
@@ -1491,6 +1624,7 @@ public final class Platform {
         if (!endpoint.published || snapshot == null) return null;
         Map<String, Object> contract = new LinkedHashMap<>();
         contract.put("revisionId", snapshot.revisionId);
+        if("workflow".equals(snapshot.mode)) {contract.put("mode",snapshot.mode); contract.put("workflow",snapshot.workflow); contract.put("responseMapping",snapshot.responseMapping);}
         contract.put("method", snapshot.method);
         contract.put("path", snapshot.path);
         contract.put("contentType", snapshot.contentType);
@@ -1512,6 +1646,7 @@ public final class Platform {
         Endpoint copy = new Endpoint(current.id,current.appId,current.name,current.path,current.method,current.contentType,
                 current.datasourceId,current.jsonExample,List.copyOf(current.params),current.sql,current.timeoutSec,
                 current.maxReturnRows,current.maxAffectedRows,current.createdAt);
+        copy.mode=current.mode; copy.workflow=current.workflow; copy.responseMapping=current.responseMapping; copy.frozenWorkflow=current.frozenWorkflow;
         copy.revisionId=current.revisionId;
         copy.responseShape=current.responseShape; copy.responseTemplate=current.responseTemplate;
         copy.responseEncoding=current.responseEncoding;
@@ -1550,14 +1685,15 @@ public final class Platform {
 
     private void load() throws Exception {
         if (!Files.exists(file)) return;
-        ObjectNode root = (ObjectNode) mapper.readTree(Files.readString(file));
+        loadRoot((ObjectNode) mapper.readTree(Files.readString(file)));
+    }
+
+    private void loadRoot(ObjectNode root) {
+        catalogExtras = root.deepCopy();
+        apps.clear(); sources.clear(); endpoints.clear();
         for (JsonNode node : root.path("apps")) apps.add(new App(node.path("id").asString(), node.path("name").asString(), node.path("code").asString(), node.path("createdAt").asString(), node.path("updatedAt").asString()));
         for (JsonNode node : root.path("sources")) {
-            Source source = new Source(node.path("id").asString(), node.path("name").asString(), node.path("dbType").asString(), node.path("host").asString(), node.path("port").asInt(), node.path("database").asString(), node.path("schema").asString(), node.path("username").asString(), node.path("options").asString(""), node.path("status").asString(), node.path("connectedAt").isNull() ? null : node.path("connectedAt").asString(), node.path("createdAt").asString(), node.path("updatedAt").asString());
-            source.passwordCipher = node.path("passwordCipher").asString();
-            source.forceStale = node.path("forceStale").asBoolean(false);
-            source.configVersion = node.path("configVersion").asLong(1);
-            source.invalidatedAt = node.path("invalidatedAt").isNull() || node.path("invalidatedAt").asString().isBlank() ? null : Instant.parse(node.path("invalidatedAt").asString());
+            Source source = sourceNode(node);
             sources.add(source);
         }
         for (JsonNode node : root.path("endpoints")) {
@@ -1574,11 +1710,22 @@ public final class Platform {
         }
     }
 
+    private Source sourceNode(JsonNode node) {
+            Source source = new Source(node.path("id").asString(), node.path("name").asString(), node.path("dbType").asString(), node.path("host").asString(), node.path("port").asInt(), node.path("database").asString(), node.path("schema").asString(), node.path("username").asString(), node.path("options").asString(""), node.path("status").asString(), node.path("connectedAt").isNull() ? null : node.path("connectedAt").asString(), node.path("createdAt").asString(), node.path("updatedAt").asString());
+            source.passwordCipher = node.path("passwordCipher").asString();
+            source.forceStale = node.path("forceStale").asBoolean(false);
+            source.configVersion = node.path("configVersion").asLong(1);
+            source.invalidatedAt = node.path("invalidatedAt").isNull() || node.path("invalidatedAt").asString().isBlank() ? null : Instant.parse(node.path("invalidatedAt").asString());
+        return source;
+    }
+
     private Endpoint endpointNode(JsonNode node) {
         List<Param> params = params(node.path("params"), false);
         List<String> fields = new ArrayList<>();
         for (JsonNode item : node.path("outputFields")) fields.add(item.asString());
         Endpoint endpoint = new Endpoint(node.path("id").asString(), node.path("appId").asString(), node.path("name").asString(), node.path("path").asString(), node.path("method").asString(), node.path("contentType").asString(), node.path("datasourceId").isNull() ? null : node.path("datasourceId").asString(), node.path("jsonExample").asString(""), params, node.path("sql").asString(""), node.path("timeoutSec").asInt(), node.path("maxReturnRows").asInt(), node.path("maxAffectedRows").asInt(), node.path("createdAt").asString());
+        endpoint.mode=node.path("mode").asString("script"); endpoint.workflow=node.get("workflow"); endpoint.responseMapping=node.get("responseMapping"); endpoint.frozenWorkflow=node.get("frozenWorkflow");
+        endpoint.extensions = node.isObject() ? ((ObjectNode)node).deepCopy() : null;
         endpoint.updatedAt = node.path("updatedAt").asString();
         endpoint.testedSourceVersion = node.path("testedSourceVersion").isNumber() ? node.path("testedSourceVersion").asLong() : null;
         endpoint.testStatus = node.path("testStatus").asString("untested");
@@ -1624,7 +1771,7 @@ public final class Platform {
 
     private void save() {
         try {
-            ObjectNode root = mapper.createObjectNode();
+            ObjectNode root = catalogExtras == null ? mapper.createObjectNode() : catalogExtras.deepCopy();
             root.put("schemaVersion", 2);
             ArrayNode appNodes = root.putArray("apps");
             for (App app : apps) appNodes.addObject().put("id", app.id).put("name", app.name).put("code", app.code).put("createdAt", app.createdAt).put("updatedAt", app.updatedAt);
@@ -1639,14 +1786,23 @@ public final class Platform {
             }
             ArrayNode endpointNodes = root.putArray("endpoints");
             for (Endpoint endpoint : endpoints) endpointNodes.add(mapper.valueToTree(endpointRecord(endpoint)));
-            Files.writeString(file, mapper.writeValueAsString(root));
+            Set<String> livePoolKeys = new java.util.HashSet<>();
+            for (Source source : sources) livePoolKeys.add(source.id + "@" + source.configVersion);
+            for (Endpoint endpoint : endpoints) if (endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.frozenSource != null) {
+                JsonNode frozen = endpoint.publishedSnapshot.frozenSource;
+                livePoolKeys.add(frozen.path("id").asString() + "@" + frozen.path("configVersion").asLong(1));
+            }
+            pools.retainKeys(livePoolKeys);
+            if (catalogSession != null) catalogSession.save(root);
+            else Files.writeString(file, mapper.writeValueAsString(root));
         } catch (Exception e) {
             throw new IllegalStateException("无法保存目录", e);
         }
     }
 
     private Map<String, Object> endpointRecord(Endpoint endpoint) {
-        Map<String, Object> row = endpointView(endpoint);
+        Map<String, Object> row = endpoint.extensions == null ? new LinkedHashMap<>() : mapper.convertValue(endpoint.extensions, Map.class);
+        row.putAll(endpointView(endpoint));
         row.remove("testCurrent");
         row.remove("publishedContract");
         row.put("lastTest", endpoint.lastTest);
@@ -1655,9 +1811,12 @@ public final class Platform {
         row.put("revisionId", endpoint.revisionId);
         row.put("testedAt", endpoint.testedAt);
         row.put("testedRevisionId", endpoint.testedRevisionId);
+        row.put("frozenWorkflow",endpoint.frozenWorkflow);
         row.put("testedSourceVersion", endpoint.testedSourceVersion);
         row.put("rowVersion", endpoint.rowVersion);
         if (endpoint.publishedSnapshot != null) row.put("publishedSnapshot", snapshotMap(endpoint.publishedSnapshot));
+        else row.remove("publishedSnapshot");
+        row.remove("revisionHistory");
         if (endpoint.revisionHistory != null && !endpoint.revisionHistory.isEmpty()) {
             List<Map<String, Object>> hist = new ArrayList<>();
             for (PublishedSnapshot snap : endpoint.revisionHistory) hist.add(snapshotMap(snap));
@@ -1667,8 +1826,10 @@ public final class Platform {
     }
 
     private Map<String, Object> snapshotMap(PublishedSnapshot snap) {
-        Map<String, Object> row = new LinkedHashMap<>();
+        Map<String, Object> row = snap.extensions == null ? new LinkedHashMap<>() : mapper.convertValue(snap.extensions, Map.class);
+        if (snap.frozenSource != null) row.put("frozenSource", snap.frozenSource);
         row.put("revisionId", snap.revisionId);
+        row.put("mode",snap.mode); row.put("workflow",snap.workflow); row.put("responseMapping",snap.responseMapping); row.put("frozenWorkflow",snap.frozenWorkflow);
         row.put("stamp", snap.stamp);
         row.put("method", snap.method);
         row.put("path", snap.path);
@@ -1692,7 +1853,7 @@ public final class Platform {
 
     private PublishedSnapshot readSnapshot(JsonNode node) {
         List<Param> params = params(node.path("params"), false);
-        return new PublishedSnapshot(
+        PublishedSnapshot snapshot = new PublishedSnapshot(
                 node.path("revisionId").asString(null),
                 node.path("stamp").asString(null),
                 node.path("method").asString("POST"),
@@ -1713,7 +1874,100 @@ public final class Platform {
                 node.path("jsonExample").asString(""),
                 node.path("responseEncoding").asString("legacy")
         );
+        snapshot.mode=node.path("mode").asString("script"); snapshot.workflow=node.get("workflow"); snapshot.responseMapping=node.get("responseMapping"); snapshot.frozenWorkflow=node.get("frozenWorkflow");
+        snapshot.extensions = ((ObjectNode)node).deepCopy();
+        if (node.path("frozenSource").isObject()) snapshot.frozenSource = ((ObjectNode) node.path("frozenSource")).deepCopy();
+        return snapshot;
     }
+
+    public Map<String, Object> listCalls(String appId, String endpointId, int limit, int offset) { return catalogOperation(() -> listCallsLocal(appId, endpointId, limit, offset)); }
+    public List<Map<String, Object>> listApps() { return catalogOperation(() -> listAppsLocal()); }
+    public Map<String, Object> getApp(String id) { return catalogOperation(() -> getAppLocal(id)); }
+    public Map<String, Object> createApp(JsonNode body) { return catalogOperation(() -> createAppLocal(body)); }
+    public Map<String, Object> updateApp(String id, JsonNode body) { return catalogOperation(() -> updateAppLocal(id, body)); }
+    public void deleteApp(String id) { catalogOperation(() -> { deleteAppLocal(id); return null; }); }
+    public List<Map<String, Object>> listSources() { return catalogOperation(() -> listSourcesLocal()); }
+    public Map<String, Object> getSource(String id) { return catalogOperation(() -> getSourceLocal(id)); }
+    public List<Map<String, Object>> references(String id) { return catalogOperation(() -> referencesLocal(id)); }
+    public Map<String, Object> testConnection(JsonNode body) { return catalogOperation(() -> testConnectionLocal(body)); }
+    public Map<String, Object> createSource(JsonNode body) { return catalogOperation(() -> createSourceLocal(body)); }
+    public Map<String, Object> updateSource(String id, JsonNode body) { return catalogOperation(() -> updateSourceLocal(id, body)); }
+    public Map<String, Object> invalidate(String id) { return catalogOperation(() -> invalidateLocal(id)); }
+    public Map<String, Object> invalidateActive(String id) { return catalogOperation(() -> invalidateActiveLocal(id)); }
+    public Map<String, Object> deleteSource(String id, boolean force) { return catalogOperation(() -> deleteSourceLocal(id, force)); }
+    public List<Map<String, Object>> listEndpoints(String appId) { return catalogOperation(() -> listEndpointsLocal(appId)); }
+    public Map<String, Object> getEndpoint(String appId, String id) { return catalogOperation(() -> getEndpointLocal(appId, id)); }
+    public Map<String, Object> createEndpoint(String appId, JsonNode body) { return catalogOperation(() -> createEndpointLocal(appId, body)); }
+    public Map<String, Object> updateEndpoint(String appId, String id, JsonNode body) { return catalogOperation(() -> updateEndpointLocal(appId, id, body)); }
+    public void deleteEndpoint(String appId, String id) { catalogOperation(() -> { deleteEndpointLocal(appId, id); return null; }); }
+    public Map<String, Object> testEndpoint(String appId, String id, JsonNode body) { return executionOperation(request -> request.testEndpointLocal(appId, id, body)); }
+    public Map<String, Object> publish(String appId, String id) { return catalogOperation(() -> publishLocal(appId, id)); }
+    public Map<String, Object> offline(String appId, String id) { return catalogOperation(() -> offlineLocal(appId, id)); }
+    public Map<String, Object> rollback(String appId, String id, JsonNode body) { return catalogOperation(() -> rollbackLocal(appId, id, body)); }
+    public List<Map<String, Object>> listRevisions(String appId, String id) { return catalogOperation(() -> listRevisionsLocal(appId, id)); }
+    private ArrayNode sqlAssets() {
+        if(catalogExtras==null)catalogExtras=mapper.createObjectNode();
+        if(!catalogExtras.path("sqlAssets").isArray())catalogExtras.putArray("sqlAssets");
+        return (ArrayNode)catalogExtras.get("sqlAssets");
+    }
+    private void validateAssetSource(JsonNode body) {
+        Source source=requireSource(body.path("datasourceId").asString());
+        if(!"connected".equals(source.status))throw RuleException.bad("数据源还没连接成功");
+    }
+    public List<JsonNode> listSqlAssets(String appId) { return catalogOperation(()->{requireApp(appId);List<JsonNode> result=new ArrayList<>();for(JsonNode a:sqlAssets())if(a.path("appId").asString().equals(appId))result.add(a.deepCopy());return result;}); }
+    public JsonNode getSqlAsset(String appId,String id) { return catalogOperation(()->{requireApp(appId);return SqlAssetLibrary.get(sqlAssets(),appId,id).deepCopy();}); }
+    public JsonNode createSqlAsset(String appId,JsonNode body) { return catalogOperation(()->{requireApp(appId);validateAssetSource(body);JsonNode asset=SqlAssetLibrary.create(sqlAssets(),appId,body);save();return asset;}); }
+    public JsonNode updateSqlAsset(String appId,String id,JsonNode body) { return catalogOperation(()->{requireApp(appId);validateAssetSource(body);JsonNode asset=SqlAssetLibrary.update(sqlAssets(),appId,id,body);save();return asset;}); }
+    public JsonNode sqlAssetRevisions(String appId,String id) { return getSqlAsset(appId,id).path("revisions"); }
+    private boolean usesAsset(JsonNode workflow,String code) {if(workflow==null)return false;for(JsonNode step:workflow.path("steps"))if(code.equals(step.path("sqlAssetCode").asString()))return true;return false;}
+    private List<Map<String,Object>> assetReferences(String appId,String id) {
+        String code=SqlAssetLibrary.get(sqlAssets(),appId,id).path("code").asString();List<Map<String,Object>> refs=new ArrayList<>();
+        for(Endpoint e:endpoints)if(e.appId.equals(appId)){
+            if(usesAsset(e.workflow,code))refs.add(Map.of("endpointId",e.id,"name",e.name,"revisionId",e.revisionId,"kind","draft"));
+            if(e.publishedSnapshot!=null&&usesAsset(e.publishedSnapshot.workflow,code))refs.add(Map.of("endpointId",e.id,"name",e.name,"revisionId",e.publishedSnapshot.revisionId,"kind","published"));
+            for(PublishedSnapshot r:e.revisionHistory)if(usesAsset(r.workflow,code))refs.add(Map.of("endpointId",e.id,"name",e.name,"revisionId",r.revisionId,"kind","history"));
+        }return refs;
+    }
+    public List<Map<String,Object>> sqlAssetReferences(String appId,String id) {return catalogOperation(()->assetReferences(appId,id));}
+    public void deleteSqlAsset(String appId,String id) {catalogOperation(()->{var refs=assetReferences(appId,id);if(!refs.isEmpty())throw RuleException.conflict("SQL 资产仍被接口修订引用",Map.of("references",refs));SqlAssetLibrary.remove(sqlAssets(),appId,id);save();return null;});}
+    public Map<String,Object> testSqlAsset(String appId,String id,JsonNode body) {return executionOperation(p->{
+        JsonNode a=SqlAssetLibrary.get(p.sqlAssets(),appId,id);JsonNode r=SqlAssetLibrary.resolve(p.sqlAssets(),appId,a.path("code").asString(),body.path("revision").asInt(a.path("latestRevision").asInt()));
+        Source source=p.sourceSnapshot(r.path("datasourceId").asString());if(!"connected".equals(source.status))throw RuleException.bad("数据源还没连接成功");
+        return p.execute(source,r.path("sql").asString(),"POST",WorkflowEngine.parameters(r.path("params")),p.payload(body.path("payload")),5,1000,1000,new ResponseRenderer.Config("rows","","0000","成功","9999","失败","structured"));
+    });}
+    private static Map<String,Object> rawQuery(String query) {
+        Map<String,Object> result=new LinkedHashMap<>();if(query==null||query.isBlank())return result;
+        for(String pair:query.split("&")){String[] kv=pair.split("=",2);String key=java.net.URLDecoder.decode(kv[0],StandardCharsets.UTF_8);if(result.containsKey(key))throw RuleException.bad("查询参数不可重复："+key);result.put(key,java.net.URLDecoder.decode(kv.length==2?kv[1]:"",StandardCharsets.UTF_8));}return result;
+    }
+    private Map<String,Object> workflowTestResult(WorkflowEngine.Result r) {
+        Map<String,Object> out=new LinkedHashMap<>();out.put("committed",r.committed());out.put("rolledBack",r.rolledBack());out.put("transactionStatus",r.transactionStatus());out.put("outcome",r.ok()?"passed":"unknown".equals(r.transactionStatus())?"unknown":"failed");out.put("testedAt",now());out.put("limitExceeded",null);out.put("statements",List.of());out.put("outputFields",List.of());out.put("workflowSteps",r.steps());out.put("failedStep",r.failedStep());out.put("code",r.code());out.put("message",r.error());out.put("responsePreview",renderer.preview(r.ok()?200:"TIMEOUT".equals(r.code())?504:"unknown".equals(r.transactionStatus())?500:400,r.ok()?r.body():Map.of("message",r.error()==null?"执行失败":r.error())));return out;
+    }
+    private static Map<String,Object> workflowContext(String requestId,String method,String path) {
+        return Map.of("requestId",com.lingye.server.support.RequestIds.resolve(requestId),"method",method,"path",path,"serverTime",Instant.now().toString());
+    }
+    private Map<String,Object> testWorkflow(String appId,String id,JsonNode body,Endpoint saved,String requestId) {
+        ObjectNode merged=mapper.valueToTree(endpointView(saved));for(var entry:body.properties())merged.set(entry.getKey(),entry.getValue());
+        Endpoint temporary=endpointFrom(appId,id,merged,saved);Source source=sourceSnapshot(temporary.datasourceId);long version=source.configVersion;
+        Map<String,Object> requestBody=payload(body.path("payload"));Map<String,Object> query=body.path("query").isObject()?payload(body.path("query")):"GET".equals(temporary.method)?requestBody:Map.of();
+        long deadline=System.nanoTime()+temporary.timeoutSec*1_000_000_000L;
+        var result=workflowTestResult(WorkflowEngine.execute(temporary.frozenWorkflow,new WorkflowEngine.Request(requestBody,query,payload(body.path("headers")),workflowContext(requestId,temporary.method,"/api/open/"+requireApp(appId).code+temporary.path)),new ScriptExecutor.Limits(temporary.timeoutSec,temporary.maxReturnRows,temporary.maxAffectedRows),sessions.open(source,secrets,temporary.timeoutSec),false,temporary.responseEncoding,deadline));
+        return catalogOperation(()->{synchronized(this){Endpoint current=requireEndpoint(appId,id);
+            boolean matches=Objects.equals(current.revisionId,saved.revisionId)&&configStamp(temporary).equals(configStamp(current))&&!body.path("draft").asBoolean(false)&&(!body.has("revisionId")||saved.revisionId.equals(body.path("revisionId").asString()))&&sources.stream().anyMatch(s->s.id.equals(temporary.datasourceId)&&s.configVersion==version&&"connected".equals(s.status));
+            result.put("draft",!matches);result.put("revisionId",saved.revisionId);result.put("testedRevisionId",matches?current.revisionId:null);
+            if(matches){current.testStatus=String.valueOf(result.get("outcome"));current.testedAt=String.valueOf(result.get("testedAt"));current.testedRevisionId=current.revisionId;current.testedStamp=current.revisionId;current.testedSourceVersion=version;
+                Map<String,Object> summary=new LinkedHashMap<>(result);summary.remove("responsePreview");summary.remove("workflowSteps");current.lastTest=mapper.writeValueAsString(summary);save();}
+            return result;
+        }});
+    }
+
+    public Map<String,Object> testEndpoint(String appId,String id,JsonNode body,String requestId) {return executionOperation(p->p.testEndpointLocal(appId,id,body,requestId));}
+    public Object openInvoke(String method,String path,JsonNode body,String address,String query,Map<String,Object> headers,String requestId) {return executionOperation(p->p.openInvokeLocal(method,path,body,address,query,headers,requestId));}
+    public Object openInvoke(String method,String path,JsonNode body,String address,String query,Map<String,Object> headers) { return executionOperation(p -> p.openInvokeLocal(method,path,body,address,query,headers)); }
+    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body) { return executionOperation(request -> request.openInvokeLocal(httpMethod, appCodeAndPath, body)); }
+    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress) { return executionOperation(request -> request.openInvokeLocal(httpMethod, appCodeAndPath, body, clientAddress)); }
+    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress, String queryString) { return executionOperation(request -> request.openInvokeLocal(httpMethod, appCodeAndPath, body, clientAddress, queryString)); }
+    public Object openFailure(String appCodeAndPath, String reason) { return catalogOperation(() -> openFailureLocal(appCodeAndPath, reason)); }
+    public Object openFailure(String appCodeAndPath, String reason, String errorId) { return catalogOperation(() -> openFailureLocal(appCodeAndPath, reason, errorId)); }
 
     public static final class App {
         public final String id; public String name; public String code; public final String createdAt; public String updatedAt;
@@ -1737,12 +1991,17 @@ public final class Platform {
     private record Proof(String fingerprint, Instant at) {}
 
     public static final class Endpoint {
+        public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
+        private ObjectNode extensions;
         public final String id; public final String appId; public String name; public String path; public String method; public String contentType; public String datasourceId; public String jsonExample; public List<Param> params; public String sql; public int timeoutSec; public int maxReturnRows; public int maxAffectedRows; public String testStatus = "untested"; public String testedStamp; public String testedAt; public Long testedSourceVersion; public String testedRevisionId; public String revisionId; public List<String> outputFields = List.of(); public String lastTest; public boolean published; public String publishedAt; public String publishedStamp; public String publishedRevisionId; public PublishedSnapshot publishedSnapshot; public String responseEncoding = "legacy"; public String responseShape = "rows"; public String responseTemplate = ""; public String successCode = "0000"; public String successMessage = "成功"; public String failureCode = "9999"; public String failureMessage = "失败"; public String createdAt; public String updatedAt; public long rowVersion = 1L; public List<PublishedSnapshot> revisionHistory = new ArrayList<>();
         Endpoint(String id, String appId, String name, String path, String method, String contentType, String datasourceId, String jsonExample, List<Param> params, String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, String createdAt) { this.id = id; this.appId = appId; this.name = name; this.path = path; this.method = method; this.contentType = contentType; this.datasourceId = datasourceId; this.jsonExample = jsonExample; this.params = params; this.sql = sql; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.createdAt = createdAt; this.updatedAt = createdAt; this.revisionId = java.util.UUID.randomUUID().toString(); this.rowVersion = 1L; this.revisionHistory = new ArrayList<>(); }
     }
 
     /** 发布时不可变调用快照（单次调用只用这份）。 */
     public static final class PublishedSnapshot {
+        public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
+        private ObjectNode frozenSource;
+        private ObjectNode extensions;
         public final String revisionId; public final String stamp; public final String method; public final String path; public final String contentType; public final String datasourceId; public final String sql; public final List<Param> params; public final int timeoutSec; public final int maxReturnRows; public final int maxAffectedRows; public final String responseEncoding; public final String responseShape; public final String responseTemplate; public final String successCode; public final String successMessage; public final String failureCode; public final String failureMessage; public final String jsonExample;
         public PublishedSnapshot(String revisionId, String stamp, String method, String path, String contentType, String datasourceId, String sql, List<Param> params, int timeoutSec, int maxReturnRows, int maxAffectedRows, String responseShape, String responseTemplate, String successCode, String successMessage, String failureCode, String failureMessage, String jsonExample, String responseEncoding) {
             this.revisionId = revisionId; this.stamp = stamp; this.method = method; this.path = path; this.contentType = contentType; this.datasourceId = datasourceId; this.sql = sql; this.params = params; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.responseShape = responseShape; this.responseTemplate = responseTemplate; this.successCode = successCode; this.successMessage = successMessage; this.failureCode = failureCode; this.failureMessage = failureMessage; this.jsonExample = jsonExample; this.responseEncoding = responseEncoding;

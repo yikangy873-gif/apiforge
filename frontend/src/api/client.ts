@@ -211,6 +211,8 @@ function asScriptTest(data: unknown): RealScriptTest | null {
     result?: RealScriptTest['result']
     responsePreview?: RealScriptTest['responsePreview']
     field?: unknown
+    workflowSteps?: RealScriptTest['workflowSteps']
+    failedStep?: string
     data?: unknown
     code?: unknown
   }
@@ -237,6 +239,8 @@ function asScriptTest(data: unknown): RealScriptTest | null {
     requestId: typeof row.requestId === 'string' ? row.requestId : undefined,
     raw: data,
     field: typeof row.field === 'string' ? row.field : undefined,
+    workflowSteps: row.workflowSteps,
+    failedStep: row.failedStep,
     result: row.result,
     responsePreview: row.responsePreview,
   }
@@ -440,6 +444,8 @@ export interface OpenInvokeResult {
 }
 
 export type OpenInvokeOptions = {
+  headers?: Record<string,string>
+  query?: Record<string,unknown>
   /** 接口配置的 method；缺省 POST（兼容旧调用方只传 path+body）。 */
   method?: string
 }
@@ -451,7 +457,10 @@ export type OpenInvokeOptions = {
  */
 export async function invokeOpen(path: string, payload: unknown = {}, opts?: OpenInvokeOptions): Promise<OpenInvokeResult> {
   const method = (opts?.method && opts.method.trim() ? opts.method.trim() : 'POST').toUpperCase()
-  const built = buildOpenFetch(path, method, payload)
+  const additionalQuery=opts?.query?payloadToQuery(opts.query):''
+  const targetPath=additionalQuery?path+(path.includes('?')?'&':'?')+additionalQuery:path
+  const built = buildOpenFetch(targetPath, method, payload)
+  built.init.headers={...opts?.headers,...built.init.headers}
   let res: Response
   try {
     res = await fetch(`${apiBase()}${built.url}`, built.init)
@@ -541,3 +550,11 @@ export async function listEndpointCalls(
 export function analyzeSql(sql: string, method: 'POST' | 'GET', params?: import('../types').ParamRow[]): Promise<SqlAnalysis> {
   return request('POST', '/api/sql/analyze', { sql, method, params })
 }
+
+export function listSqlAssets(appId: string): Promise<import('../types').SqlAsset[]> { return request('GET', `/api/apps/${appId}/sql-assets`) }
+export function getSqlAsset(appId: string, id: string): Promise<import('../types').SqlAsset> { return request('GET', `/api/apps/${appId}/sql-assets/${id}`) }
+export function createSqlAsset(appId: string, body: import('../types').SqlAssetInput): Promise<import('../types').SqlAsset> { return request('POST', `/api/apps/${appId}/sql-assets`, body) }
+export function updateSqlAsset(appId: string, id: string, body: import('../types').SqlAssetInput): Promise<import('../types').SqlAsset> { return request('PUT', `/api/apps/${appId}/sql-assets/${id}`, body) }
+export function deleteSqlAsset(appId: string, id: string): Promise<void> { return request('DELETE', `/api/apps/${appId}/sql-assets/${id}`) }
+export function sqlAssetReferences(appId: string, id: string): Promise<import('../types').SqlAssetReference[]> { return request('GET', `/api/apps/${appId}/sql-assets/${id}/references`) }
+export function testSqlAsset(appId: string, id: string, revision: number, payload: unknown): Promise<RealScriptTest> { return request('POST', `/api/apps/${appId}/sql-assets/${id}/test`, {revision,payload}) }

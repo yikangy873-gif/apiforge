@@ -10,6 +10,11 @@ public final class ScriptExecutor {
     private ScriptExecutor() {}
 
     public static ExecutionReport execute(ScriptPolicy.Prepared prepared, Map<String, Object> values, Limits limits, SqlSession session, boolean formal) {
+        return execute(prepared, values, limits, session, formal, report -> {});
+    }
+
+    /** Validate and materialize the response while the transaction can still roll back. */
+    public static ExecutionReport execute(ScriptPolicy.Prepared prepared, Map<String, Object> values, Limits limits, SqlSession session, boolean formal, java.util.function.Consumer<ExecutionReport> beforeCommit) {
         final int attempts = 1;
         boolean writeSent = false;
         List<ExecutionReport.Step> steps = new ArrayList<>();
@@ -21,16 +26,9 @@ public final class ScriptExecutor {
             }
             session.begin(limits.timeoutSeconds());
             for (ScriptPolicy.Stmt stmt : prepared.statements()) {
-                List<Object> params = new ArrayList<>();
-                for (String name : stmt.names()) {
-                    if (!values.containsKey(name)) throw RuleException.field(name, "字段 " + name + " 必填");
-                    Object value = values.get(name);
-                    rejectNested(value);
-                    params.add(value);
-                }
                 try {
                     if (stmt.write()) writeSent = true;
-                    SqlSession.QueryResult result = session.execute(stmt.boundSql(), params, limits.timeoutSeconds(), limits.maxRows());
+                    SqlSession.QueryResult result = StatementExecutor.query(stmt, values, limits.timeoutSeconds(), limits.maxRows(), session);
                     int affected = resolveAffected(stmt, result);
                     if (result.rows().size() > limits.maxRows()) {
                         boolean rolled = safeRollback(session);
@@ -54,6 +52,13 @@ public final class ScriptExecutor {
                 } catch (SqlFault fault) {
                     return onFault(fault, writeSent, session, steps, stmt.index(), attempts);
                 }
+            }
+            try {
+                beforeCommit.accept(ExecutionReport.success(false, false, steps, attempts));
+            } catch (RuntimeException error) {
+                boolean rolled = safeRollback(session);
+                if (!rolled && writeSent) return ExecutionReport.unknown(steps, attempts);
+                return ExecutionReport.failure("响应处理失败：" + error.getMessage(), null, rolled, steps, attempts);
             }
             if (!formal) {
                 boolean rolled = safeRollback(session);
@@ -111,14 +116,7 @@ public final class ScriptExecutor {
      * 写入 CTE 等 UNRELIABLE 返回 -1，由调用方拒绝回滚。
      */
     static int resolveAffected(ScriptPolicy.Stmt stmt, SqlSession.QueryResult result) {
-        if (!stmt.write()) return result.affected();
-        if (stmt.affectedCountMode() == ScriptPolicy.AffectedCountMode.UNRELIABLE) return -1;
-        int jdbc = result.affected();
-        if (jdbc >= 0) return jdbc;
-        return switch (stmt.affectedCountMode()) {
-            case RESULT_ROWS -> result.hasResultSet() ? result.rows().size() : -1;
-            case JDBC, UNRELIABLE, NONE -> -1;
-        };
+        return StatementExecutor.affected(stmt, result);
     }
 
     private static void rejectNested(Object value) {

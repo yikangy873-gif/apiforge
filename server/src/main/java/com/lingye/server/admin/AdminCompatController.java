@@ -50,6 +50,15 @@ public class AdminCompatController {
         return ResponseEntity.noContent().build();
     }
 
+    @GetMapping("/api/apps/{appId}/sql-assets") public Object sqlAssets(@PathVariable String appId){return platform.listSqlAssets(appId);}
+    @PostMapping("/api/apps/{appId}/sql-assets") public Object createAsset(@PathVariable String appId,@RequestBody JsonNode body){return platform.createSqlAsset(appId,body);}
+    @GetMapping("/api/apps/{appId}/sql-assets/{id}") public Object asset(@PathVariable String appId,@PathVariable String id){return platform.getSqlAsset(appId,id);}
+    @PutMapping("/api/apps/{appId}/sql-assets/{id}") public Object updateAsset(@PathVariable String appId,@PathVariable String id,@RequestBody JsonNode body){return platform.updateSqlAsset(appId,id,body);}
+    @DeleteMapping("/api/apps/{appId}/sql-assets/{id}") public Object deleteAsset(@PathVariable String appId,@PathVariable String id){platform.deleteSqlAsset(appId,id);return Map.of("deleted",true);}
+    @GetMapping("/api/apps/{appId}/sql-assets/{id}/revisions") public Object assetRevisions(@PathVariable String appId,@PathVariable String id){return platform.sqlAssetRevisions(appId,id);}
+    @GetMapping("/api/apps/{appId}/sql-assets/{id}/references") public Object assetReferences(@PathVariable String appId,@PathVariable String id){return platform.sqlAssetReferences(appId,id);}
+    @PostMapping("/api/apps/{appId}/sql-assets/{id}/test") public Object testAsset(@PathVariable String appId,@PathVariable String id,@RequestBody JsonNode body){return platform.testSqlAsset(appId,id,body);}
+
     @GetMapping("/api/apps/{appId}/endpoints")
     public List<Map<String, Object>> listEndpoints(@PathVariable String appId) { return platform.listEndpoints(appId); }
 
@@ -75,8 +84,8 @@ public class AdminCompatController {
     }
 
     @PostMapping("/api/apps/{appId}/endpoints/{id}/test")
-    public Map<String, Object> testEndpoint(@PathVariable String appId, @PathVariable String id, @RequestBody JsonNode body) {
-        return platform.testEndpoint(appId, id, body);
+    public Map<String, Object> testEndpoint(@PathVariable String appId, @PathVariable String id, @RequestBody JsonNode body, jakarta.servlet.http.HttpServletRequest request) {
+        return platform.testEndpoint(appId, id, body,com.lingye.server.bootstrap.web.RequestIdFilter.current(request));
     }
 
     @PostMapping("/api/apps/{appId}/endpoints/{id}/publish")

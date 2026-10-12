@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Configuration;
 
 @Configuration
 public class PlatformConfiguration {
-    @Bean(destroyMethod = "")
+    @Bean(destroyMethod = "close")
     Platform platform(Path lingyeDataDirectory) {
         return Platform.open(lingyeDataDirectory);
     }

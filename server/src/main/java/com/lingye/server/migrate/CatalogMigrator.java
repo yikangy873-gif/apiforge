@@ -74,231 +74,95 @@ public final class CatalogMigrator {
             }
         }
 
-        if (dryRun) {
-            report.ok = true;
-            report.notes.add("dry-run：未写库。旧 testStatus=passed 共 " + report.formerPassed.size() + " 条，迁移后需按新修订重测，不会自动 verified。");
-            return report;
-        }
-
-        try (Connection conn = DriverManager.getConnection(url, user, password)) {
-            conn.setAutoCommit(false);
-            try {
-                clearMeta(conn);
-                Map<String, UUID> sourceIds = new LinkedHashMap<>();
-                for (JsonNode src : sources) {
-                    UUID dsId = uuid(src.path("id").asString());
-                    sourceIds.put(src.path("id").asString(), dsId);
-                    UUID credId = UUID.randomUUID();
-                    String secretRef = CredentialStore.FILE_REF_PREFIX + "source:" + dsId;
-                    exec(conn, "INSERT INTO ly_credential(id, kind, name, secret_ref) VALUES (?,?,?,?)",
-                            credId, "db_password", "ds-" + dsId, secretRef);
-                    // 密文仍留在 catalog / SecretBox；写旁路文件供运维定位（非明文）
-                    Path cipherFile = dataDir.resolve("credentials");
-                    Files.createDirectories(cipherFile);
-                    Files.writeString(cipherFile.resolve(dsId + ".cipher"), src.path("passwordCipher").asString(""));
-
-                    exec(conn, "INSERT INTO ly_datasource(id, name, db_type, row_version) VALUES (?,?,?,1)",
-                            dsId, src.path("name").asString(), src.path("dbType").asString("postgresql"));
-                    UUID revId = UUID.randomUUID();
-                    exec(conn, """
-                            INSERT INTO ly_datasource_revision(id, datasource_id, revision_no, host, port, database_name, schema_name, username, options, credential_id, status, tested_at)
-                            VALUES (?,?,1,?,?,?,?,?,?,?,?,?)
-                            """,
-                            revId, dsId,
-                            src.path("host").asString(), src.path("port").asInt(5432),
-                            src.path("database").asString(), src.path("schema").asString("public"),
-                            src.path("username").asString(), src.path("options").asString(""),
-                            credId, src.path("status").asString("untested"),
-                            src.path("connectedAt").isNull() || src.path("connectedAt").asString().isBlank() ? null : Timestamp.from(Instant.now()));
-                    exec(conn, "INSERT INTO ly_datasource_active(datasource_id, revision_id) VALUES (?,?)", dsId, revId);
-                    report.metaSources++;
+        ObjectNode normalized = ((ObjectNode) root).deepCopy();
+        normalized.put("schemaVersion", 2);
+        if (!normalized.has("sqlAssets")) normalized.putArray("sqlAssets");
+        Map<String, JsonNode> sourceMap = new LinkedHashMap<>();
+        for (JsonNode source : normalized.path("sources")) sourceMap.put(source.path("id").asString(), source);
+        for (JsonNode item : normalized.path("endpoints")) {
+            ObjectNode ep = (ObjectNode) item;
+            normalizeRevision(ep);
+            for (JsonNode history : ep.path("revisionHistory")) if (history.isObject()) normalizeRevision((ObjectNode) history);
+            ep.put("testStatus", "untested");
+            ep.putNull("testedStamp"); ep.putNull("testedAt"); ep.putNull("testedRevisionId");
+            if (ep.path("published").asBoolean(false)) {
+                ObjectNode snap = ep.path("publishedSnapshot").isObject() ? ((ObjectNode)ep.path("publishedSnapshot")).deepCopy() : ep.deepCopy();
+                if (!snap.path("revisionId").isString() || snap.path("revisionId").asString().isBlank()) snap.put("revisionId", ep.path("publishedRevisionId").asString(ep.path("revisionId").asString()));
+                if (!snap.path("stamp").isString() || snap.path("stamp").asString().isBlank()) snap.put("stamp", ep.path("publishedStamp").asString());
+                if (root.path("schemaVersion").asInt(1) < 2) {
+                    for (String field : List.of("successCode", "successMessage", "failureCode", "failureMessage"))
+                        if (ep.has(field)) snap.set(field, ep.get(field));
                 }
-
-                Map<String, UUID> appIds = new LinkedHashMap<>();
-                for (JsonNode app : apps) {
-                    UUID id = uuid(app.path("id").asString());
-                    appIds.put(app.path("id").asString(), id);
-                    exec(conn, "INSERT INTO ly_app(id, name, code, row_version) VALUES (?,?,?,1)",
-                            id, app.path("name").asString(), app.path("code").asString());
-                    report.metaApps++;
-                }
-
-                for (JsonNode ep : endpoints) {
-                    UUID epId = uuid(ep.path("id").asString());
-                    UUID appId = appIds.get(ep.path("appId").asString());
-                    if (appId == null) throw new IllegalStateException("endpoint 缺少 app: " + epId);
-                    exec(conn, "INSERT INTO ly_endpoint(id, app_id, name, row_version) VALUES (?,?,?,1)",
-                            epId, appId, ep.path("name").asString());
-                    UUID revId = UUID.randomUUID();
-                    String fingerprint = fingerprint(ep);
-                    String dsIdRaw = ep.path("datasourceId").isNull() ? null : ep.path("datasourceId").asString(null);
-                    UUID dsId = dsIdRaw == null || dsIdRaw.isBlank() ? null : sourceIds.get(dsIdRaw);
-                    String paramsJson = mapper.writeValueAsString(ep.path("params"));
-                    exec(conn, """
-                            INSERT INTO ly_endpoint_revision(
-                              id, endpoint_id, revision_no, method, path, content_type, sql_text, params_json,
-                              response_shape, response_template, success_code, success_message, failure_code, failure_message,
-                              datasource_id, timeout_sec, max_return_rows, max_affected_rows, config_fingerprint)
-                            VALUES (?,?,1,?,?,?,?,?::jsonb,?,?,?,?,?,?,?,?,?,?,?)
-                            """,
-                            revId, epId,
-                            ep.path("method").asString("POST"), ep.path("path").asString("/"),
-                            ep.path("contentType").asString("application/json"),
-                            ep.path("sql").asString(""), paramsJson,
-                            ep.path("responseShape").asString("rows"),
-                            ep.path("responseTemplate").asString(""),
-                            ep.path("successCode").asString("0000"), ep.path("successMessage").asString("成功"),
-                            ep.path("failureCode").asString("9999"), ep.path("failureMessage").asString("失败"),
-                            dsId,
-                            ep.path("timeoutSec").asInt(5), ep.path("maxReturnRows").asInt(1000), ep.path("maxAffectedRows").asInt(1),
-                            fingerprint);
-                    exec(conn, "INSERT INTO ly_endpoint_draft(endpoint_id, revision_id, row_version) VALUES (?,?,1)", epId, revId);
-                    report.metaEndpoints++;
-
-                    if (ep.path("published").asBoolean(false)) {
-                        // 迁移占位 test_run：outcome 非 passed，发布门禁不得当作已验证
-                        UUID testRunId = UUID.randomUUID();
-                        exec(conn, """
-                                INSERT INTO ly_test_run(id, revision_id, outcome, transaction_status, committed, rolled_back, message)
-                                VALUES (?,?,?,?,false,false,?)
-                                """,
-                                testRunId, revId, "migrated_needs_retest", "unknown",
-                                "从旧 catalog 迁移：旧 testStatus 不得自动视为已验证，请重测后再发布。");
-                        UUID releaseId = UUID.randomUUID();
-                        ObjectNode snap = buildSnapshot(ep, revId, fingerprint);
-                        CredentialStore.assertNoPlainInSnapshot(snap.toString());
-                        exec(conn, """
-                                INSERT INTO ly_release(id, endpoint_id, revision_id, test_run_id, action, result, block_reasons)
-                                VALUES (?,?,?,?, 'publish', 'success', '[]'::jsonb)
-                                """,
-                                releaseId, epId, revId, testRunId);
-                        String appCode = findAppCode(apps, ep.path("appId").asString());
-                        exec(conn, """
-                                INSERT INTO ly_active_route(id, app_id, app_code, method, path_normalized, endpoint_id, release_id, revision_id, snapshot_json)
-                                VALUES (?,?,?,?,?,?,?,?,?::jsonb)
-                                """,
-                                UUID.randomUUID(), appId, appCode,
-                                ep.path("method").asString("POST"), ep.path("path").asString("/"),
-                                epId, releaseId, revId, mapper.writeValueAsString(snap));
-                        report.metaRoutes++;
-                        report.notes.add("已发布路由保留（需重测）：" + ep.path("name").asString());
-                    }
-                }
-
-                conn.commit();
-                verify(conn, report);
-                report.ok = report.metaApps == report.jsonApps
-                        && report.metaSources == report.jsonSources
-                        && report.metaEndpoints == report.jsonEndpoints
-                        && report.metaRoutes == report.jsonPublished;
-            } catch (Exception e) {
-                conn.rollback();
-                report.ok = false;
-                report.notes.add("失败已回滚：" + e.getMessage());
-                throw e;
+                if (!ep.path("publishedRevisionId").isString() || ep.path("publishedRevisionId").asString().isBlank()) ep.set("publishedRevisionId", snap.get("revisionId"));
+                normalizeRevision(snap);
+                JsonNode source = sourceMap.get(snap.path("datasourceId").asString());
+                if (!snap.path("frozenSource").isObject() && source != null) snap.set("frozenSource", source.deepCopy());
+                ep.set("publishedSnapshot", snap);
             }
         }
-        report.notes.add("旧 testStatus=passed 共 " + report.formerPassed.size() + " 条未导入为 verified；请按修订重测。");
+        var repository = new com.lingye.server.store.PostgresCatalogRepository(url, user, password);
+        try (var transaction = repository.begin()) {
+            ObjectNode existing = transaction.read();
+            boolean empty = existing.path("apps").isEmpty() && existing.path("sources").isEmpty() && existing.path("endpoints").isEmpty() && existing.path("sqlAssets").isEmpty();
+            if (!empty && !canonical(existing).equals(canonical(normalized))) throw new IllegalStateException("目标元库非空且内容不一致；拒绝覆盖，请选择空的隔离目标库");
+            if (empty) transaction.save(normalized);
+            ObjectNode actual = transaction.read();
+            if (!canonical(actual).equals(canonical(normalized))) throw new IllegalStateException("迁移回读校验失败：" + differencePath(canonical(normalized), canonical(actual), ""));
+            report.metaApps = report.dbApps = actual.path("apps").size();
+            report.metaSources = report.dbSources = actual.path("sources").size();
+            report.metaEndpoints = report.dbEndpoints = actual.path("endpoints").size();
+            report.metaRoutes = report.dbRoutes = report.jsonPublished;
+            report.ok = true;
+            if (!dryRun) transaction.commit();
+        }
+        report.notes.add(dryRun ? "dry-run：已在目标库执行完整事务与回读校验，事务已回滚。" : "迁移完成；相同输入可重复执行，非空冲突目标不会被覆盖。");
+        report.notes.add("保留草稿、发布快照和历史修订；旧测试状态需重新测试，不导入为 passed。");
         return report;
     }
 
-    private void verify(Connection conn, Report report) throws Exception {
-        report.dbApps = count(conn, "SELECT count(*) FROM ly_app");
-        report.dbSources = count(conn, "SELECT count(*) FROM ly_datasource");
-        report.dbEndpoints = count(conn, "SELECT count(*) FROM ly_endpoint");
-        report.dbRoutes = count(conn, "SELECT count(*) FROM ly_active_route");
-        report.dbPassedTests = count(conn, "SELECT count(*) FROM ly_test_run WHERE outcome = 'passed'");
-        if (report.dbPassedTests != 0) {
-            report.notes.add("警告：出现 outcome=passed 的 test_run，迁移不应自动产生");
-            report.ok = false;
+    /** Apply the same legacy defaults used by runtime loading and relational projection. */
+    private void normalizeRevision(ObjectNode revision) {
+        Map<String, String> defaults = Map.ofEntries(
+            Map.entry("method", "POST"), Map.entry("path", "/"), Map.entry("contentType", "application/json"),
+            Map.entry("sql", ""), Map.entry("responseShape", "rows"), Map.entry("responseTemplate", ""),
+            Map.entry("successCode", "0000"), Map.entry("successMessage", "成功"),
+            Map.entry("failureCode", "9999"), Map.entry("failureMessage", "失败"), Map.entry("responseEncoding", "legacy"));
+        defaults.forEach((field, value) -> { if (!revision.has(field) || revision.path(field).isNull()) revision.put(field, value); });
+        if (revision.has("workflow") && !revision.path("workflow").isObject()) revision.putObject("workflow");
+        if (!revision.path("params").isArray()) revision.putArray("params");
+        if (!revision.has("datasourceId")) revision.putNull("datasourceId");
+        if (!revision.has("timeoutSec")) revision.put("timeoutSec", 5);
+        if (!revision.has("maxReturnRows")) revision.put("maxReturnRows", 1000);
+        if (!revision.has("maxAffectedRows")) revision.put("maxAffectedRows", 1);
+    }
+
+    private String differencePath(JsonNode expected, JsonNode actual, String path) {
+        if (expected.equals(actual)) return "";
+        if (expected.isObject() && actual.isObject()) {
+            var keys = new java.util.LinkedHashSet<String>();
+            expected.properties().forEach(e -> keys.add(e.getKey()));
+            actual.properties().forEach(e -> keys.add(e.getKey()));
+            for (String key : keys) if (!expected.path(key).equals(actual.path(key))) return differencePath(expected.path(key), actual.path(key), path + "/" + key);
+        } else if (expected.isArray() && actual.isArray() && expected.size() == actual.size()) {
+            for (int i = 0; i < expected.size(); i++) if (!expected.get(i).equals(actual.get(i))) return differencePath(expected.get(i), actual.get(i), path + "/" + i);
         }
+        return path;
     }
 
-    private static void clearMeta(Connection conn) throws Exception {
-        // 仅清空业务配置表，保留 flyway_schema_history
-        String[] tables = {
-                "ly_invoke_log", "ly_audit_log", "ly_active_route", "ly_release", "ly_test_run",
-                "ly_endpoint_draft", "ly_endpoint_revision", "ly_endpoint",
-                "ly_datasource_active", "ly_datasource_revision", "ly_datasource",
-                "ly_credential", "ly_app_acl", "ly_principal", "ly_app"
-        };
-        for (String table : tables) {
-            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM " + table)) {
-                ps.executeUpdate();
-            }
+    private ObjectNode canonical(ObjectNode root) {
+        ObjectNode copy=root.deepCopy();
+        for(String field:List.of("apps","sources","endpoints","sqlAssets")) {
+            List<JsonNode> items=list(copy.path(field));
+            items.sort(java.util.Comparator.comparing(n->n.path("id").asString()));
+            var array=copy.putArray(field);for(JsonNode item:items)array.add(item);
         }
-    }
-
-    private ObjectNode buildSnapshot(JsonNode ep, UUID revId, String fingerprint) {
-        ObjectNode snap = mapper.createObjectNode();
-        snap.put("revisionId", revId.toString());
-        snap.put("stamp", fingerprint);
-        snap.put("method", ep.path("method").asString("POST"));
-        snap.put("path", ep.path("path").asString("/"));
-        snap.put("sql", ep.path("sql").asString(""));
-        snap.set("params", ep.path("params"));
-        snap.put("datasourceId", ep.path("datasourceId").asString(""));
-        snap.put("timeoutSec", ep.path("timeoutSec").asInt(5));
-        snap.put("maxReturnRows", ep.path("maxReturnRows").asInt(1000));
-        snap.put("maxAffectedRows", ep.path("maxAffectedRows").asInt(1));
-        snap.put("responseShape", ep.path("responseShape").asString("rows"));
-        snap.put("responseTemplate", ep.path("responseTemplate").asString(""));
-        snap.put("successCode", ep.path("successCode").asString("0000"));
-        snap.put("failureCode", ep.path("failureCode").asString("9999"));
-        return snap;
-    }
-
-    private static String findAppCode(List<JsonNode> apps, String appId) {
-        for (JsonNode app : apps) {
-            if (appId.equals(app.path("id").asString())) return app.path("code").asString();
-        }
-        throw new IllegalStateException("app not found: " + appId);
-    }
-
-    private static String fingerprint(JsonNode ep) throws Exception {
-        String blob = String.join("\n",
-                ep.path("method").asString(),
-                ep.path("path").asString(),
-                ep.path("sql").asString(),
-                String.valueOf(ep.path("timeoutSec").asInt()),
-                String.valueOf(ep.path("maxReturnRows").asInt()),
-                String.valueOf(ep.path("maxAffectedRows").asInt()),
-                ep.path("jsonExample").asString(""),
-                ep.path("datasourceId").asString(""),
-                ep.path("params").toString());
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        return Base64.getEncoder().encodeToString(digest.digest(blob.getBytes(StandardCharsets.UTF_8)));
+        return copy;
     }
 
     private static List<JsonNode> list(JsonNode arr) {
         List<JsonNode> out = new ArrayList<>();
         if (arr != null && arr.isArray()) for (JsonNode n : arr) out.add(n);
         return out;
-    }
-
-    private static UUID uuid(String raw) {
-        return UUID.fromString(raw);
-    }
-
-    private static int count(Connection conn, String sql) throws Exception {
-        try (PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
-            rs.next();
-            return rs.getInt(1);
-        }
-    }
-
-    private static void exec(Connection conn, String sql, Object... args) throws Exception {
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            for (int i = 0; i < args.length; i++) {
-                Object v = args[i];
-                if (v == null) ps.setObject(i + 1, null);
-                else if (v instanceof UUID u) ps.setObject(i + 1, u);
-                else if (v instanceof Integer n) ps.setInt(i + 1, n);
-                else if (v instanceof Timestamp ts) ps.setTimestamp(i + 1, ts);
-                else ps.setString(i + 1, String.valueOf(v));
-            }
-            ps.executeUpdate();
-        }
     }
 
     private static String required(Map<String, String> opts, String key) {

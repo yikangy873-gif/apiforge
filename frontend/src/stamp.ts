@@ -20,6 +20,7 @@ export function endpointStamp(input: Pick<EndpointInput,
     params: input.params.map(p => ({ sourceKey: p.sourceKey, name: p.name, type: p.type,
       required: p.required, source: p.source, nullable: p.nullable ?? !p.required, hasDefault: p.hasDefault ?? false,
       defaultValue: p.hasDefault ? p.defaultValue : undefined, description: p.description ?? '', exampleValue: p.exampleValue, itemType: p.itemType })),
+    mode: input.mode ?? 'script', workflow: input.mode === 'workflow' ? input.workflow : undefined, responseMapping: input.mode === 'workflow' ? input.responseMapping : undefined,
     sql: input.sql, timeoutSec: input.timeoutSec,
     maxReturnRows: input.maxReturnRows, maxAffectedRows: input.maxAffectedRows,
     responseEncoding: input.responseEncoding ?? 'legacy', responseShape: input.responseShape ?? 'rows', responseTemplate: input.responseTemplate ?? '',
@@ -33,6 +34,7 @@ export function executionStamp(input: EndpointInput): string {
   return fnv(JSON.stringify({ method: input.method, datasourceId: input.datasourceId,
     params: input.params.map(p => ({ name: p.name, type: p.type, required: p.required, source: p.source, nullable: p.nullable ?? !p.required, hasDefault: p.hasDefault ?? false,
       defaultValue: p.hasDefault ? p.defaultValue : undefined, itemType: p.itemType })),
+    mode: input.mode ?? 'script', workflow: input.mode === 'workflow' ? input.workflow : undefined, responseMapping: input.mode === 'workflow' ? input.responseMapping : undefined,
     sql: input.sql, timeoutSec: input.timeoutSec, maxReturnRows: input.maxReturnRows,
     maxAffectedRows: input.maxAffectedRows }))
 }

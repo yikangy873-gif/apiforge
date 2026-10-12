@@ -60,7 +60,7 @@ function openRow(row: EndpointSummary) {
         <h1>{{ app.name }}</h1>
         <p class="sub">标识 {{ app.code }}。接口都挂在这个应用下面，每个接口只用一个数据源。</p>
       </div>
-      <button class="btn" @click="router.push(`/apps/${app.id}/endpoints/new`)">新建接口</button>
+      <div style="display:flex;gap:12px"><button class="btn line" @click="router.push(`/apps/${app.id}/sql-assets`)">SQL 库</button><button class="btn" @click="router.push(`/apps/${app.id}/endpoints/new`)">新建接口</button></div>
     </div>
     <table v-if="rows.length" class="data">
       <thead>
