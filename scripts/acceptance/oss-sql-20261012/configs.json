@@ -1,0 +1,63 @@
+[
+  {
+    "id": 1001122,
+    "type": 1.0,
+    "name": "系统帐号申请工单延期信息",
+    "sql": "with\n    filtered_account as (\n        select distinct on (acct ->> 'mssEmpNo')\n            a.*,\n            jsonb_set(\n                jsonb_set(\n                    jsonb_set(acct, '{ticketType}', to_jsonb('extend'::text)),\n                    '{permissionFrom}',\n                    to_jsonb(to_char(current_timestamp, 'yyyy-mm-dd hh24:mi:ss'))\n                ),\n                '{permissionTo}',\n                to_jsonb(\n                    to_char(current_timestamp + (x ->> 'postponeDays' || ' day')::interval, 'yyyy-mm-dd hh24:mi:ss')\n                )\n            ) as items,\n            jsonb_build_object(\n                'name',\n                acct ->> 'name',\n                'staffId',\n                acct ->> 'staffId',\n                'mssEmpNo',\n                acct ->> 'mssEmpNo',\n                'accountName',\n                acct ->> 'accountName',\n                'personnelId',\n                acct ->> 'personnelId',\n                'permissionLevel',\n                acct ->> 'permissionLevel',\n                'businessSystemCode',\n                acct ->> 'businessSystemCode'\n            ) as grouped\n        from\n            jsonb_array_elements(:accountItems::jsonb) as x\n            join account_order_info as a on true\n            join lateral jsonb_array_elements(a.account_items) as acct\n                on x ->> 'mssEmpNo' = acct ->> 'mssEmpNo'\n                and x ->> 'assetType' = acct ->> 'assetType'\n                and x ->> 'businessSystemCode' = acct ->> 'businessSystemCode'\n                and acct ->> 'ticketType' in ('register', 'extend', 'elevate')\n        order by acct ->> 'mssEmpNo', a.create_time desc\n    )\nselect\n    b.title as title,\n    b.reason as reason,\n    jsonb_build_array('extend') as ticketTypes,\n    b.business_system_code as businessSystemCode,\n    b.business_system_name as businessSystemName,\n    b.business_system_level as businessSystemLevel,\n    b.approval_account_type as approvalAccountType,\n    b.sensitive_perm_require as sensitivePermRequire,\n    b.high_perm_account as highPermAccount,\n    b.biz_system_belong as bizSystemBelong,\n    :staffId::bigint as applicantStaffId,\n    :staffName as applicantStaffName,\n    :mssEmpNo as applicantEmpNo,\n    b.liaison_staff_names as liaisonStaffNames,\n    b.liaison_staff_ids as liaisonStaffIds,\n    b.liaison_emp_nos as liaisonEmpNos,\n    b.direct_leader_staff_id as directLeaderStaffId,\n    b.direct_leader_staff_name as directLeaderStaffName,\n    b.direct_leader_emp_no as directLeaderEmpNo,\n    b.system_leader_staff_id as systemLeaderStaffId,\n    b.system_leader_staff_name as systemLeaderStaffName,\n    b.system_leader_emp_no as systemLeaderEmpNo,\n    b.packager_staff_id as packagerStaffId,\n    b.packager_staff_name as packagerStaffName,\n    b.packager_emp_no as packagerEmpNo,\n    b.auditor_staff_id as auditorStaffId,\n    b.auditor_staff_name as auditorStaffName,\n    b.auditor_emp_no as auditorEmpNo,\n    (select jsonb_agg(items) from filtered_account) as accountItems,\n    (select jsonb_build_object('extend', jsonb_agg(grouped)) from filtered_account) as itemsByTicketType\nfrom filtered_account as b\nlimit 1;",
+    "params": [
+      "staffId",
+      "staffName",
+      "mssEmpNo",
+      "accountItems"
+    ]
+  },
+  {
+    "id": 1001120,
+    "type": 2.0,
+    "name": "4A资源纳管台账查询",
+    "sql": "select\n    acct ->> 'a4Action' as a4Action,\n    acct ->> 'resourceIp' as resourceIp,\n    acct ->> 'ticketType' as ticketType,\n    acct ->> 'resourceUrl' as resourceUrl,\n    acct ->> 'resourceName' as resourceName,\n    acct ->> 'resourcePort' as resourcePort,\n    acct ->> 'resourceType' as resourceType,\n    acct ->> 'socOwnerName' as socOwnerName,\n    acct ->> 'dataAssetCode' as dataAssetCode,\n    acct ->> 'socRecordName' as socRecordName,\n    (acct ->> 'socRegistered')::boolean as socRegistered,\n    acct ->> 'socOwnerAccount' as socOwnerAccount,\n    acct ->> 'emergencyChannel' as emergencyChannel,\n    acct -> 'dataPermissionNames' as dataPermissionNames,\n    (\n        select jsonb_agg(jsonb_build_object('orderId', bb.order_id, 'orderCode', bb.order_code))\n        from\n            account_order_info as aa\n            join app_flow_order as bb on bb.order_id = aa.order_id\n            left join lateral jsonb_array_elements(aa.account_items) as cc on true\n        where\n            cc ->> 'ticketType' = '4a_manage'\n            and cc ->> 'resourceIp' = acct ->> 'resourceIp'\n    ) as ticketList,\n    to_char(a.create_time, 'yyyy-mm-dd hh24:mi:ss') as createTime,\n    a.order_id as orderId,\n    count(*) over () as total\nfrom\n    account_order_info as a\n    join app_flow_order as b on b.order_id = a.order_id\n    left join lateral jsonb_array_elements(a.account_items) as acct on true\nwhere\n    b.order_state = '10F'\n    and acct ->> 'ticketType' = '4a_manage'\n    and (\n        nullif(:keyword::text, '') is null\n        or position(:keyword in acct ->> 'name') > 0\n        or position(:keyword in acct ->> 'mssEmpNo') > 0\n        or position(:keyword in acct ->> 'accountName') > 0\n    )\norder by a.create_time desc;",
+    "params": [
+      "keyword"
+    ]
+  },
+  {
+    "id": 1001013,
+    "type": 0.0,
+    "name": "联通变更操作工单发起审批",
+    "sql": "insert into unicom_change_operation_order\n    (\n        order_id,\n        order_code,\n        order_title,\n        order_creator,\n        contact_phone,\n        company,\n        department,\n        major,\n        start_time,\n        end_time,\n        operation_content,\n        attachments,\n        \"system\"\n    )\nvalues\n    (\n        :Start_info_orderId::numeric,\n        :orderCode,\n        :orderTitle,\n        :orderCreator,\n        :contactPhone,\n        :company,\n        :department,\n        :major,\n        :startTime::timestamp,\n        :endTime::timestamp,\n        :operationContent,\n        :attachment,\n        :system\n    );\n",
+    "params": [
+      "Start_info_orderId",
+      "orderCode",
+      "orderTitle",
+      "orderCreator",
+      "contactPhone",
+      "company",
+      "department",
+      "major",
+      "startTime",
+      "endTime",
+      "operationContent",
+      "attachment",
+      "system"
+    ]
+  },
+  {
+    "id": 1001113,
+    "type": 0.0,
+    "name": "系统帐号申请角色管理-更新",
+    "sql": "update account_role\nset\n    business_system_code = coalesce(:businessSystemCode, business_system_code),\n    business_system_name = coalesce(:businessSystemName, business_system_name),\n    role_name = coalesce(:roleName, role_name),\n    role_desc = coalesce(:roleDesc, role_desc),\n    role_permissions = coalesce(:rolePermissions::jsonb, role_permissions),\n    role_permission_names = coalesce(:rolePermissionNames::jsonb, role_permission_names),\n    staff_id = :staffId::bigint,\n    staff_name = :staffName,\n    staff_phone = :staffPhone,\n    state = :state,\n    update_time = current_timestamp\nwhere id = :id::numeric;",
+    "params": [
+      "businessSystemCode",
+      "businessSystemName",
+      "roleName",
+      "roleDesc",
+      "rolePermissions",
+      "rolePermissionNames",
+      "staffId",
+      "staffName",
+      "staffPhone",
+      "state",
+      "id"
+    ]
+  }
+]
