@@ -787,3 +787,8 @@ textarea.sql-dark:focus {
 .other-toggle { font-size: 14px; font-weight: 650; color: var(--title); }
 .btn-ico { font-size: 11px; margin-right: 4px; }
 .parse-result-card .table-scroll { max-height: 320px; }
+
+/* Compact navigation on the editing workbench; other screens retain their shell. */
+.editor-shell{grid-template-rows:44px 1fr;background:#f5f8fc}.editor-shell .topbar{padding:0 16px}.editor-shell .topbar .logo{font-size:12px}.editor-shell .topbar-right{gap:8px}.editor-shell .top-search{min-width:160px;padding:2px 10px}.editor-shell .top-icon-btn{height:28px;width:28px}.editor-shell .body{grid-template-columns:76px minmax(0,1fr)}.editor-shell .nav-aside{background:#f8fbff;border-right:1px solid #e2eaf5;padding:12px 6px}.editor-shell .nav-aside button{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;font-size:10px;padding:10px 2px;margin-bottom:6px;color:#7486a1;border-radius:7px}.editor-shell .nav-aside button.on{background:#e5efff;color:#1467e8}.editor-shell .nav-aside .nav-ico{font-size:17px;margin:0}.editor-shell .body>main{padding:16px 22px;min-width:0}.editor-shell .nav-aside button.nav-disabled{opacity:.45}@media(max-width:700px){.editor-shell .body{grid-template-columns:54px minmax(0,1fr)}.editor-shell .body>main{padding:12px 10px}.editor-shell .top-search{display:none}.editor-shell .nav-aside{padding:8px 3px}.editor-shell .nav-aside button{font-size:9px}}
+
+.editor-shell .body>main{background:#f5f8fc}

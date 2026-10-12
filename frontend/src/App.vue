@@ -5,11 +5,12 @@ import { useRoute, useRouter } from 'vue-router'
 const route = useRoute()
 const router = useRouter()
 const onSources = computed(() => route.path.startsWith('/datasources'))
+const onEditor = computed(() => route.name === 'endpoint' || route.name === 'endpoint-new')
 const onApis = computed(() => !onSources.value)
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ 'editor-shell': onEditor }">
     <header class="topbar">
       <div class="logo"><div class="mark">页</div>灵页 · 接口工厂</div>
       <div class="topbar-right">

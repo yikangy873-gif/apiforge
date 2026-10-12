@@ -10,6 +10,7 @@ const emit = defineEmits<{ 'update:params': [value: ParamRow[]]; 'update:payload
 const panel = ref<HTMLElement | null>(null)
 const focusedParam = ref('')
 async function focusParam(name: string) {
+  search.value = ''
   focusedParam.value = name
   await nextTick()
   const row = Array.from(panel.value?.querySelectorAll<HTMLElement>('[data-param-row]') ?? []).find(el => el.dataset.paramRow === name)
@@ -18,7 +19,9 @@ async function focusParam(name: string) {
   setTimeout(() => { if (focusedParam.value === name) focusedParam.value = '' }, 1800)
 }
 defineExpose({ focusParam })
-const mode = ref<'form' | 'json'>('form')
+const mode = ref<'form' | 'json'>('json')
+const search = ref('')
+const matches = (name: string) => name.toLowerCase().includes(search.value.trim().toLowerCase())
 const advanced = ref<Record<number, boolean>>({})
 const valueDrafts = ref<Record<string, string>>({})
 const advancedDrafts = ref<Record<string, string>>({})
@@ -94,6 +97,7 @@ function removeParam(index: number) {
   emit('update:params', props.params.filter((_, i) => i !== index))
 }
 function add() {
+  search.value = ''
   let n = 1; while (props.params.some(p => p.name === `param${n}`)) n++
   emit('update:params', [...props.params, { name: `param${n}`, sourceKey: `param${n}`, type: 'string', required: false, typeConfirmed: false }])
 }
@@ -107,24 +111,16 @@ function applyImport() {
 </script>
 <template>
   <section ref="panel" class="parameter-panel">
-    <div class="panel-heading"><h2>参数与测试输入 <small>{{ params.length }}</small></h2><div class="actions">
-      <button class="btn ghost btn-sm" @click="importDraft = jsonExample; importing = true">导入 JSON</button>
-      <button class="btn ghost btn-sm" :disabled="!body || !params.some(p => p.exampleValue !== undefined && (p.exampleValue !== null || (p.nullable ?? !p.required)))" @click="body && outputPayload(fillExampleValues(body, params))">填入示例值</button><button class="btn ghost btn-sm" @click="add">添加参数</button>
-      <div class="segmented"><button :class="{ active: mode === 'form' }" @click="mode = 'form'">表单</button><button :class="{ active: mode === 'json' }" @click="mode = 'json'">JSON</button></div>
-    </div></div>
+    <div class="panel-heading"><h2>请求参数 <small>{{ params.length }}</small></h2><div class="actions"><input class="param-search" v-model="search" type="search" aria-label="搜索参数" placeholder="搜索参数" /><button class="btn line btn-sm" @click="add">＋ 添加参数</button></div></div>
     <div class="table-scroll"><table class="param-table">
-      <thead><tr><th>请求字段名</th><th>类型</th><th>必填</th><th>SQL</th><th v-if="mode === 'form'">本次测试值</th><th></th></tr></thead>
-      <tbody><template v-for="(p, i) in params" :key="i"><tr :data-param-row="p.name" :class="{ highlighted: focusedParam === p.name }">
+      <thead><tr><th>请求字段名</th><th>类型</th><th>必填</th><th>绑定</th><th></th></tr></thead>
+      <tbody><template v-for="(p, i) in params" :key="i"><tr :data-param-row="p.name" :class="{ highlighted: focusedParam === p.name }" v-show="matches(p.name)">
         <td><input :aria-label="`参数 ${i + 1} 名称`" maxlength="63" :value="p.name" @input="patch(i, { name: ($event.target as HTMLInputElement).value })" /><small v-if="p.sourceKey !== p.name" class="sub">导入来源 {{ p.sourceKey }}</small></td>
         <td><select :aria-label="`${p.name} 类型`" :value="p.typeConfirmed === false ? '' : p.type" @change="patch(i, { type: ($event.target as HTMLSelectElement).value as ParamType, typeConfirmed: true })"><option value="" disabled>待确认</option><option v-for="t in (['integer', 'number', 'string', 'boolean', 'null', 'array', 'json', 'jsonb'] as const)" :key="t" :value="t">{{ paramTypeLabel(t) }}</option></select></td>
         <td><input type="checkbox" :aria-label="`${p.name} 必填`" :checked="p.required" @change="patch(i, { required: ($event.target as HTMLInputElement).checked })" /></td>
-        <td><span :class="binds.includes(p.name) ? 'bound' : 'sub'">{{ binds.includes(p.name) ? ':' + p.name : '未使用' }}</span></td>
-        <td v-if="mode === 'form'"><div class="test-value"><select :aria-label="`${p.name} 值状态`" :value="state(p)" :disabled="!body" @change="setState(p, ($event.target as HTMLSelectElement).value)"><option value="omit">省略</option><option value="value">传值</option><option value="null">null</option></select>
-          <select v-if="p.type === 'boolean' && state(p) === 'value'" :aria-label="`${p.name} 测试值`" :value="String(body?.[p.name])" @change="setValue(p, ($event.target as HTMLSelectElement).value)"><option value="true">true</option><option value="false">false</option></select>
-          <input v-else :aria-label="`${p.name} 测试值`" :disabled="state(p) !== 'value' || !body" :value="state(p) === 'value' ? (valueDrafts[p.name] ?? valueText(body?.[p.name])) : ''" placeholder="测试值" @input="setValue(p, ($event.target as HTMLInputElement).value)" />
-        </div></td>
+        <td><span :title="binds.includes(p.name) ? ':' + p.name : '未被 SQL 使用'" :class="binds.includes(p.name) ? 'bound' : 'sub'">{{ binds.includes(p.name) ? '已绑定' : '未使用' }}</span></td>
         <td class="row-actions"><button class="advanced-toggle" :aria-label="`${p.name} 高级设置`" @click="advanced[i] = !advanced[i]">高级</button><button class="row-remove" :aria-label="`移除参数 ${p.name}`" :disabled="binds.includes(p.name)" @click="removeParam(i)">×</button></td>
-      </tr><tr v-if="rowIssues[i]?.length" class="parameter-errors"><td :colspan="mode === 'form' ? 6 : 5"><button v-for="issue in rowIssues[i]" :key="issue" @click="focusParam(p.name)">{{ issue }}</button></td></tr><tr v-if="advanced[i]" class="advanced-row"><td :colspan="mode === 'form' ? 6 : 5"><div class="advanced-grid">
+      </tr><tr v-if="rowIssues[i]?.length && matches(p.name)" class="parameter-errors"><td colspan="5"><button v-for="issue in rowIssues[i]" :key="issue" @click="focusParam(p.name)">{{ issue }}</button></td></tr><tr v-if="advanced[i] && matches(p.name)" class="advanced-row"><td colspan="5"><div class="advanced-grid">
         <label class="check-field"><input type="checkbox" :aria-label="`${p.name} 允许 null`" :checked="p.nullable ?? !p.required" @change="patch(i, { nullable: ($event.target as HTMLInputElement).checked })" />允许 null</label>
         <label class="check-field"><input type="checkbox" :aria-label="`${p.name} 使用默认值`" :checked="p.hasDefault ?? false" @change="patch(i, { hasDefault: ($event.target as HTMLInputElement).checked })" />缺字段时使用默认值</label>
         <label v-if="p.type === 'array'">元素类型<select :aria-label="`${p.name} 数组元素类型`" :value="p.itemType ?? ''" @change="patch(i, { itemType: ($event.target as HTMLSelectElement).value as ParamRow['itemType'] })"><option value="" disabled>选择类型</option><option v-for="t in (['integer','number','string','boolean'] as const)" :key="t" :value="t">{{ paramTypeLabel(t) }}</option></select></label>
@@ -133,8 +129,18 @@ function applyImport() {
         <label>示例值（JSON）<input :aria-label="`${p.name} 示例值`" :value="advancedValue(i, 'exampleValue')" @input="setAdvancedValue(i, 'exampleValue', ($event.target as HTMLInputElement).value)" /></label>
       </div><p v-if="advancedErrors[`${i}:defaultValue`] || advancedErrors[`${i}:exampleValue`]" class="badbox">{{ advancedErrors[`${i}:defaultValue`] || advancedErrors[`${i}:exampleValue`] }}</p></td></tr></template></tbody>
     </table></div>
+    <p v-if="params.length && !params.some(p => matches(p.name))" class="empty-inline">没有匹配的参数</p>
     <p v-if="!params.length" class="empty-inline">SQL 中输入 :参数名 即会加入此表，也可导入 JSON。</p>
-    <CodeEditor v-if="mode === 'json'" :model-value="payload" label="本次测试 JSON" language="json" @update:model-value="emit('update:payload', $event)" />
+    <div class="parameter-summary">共 {{ params.length }} 个参数 · SQL 参数自动同步<span>点击「高级」配置默认值与可空</span></div>
+    <div class="test-input-section">
+      <div class="panel-heading"><h2>测试输入</h2><div class="actions"><div class="segmented"><button :class="{ active: mode === 'form' }" @click="mode = 'form'">表单</button><button :class="{ active: mode === 'json' }" @click="mode = 'json'">JSON</button></div><button class="btn ghost btn-sm" @click="importDraft = jsonExample; importing = true">导入 JSON</button><button class="btn ghost btn-sm" :disabled="!body || !params.some(p => p.exampleValue !== undefined && (p.exampleValue !== null || (p.nullable ?? !p.required)))" @click="body && outputPayload(fillExampleValues(body, params))">填入示例值</button></div></div>
+      <CodeEditor v-if="mode === 'json'" :model-value="payload" label="本次测试 JSON" language="json" @update:model-value="emit('update:payload', $event)" />
+      <div v-else class="test-form-scroll"><table class="param-table"><thead><tr><th>请求字段</th><th>本次测试值</th></tr></thead><tbody><tr v-for="p in params" :key="p.name"><td class="value-name">{{ p.name }}</td>        <td><div class="test-value"><select :aria-label="`${p.name} 值状态`" :value="state(p)" :disabled="!body" @change="setState(p, ($event.target as HTMLSelectElement).value)"><option value="omit">省略</option><option value="value">传值</option><option value="null">null</option></select>
+          <select v-if="p.type === 'boolean' && state(p) === 'value'" :aria-label="`${p.name} 测试值`" :value="String(body?.[p.name])" @change="setValue(p, ($event.target as HTMLSelectElement).value)"><option value="true">true</option><option value="false">false</option></select>
+          <input v-else :aria-label="`${p.name} 测试值`" :disabled="state(p) !== 'value' || !body" :value="state(p) === 'value' ? (valueDrafts[p.name] ?? valueText(body?.[p.name])) : ''" placeholder="测试值" @input="setValue(p, ($event.target as HTMLInputElement).value)" />
+        </div></td>
+</tr></tbody></table></div>
+    </div>
     <p v-if="!body" class="badbox">测试 JSON 尚未完成，请在 JSON 模式修正。</p>
     <div v-if="importing" class="modal-shade" @click.self="importing = false"><section class="import-dialog" role="dialog" aria-modal="true" aria-label="导入 JSON 参数">
       <div class="panel-heading"><h2>导入 JSON 参数</h2><button class="row-remove" aria-label="关闭导入" @click="importing = false">×</button></div>
@@ -150,4 +156,6 @@ function applyImport() {
 .row-actions{white-space:nowrap}.advanced-toggle{border:0;background:none;color:#6885af;font-size:11px;cursor:pointer;padding:4px}.advanced-row{background:#f8faff}.advanced-grid{display:grid;grid-template-columns:repeat(3,minmax(160px,1fr));gap:14px;padding:5px}.advanced-grid label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#74849b}.advanced-grid .check-field{flex-direction:row;align-items:center}.advanced-grid input[type=checkbox]{width:auto;min-width:0}
 .param-table tr.highlighted{background:#edf4ff;box-shadow:inset 3px 0 #3884ea}
 .parameter-errors td{padding-top:0;background:#fffafa}.parameter-errors button{display:inline-block;background:none;border:0;text-align:left;color:#bd5360;font-size:11px;padding:3px 10px 3px 0;cursor:pointer}.import-preview{width:100%;border-collapse:collapse;margin:12px 0;font-size:12px}.import-preview td,.import-preview th{text-align:left;padding:8px;border-bottom:1px solid #edf0f5}.import-preview th{color:#8090a5;font-weight:500}.import-preview small{display:block;color:#8794a6;font-size:11px;margin-top:3px}.import-preview strong{font-weight:500}.import-preview .new{color:#1c865f}.import-preview .retained{color:#6481a5}.import-preview .conflict{color:#b97727}
+
+.parameter-panel{height:100%;display:flex;flex-direction:column;gap:0}.panel-heading{min-height:32px;margin-bottom:8px;flex-wrap:wrap}.panel-heading h2{font-size:14px;color:#263c5a}.panel-heading small{background:#edf3fc;border-radius:12px;padding:2px 7px}.actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.param-search{width:125px;min-width:0;font-size:12px;padding:5px 8px}.parameter-panel>.table-scroll{height:244px;flex:0 0 244px;border:1px solid #e6edf7;border-radius:6px;scrollbar-gutter:stable}.param-table th{position:sticky;top:0;z-index:1;background:#f3f7fc}.param-table td,.param-table th{padding:5px 7px;font-size:12px}.param-table input:not([type=checkbox]),.param-table select{padding:4px 6px;font-size:12px;min-width:64px;height:28px;border-color:transparent;background:transparent}.param-table input:hover,.param-table select:hover{border-color:#d8e4f5;background:white}.param-table input:focus,.param-table select:focus{border-color:#4386ed;background:white}.param-table td:first-child{width:42%;min-width:140px}.bound{font-size:11px;white-space:nowrap}.advanced-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.parameter-summary{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#8191a9;padding:8px 0}.parameter-summary span{color:#6480a6}.test-input-section{border-top:1px solid #e7edf6;padding-top:10px;flex:1;min-height:0;display:flex;flex-direction:column}.test-input-section :deep(.code-editor){flex:1;--editor-height:230px;min-height:180px;resize:none}.test-form-scroll{flex:1;min-height:180px;max-height:260px;overflow:auto}.value-name{overflow-wrap:anywhere;color:#5b6f8c}.test-value{min-width:180px}.import-dialog{max-height:90vh;overflow:auto}.import-dialog :deep(.code-editor){height:244px}.parameter-panel>.badbox{flex-shrink:0}@media(max-width:600px){.param-search{width:100px}.parameter-summary span{display:none}.test-input-section .panel-heading{align-items:flex-start}.advanced-grid{grid-template-columns:1fr}}
 </style>
