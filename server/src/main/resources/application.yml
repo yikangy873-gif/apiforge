@@ -1,0 +1,48 @@
+# 灵页 Boot 入口默认配置（阶段2）。口令仅通过环境变量注入，勿写入仓库。
+server:
+  port: ${LINGYE_PORT:18081}
+  address: 127.0.0.1
+  shutdown: graceful
+
+spring:
+  application:
+    name: lingye-server
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${LINGYE_META_URL:jdbc:postgresql://127.0.0.1:16332/lingye_meta}
+    username: ${LINGYE_META_USER:lingye}
+    password: ${LINGYE_META_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      pool-name: lingye-meta
+      maximum-pool-size: 5
+      minimum-idle: 1
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+
+lingye:
+  # 也可用环境变量 LINGYE_DATA；两者都空则启动失败
+  data: ${LINGYE_DATA:}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{requestId:-}]"

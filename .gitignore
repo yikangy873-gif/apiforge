@@ -1,0 +1,24 @@
+# Dependencies and build outputs
+frontend/node_modules/
+frontend/dist/
+server/target/
+# Local data, credentials, database clusters, logs and process state
+data/
+pgdemo/
+scripts/run/
+*.log
+*.pid
+*.pass
+.pw
+.demo-pw
+.pgpass
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.jks
+.DS_Store
+.idea/
+.vscode/

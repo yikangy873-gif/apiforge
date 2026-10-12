@@ -1,0 +1,372 @@
+import type { PublishedContract } from './publishedContract'
+export type HttpMethod = 'POST' | 'GET'
+
+export type ParamType = 'integer' | 'number' | 'string' | 'boolean' | 'null' | 'array' | 'json' | 'jsonb'
+
+export interface ParamRow {
+  sourceKey: string
+  /** SQL 自动补全的类型未经用户确认；仅本地提示。 */
+  typeConfirmed?: boolean
+  name: string
+  type: ParamType
+  required: boolean
+  nullable?: boolean
+  hasDefault?: boolean
+  defaultValue?: unknown
+  description?: string
+  exampleValue?: unknown
+  itemType?: 'integer' | 'number' | 'string' | 'boolean'
+  /** 契约 source：query | path | body。缺省时试调用按 method 推断（GET→query，POST→body）。 */
+  source?: 'query' | 'path' | 'body'
+}
+
+export type TestStatus = 'untested' | 'passed' | 'failed' | 'unknown'
+
+/** 返回外形。没有该字段时页面不把它当成已保存。 */
+export type ResponseShape = 'rows' | 'array' | 'object'
+
+export type DatasourceStatus = 'untested' | 'connected' | 'stale'
+
+export interface App {
+  id: string
+  name: string
+  code: string
+  endpointCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EndpointSummary {
+  id: string
+  appId: string
+  name: string
+  path: string
+  method: HttpMethod
+  datasourceId: string | null
+  datasourceName: string
+  testStatus: TestStatus
+  revisionId?: string | null
+  testedRevisionId?: string | null
+  publishedRevisionId?: string | null
+  draftDiffersFromPublished?: boolean
+  /** 列表摘要可选；缺省当未发布 */
+  published?: boolean
+  publishedAt?: string | null
+  /** 列表摘要可选；缺省显示 — */
+  responseEncoding?: 'legacy' | 'structured'
+  responseShape?: ResponseShape
+  /** 是否配置了非空外壳；也可由 responseTemplate 非空推断 */
+  hasTemplate?: boolean
+  responseTemplate?: string | null
+  /** 乐观锁版本；列表可能带回 */
+  rowVersion?: number
+}
+
+export interface Endpoint {
+  publishedContract?: PublishedContract | null
+  id: string
+  appId: string
+  name: string
+  path: string
+  method: HttpMethod
+  contentType: 'application/json'
+  datasourceId: string | null
+  jsonExample: string
+  params: ParamRow[]
+  sql: string
+  timeoutSec: number
+  maxReturnRows: number
+  maxAffectedRows: number
+  testStatus: TestStatus
+  /** 兼容旧字段：阶段3 起与 testedRevisionId / revisionId 同值，不再是时间戳。 */
+  testedStamp: string | null
+  /** 服务端确认当前修订及数据源配置仍具有有效测试证明。 */
+  testCurrent?: boolean
+  /** 当前草稿修订 ID（已保存）。 */
+  revisionId?: string | null
+  /** 最近一次有效测试对应的修订 ID。 */
+  testedRevisionId?: string | null
+  /** 测试完成时间（ISO）。 */
+  testedAt?: string | null
+  /** 当前线上生效的修订 ID。 */
+  publishedRevisionId?: string | null
+  published?: boolean
+  publishedAt?: string | null
+  callUrl?: string | null
+  /** 草稿内容是否与已发布快照不同（后端为准）。 */
+  draftDiffersFromPublished?: boolean
+  willUnpublish?: boolean
+  outputFields: string[]
+  lastTest: RealScriptTest | null
+  /** 详情里有才算已保存。缺省时不要在本地补一个。 */
+  responseEncoding?: 'legacy' | 'structured'
+  responseShape?: ResponseShape
+  /** 详情里有才回显。没有该字段时输入框为空，不要本地补成示例外壳。 */
+  responseTemplate?: string
+  successCode?: string
+  successMessage?: string
+  failureCode?: string
+  failureMessage?: string
+  /** 乐观锁版本（详情必有；保存 PUT 原样带回） */
+  rowVersion?: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EndpointInput {
+  name: string
+  path: string
+  method: HttpMethod
+  datasourceId: string | null
+  jsonExample: string
+  params: ParamRow[]
+  sql: string
+  timeoutSec: number
+  maxReturnRows: number
+  maxAffectedRows: number
+  /** 保存时交给现有接口。rows | array | object。 */
+  responseEncoding?: 'legacy' | 'structured'
+  responseShape?: ResponseShape
+  /** 保存时始终带上。空白交空字符串，方便后端清掉外壳、回到 responseShape。 */
+  responseTemplate?: string
+  /** 保存时始终带上。空白用默认 0000 / 成功 / 9999 / 失败。 */
+  successCode?: string
+  successMessage?: string
+  failureCode?: string
+  failureMessage?: string
+  /** 更新时带回详情的 rowVersion；缺省则后端不做冲突检测 */
+  rowVersion?: number
+}
+
+export interface DatasourceReference {
+  appId: string
+  appName: string
+  endpointId: string
+  endpointName: string
+  path: string
+}
+
+export interface Datasource {
+  id: string
+  name: string
+  dbType: 'postgresql'
+  host: string
+  port: number
+  database: string
+  schema: string
+  username: string
+  options: string
+  status: DatasourceStatus
+  references: DatasourceReference[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DatasourceInput {
+  name: string
+  dbType: 'postgresql'
+  host: string
+  port: number
+  database: string
+  schema: string
+  username: string
+  /** 空字符串表示编辑时不修改已保存的密码。密码不会出现在查询结果里。 */
+  password?: string
+  options: string
+}
+
+/** 只有测试连接接口真实返回成功时，页面才会带上这个证明。 */
+export interface ConnectionProof {
+  token: 'backend'
+}
+
+export interface ConnectionTestRequest {
+  id?: string
+  name: string
+  dbType: 'postgresql'
+  host: string
+  port: number
+  database: string
+  schema: string
+  username: string
+  password?: string
+  options: string
+}
+
+export type ConnectionTestResult =
+  | {
+      unreachable: true
+      ok: false
+      reason: string
+      request: { method: 'POST'; path: string; bodyFields: string[] }
+      responseFields: string[]
+    }
+  | { unreachable: false; ok: true; proof: ConnectionProof }
+  | { unreachable: false; ok: false; reason: string }
+
+export interface DeleteDatasourceResult {
+  deleted: boolean
+  references: DatasourceReference[]
+}
+
+export type StatementRunStatus = 'success' | 'failed' | 'unknown' | 'skipped'
+
+export interface StatementTestResult {
+  index: number
+  status: StatementRunStatus
+  affectedRows: number | null
+  returnedFields: string[]
+  message?: string
+}
+
+export type LimitExceeded = 'timeout' | 'maxReturnRows' | 'maxAffectedRows'
+
+/** 后端真实返回的测试结果。测试不提交事务。 */
+export type TransactionStatus = 'not_started' | 'committed' | 'rolled_back' | 'unknown'
+
+export interface RealScriptTest {
+  field?: string
+  unreachable: false
+  /** 契约要求测试不提交。页面原样使用后端返回值，不改写成 false。 */
+  committed: boolean
+  outcome: 'passed' | 'failed' | 'unknown'
+  rolledBack: boolean
+  /** 后端如实返回；缺省时不本地推算。 */
+  transactionStatus?: TransactionStatus
+  limitExceeded: LimitExceeded | null
+  statements: StatementTestResult[]
+  outputFields: string[]
+  message?: string
+  revisionId?: string
+  testedAt?: string
+  requestId?: string
+  /**
+   * 测试结果行数据 / 正式信封中的 data。Bay 补齐前可能缺省；
+   * 有则结果区优先展示，不在前端伪造。
+   */
+  data?: unknown
+  /** 正式信封 code（若 /test 已带回）。 */
+  code?: string | number
+  /** 后端原始响应体，供「完整测试 JSON」展示；不参与发布判定。 */
+  raw?: unknown
+  result?: {
+    statementIndex: number | null
+    columns: { name: string; dbType: string; jsonType: string; nullable: boolean | null }[]
+    rows: Record<string, unknown>[]
+    rowCount: number
+    previewTruncated: boolean
+  }
+  responsePreview?: { status: number; body: unknown; omitted: boolean }
+}
+
+export type ScriptTestResult =
+  | {
+      unreachable: true
+      reason: string
+      request: { method: 'POST'; path: string; bodyFields: string[] }
+      responseFields: string[]
+    }
+  | RealScriptTest
+
+export interface SqlAnalysis {
+  parameters: string[]
+  statements: { index: number; kind: 'read' | 'write' | 'unsupported'; predictedColumns: string[] | null }[]
+  diagnostics: { code: string; severity: string; message: string; field?: string | null; statementIndex: number | null;
+    range: { startLine: number; startColumn: number; endLine: number; endColumn: number } | null }[]
+  status: 'valid' | 'invalid' | 'unverified'
+}
+
+export interface ScriptTestRequest {
+  draft?: boolean
+  revisionId?: string
+  responseEncoding?: 'legacy' | 'structured'
+  responseShape?: ResponseShape
+  responseTemplate?: string
+  successCode?: string
+  successMessage?: string
+  failureCode?: string
+  failureMessage?: string
+  method: HttpMethod
+  datasourceId: string
+  sql: string
+  params: ParamRow[]
+  /** 本次请求 JSON，不是配置示例的替身。示例值不能写进 SQL。 */
+  payload: unknown
+  timeoutSec: number
+  maxReturnRows: number
+  maxAffectedRows: number
+}
+
+export interface PublishBlockReason {
+  code: string
+  message: string
+}
+
+export interface PublishResult {
+  ok: boolean
+  blocked: boolean
+  message: string
+  /** 发布成功时后端返回的正式调用地址，如 POST http://127.0.0.1:18080/api/open/... */
+  callUrl?: string
+  method?: string
+  path?: string
+  revisionId?: string
+  publishedRevisionId?: string
+  releaseId?: string
+  blockReasons: PublishBlockReason[]
+  requestId?: string
+}
+
+/** 正式调用记录（字段名以 Bay 为准；前端兼容常见别名） */
+export interface EndpointCall {
+  time?: string
+  at?: string
+  createdAt?: string
+  method?: string
+  path?: string
+  clientAddress?: string
+  clientIp?: string
+  remoteAddr?: string
+  params?: unknown
+  requestParams?: unknown
+  requestBody?: unknown
+  result?: string
+  outcome?: string
+  code?: string | number
+  httpStatus?: number
+  status?: number
+  durationMs?: number
+  duration?: number
+  rowOrAffectedCount?: number
+  rowCount?: number
+  affectedRows?: number
+  failureReason?: string
+  reason?: string
+  message?: string
+  test?: boolean
+  isTest?: boolean
+}
+
+export interface EndpointCallsResult {
+  calls: EndpointCall[]
+  /** 后端不可用或未实现时的说明；有值时页面展示空状态+原因，不造假数据 */
+  unavailableReason?: string
+}
+
+/** GET …/revisions 单行摘要 */
+export interface RevisionSummary {
+  revisionId: string
+  stamp?: string | null
+  method?: string | null
+  path?: string | null
+  sqlPreview?: string | null
+  published?: boolean
+  currentDraft?: boolean
+}
+
+/** POST …/rollback 成功体：endpoint 详情 + 提示字段 */
+export interface RollbackResult extends Endpoint {
+  ok?: boolean
+  rolledBackFromRevisionId?: string
+  message?: string
+}

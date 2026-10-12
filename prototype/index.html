@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>灵页 · 接口工厂</title>
+<style>
+  :root { --bg:#eef2f7; --ink:#1f2a37; --muted:#8b95a5; --line:#e6ebf2; --blue:#2f6bff; --title:#1e3a5f; --ok:#1f9d55; --ok-bg:#e9f8ef; --danger:#d14343; --danger-bg:#fdecec; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif; color:var(--ink); background:var(--bg); height:100vh; display:grid; grid-template-rows:56px 1fr; }
+  header { background:#fff; border-bottom:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; padding:0 18px; }
+  .logo { display:flex; align-items:center; gap:8px; font-weight:650; }
+  .mark { width:26px; height:26px; border-radius:7px; background:var(--blue); color:#fff; display:grid; place-items:center; font-size:14px; }
+  .user { width:32px; height:32px; border-radius:50%; background:#e8eef8; display:grid; place-items:center; font-size:13px; color:#4b5b73; }
+  .shell { display:grid; grid-template-columns:196px 1fr; min-height:0; }
+  aside { background:#f7f9fc; border-right:1px solid var(--line); padding:14px 10px; }
+  aside button { width:100%; text-align:left; border:0; background:transparent; border-radius:8px; padding:10px 12px; color:#4b5b73; cursor:pointer; font-size:14px; margin-bottom:4px; }
+  aside button.on { background:#e7f0ff; color:var(--blue); font-weight:600; }
+  main { padding:20px 24px; overflow:auto; }
+  .top { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:14px; gap:12px; }
+  h1 { margin:0; font-size:20px; color:var(--title); }
+  .sub { margin:6px 0 0; color:var(--muted); font-size:13px; }
+  .crumb { font-size:13px; color:var(--muted); margin-bottom:8px; }
+  .crumb a { color:var(--blue); cursor:pointer; text-decoration:none; }
+  .btn { border:0; background:var(--blue); color:#fff; border-radius:6px; padding:8px 14px; cursor:pointer; font-size:14px; }
+  .btn.line { background:#fff; color:var(--blue); border:1px solid #c9d8ff; }
+  .btn.ghost { background:#fff; color:#4b5b73; border:1px solid var(--line); }
+  table { width:100%; background:#fff; border-collapse:collapse; border-radius:10px; overflow:hidden; }
+  th,td { text-align:left; padding:13px 16px; border-bottom:1px solid var(--line); font-size:14px; }
+  th { color:var(--muted); font-weight:500; background:#fbfcfe; }
+  tr.click { cursor:pointer; } tr.click:hover td { background:#f7faff; }
+  .dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--ok); margin-right:6px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  label { display:block; font-size:12px; color:var(--muted); margin-bottom:6px; }
+  input,select,textarea { width:100%; border:1px solid #dbe2ec; border-radius:6px; padding:8px 10px; font:14px inherit; }
+  textarea.sql { min-height:168px; font-family:ui-monospace,monospace; font-size:12.5px; line-height:1.55; }
+  .field { margin-bottom:8px; } .full { grid-column:1 / -1; }
+  .split { display:grid; grid-template-columns:1.2fr .8fr; gap:14px; }
+  .sec { font-size:13px; font-weight:650; color:var(--title); margin:2px 0 8px; }
+  .rule { font-size:12.5px; color:#4b5b73; background:#f7f9fc; border-radius:8px; padding:8px 10px; margin:0 0 8px; }
+  .okbox { background:var(--ok-bg); color:var(--ok); border-radius:8px; padding:8px 10px; font-size:13px; margin-top:8px; }
+  .badbox { background:var(--danger-bg); color:var(--danger); border-radius:8px; padding:8px 10px; font-size:13px; margin-top:8px; }
+  .hidden { display:none; }
+  .mask { position:fixed; inset:56px 0 0 196px; background:rgba(30,41,59,.35); display:grid; place-items:center; }
+  .modal { width:520px; background:#fff; border-radius:12px; padding:18px 20px; }
+  .foot { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><div class="mark">页</div>灵页 · 接口工厂</div>
+  <div class="user">张</div>
+</header>
+<div class="shell">
+  <aside>
+    <button id="n1" class="on" onclick="show('apps')">应用管理</button>
+    <button id="n2" onclick="show('sources')">数据源管理</button>
+  </aside>
+  <main>
+    <section id="apps">
+      <div class="top">
+        <div><h1>应用管理</h1><p class="sub">先建应用，再在应用下面建接口。</p></div>
+        <button class="btn" onclick="document.getElementById('appmask').classList.remove('hidden')">新建应用</button>
+      </div>
+      <table>
+        <thead><tr><th>应用名称</th><th>标识</th><th>接口数</th><th>操作</th></tr></thead>
+        <tbody>
+          <tr class="click" onclick="show('app')"><td>订单中心</td><td>orders</td><td>2</td><td>进入</td></tr>
+          <tr><td>库存中心</td><td>inventory</td><td>0</td><td>进入</td></tr>
+        </tbody>
+      </table>
+      <div id="appmask" class="mask hidden">
+        <div class="modal">
+          <h1 style="font-size:16px">新建应用</h1>
+          <p class="sub">应用建好后，再到里面新增接口。</p>
+          <div class="field"><label>应用名称</label><input value="订单中心" /></div>
+          <div class="field"><label>标识</label><input value="orders" /></div>
+          <div class="foot">
+            <button class="btn ghost" onclick="document.getElementById('appmask').classList.add('hidden')">取消</button>
+            <button class="btn" onclick="show('app')">创建并进入</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="app" class="hidden">
+      <div class="crumb"><a onclick="show('apps')">应用管理</a> / 订单中心</div>
+      <div class="top">
+        <div><h1>订单中心</h1><p class="sub">标识 orders。接口都挂在这个应用下面，每个接口只用一个数据源。</p></div>
+        <button class="btn" onclick="show('editor')">新建接口</button>
+      </div>
+      <table>
+        <thead><tr><th>接口名称</th><th>路径</th><th>方式</th><th>数据源</th><th>测试</th></tr></thead>
+        <tbody>
+          <tr class="click" onclick="show('editor')"><td>查询订单</td><td>/orders/get</td><td>POST</td><td>业务数据库</td><td><span class="dot"></span>整份脚本已通过</td></tr>
+          <tr class="click" onclick="show('editor')"><td>登记发货</td><td>/orders/ship</td><td>POST</td><td>业务数据库</td><td>还没测过</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="editor" class="hidden">
+      <div class="crumb"><a onclick="show('apps')">应用管理</a> / <a onclick="show('app')">订单中心</a> / 新建接口</div>
+      <div class="top">
+        <div><h1>接口配置</h1><p class="sub">新建时是空白的。不用选“查询 / 新增 / 修改 / 删除”。</p></div>
+        <div><button class="btn line">测试整份脚本</button> <button class="btn">保存</button></div>
+      </div>
+      <div class="split">
+        <div class="card">
+          <div class="grid">
+            <div class="field"><label>接口名称</label><input placeholder="例如 登记发货" value="" /></div>
+            <div class="field"><label>调用路径</label><input placeholder="/orders/ship" value="" /></div>
+            <div class="field"><label>请求方式</label><select><option>POST（默认，application/json）</option><option>GET（只能只读，脚本里不能有写入）</option></select></div>
+            <div class="field"><label>数据源（只能选一个）</label><select><option>业务数据库 · 已连接</option></select></div>
+          </div>
+          <div class="field">
+            <label>JSON 入参示例（只生成参数，示例值不会写进 SQL）</label>
+            <textarea class="sql" style="min-height:72px">{
+  "orderId": 1001,
+  "status": "shipped"
+}</textarea>
+          </div>
+          <div class="sec">SQL 脚本（同一连接、同一事务，按顺序执行）</div>
+          <textarea class="sql">-- 第 1 句：写入，必须写明列和 WHERE，最多影响 1 行
+UPDATE orders
+SET status = :status
+WHERE id = :orderId;
+
+-- 第 2 句：再查出结果。返回列要写明，列名不能重复
+SELECT id, status
+FROM orders
+WHERE id = :orderId;</textarea>
+          <p class="sub">:orderId、:status 读取当次请求 JSON 的同名字段。超时 5 秒，最多返回 1000 行，写入最多影响 1 行。</p>
+        </div>
+        <div>
+          <div class="card">
+            <div class="sec">参数（由上面的 JSON 生成，可以改）</div>
+            <table>
+              <thead><tr><th>参数</th><th>类型</th><th>必填</th></tr></thead>
+              <tbody>
+                <tr><td>:orderId</td><td>整数</td><td>是</td></tr>
+                <tr><td>:status</td><td>文本</td><td>是</td></tr>
+              </tbody>
+            </table>
+            <div class="okbox">只支持 JSON 最外层字段。嵌套对象本期不能当 SQL 用。</div>
+          </div>
+          <div class="card" style="margin-top:12px">
+            <div class="sec">脚本会检查这些</div>
+            <p class="rule">可以多条，也可以一条 WITH。查询、写入可以写在同一份脚本里。</p>
+            <p class="rule">不会只按分号切开。字符串和注释里的分号不算新的一句。</p>
+            <p class="rule">UPDATE / DELETE 必须有 WHERE。没写会拒绝，避免改到全表。</p>
+            <p class="rule">不能写建表、删表、改权限，也不能自己写 BEGIN / COMMIT。</p>
+            <p class="rule">任何一句失败，后面的不执行，这次写入全部撤回。</p>
+            <p class="rule">超时或断线、又不确定有没有提交时，提示“结果未知”，不会自动再执行一次。</p>
+            <div class="badbox">出参不在这里填。整份脚本测试通过后，按实际返回的字段自动生成。没测过不能发布。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="sources" class="hidden">
+      <div class="top">
+        <div><h1>数据源管理</h1><p class="sub">连上就能保存，不检查有多少张表。改过连接信息必须重新测试。</p></div>
+        <button class="btn">新增数据源</button>
+      </div>
+      <table>
+        <thead><tr><th>名称</th><th>类型</th><th>连接状态</th><th>被哪些接口使用</th></tr></thead>
+        <tbody>
+          <tr><td>业务数据库</td><td>PostgreSQL</td><td><span class="dot"></span>已连接</td><td>订单中心 / 查询订单、登记发货</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</div>
+<script>
+function show(id){
+  ["apps","app","editor","sources"].forEach(k=>document.getElementById(k).classList.toggle("hidden", k!==id));
+  document.getElementById("n1").classList.toggle("on", id!=="sources");
+  document.getElementById("n2").classList.toggle("on", id==="sources");
+  document.getElementById("appmask").classList.add("hidden");
+}
+</script>
+</body>
+</html>

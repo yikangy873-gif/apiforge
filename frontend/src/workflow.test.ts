@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest'
+import { endpointStamp } from './stamp'
+import { savedTestIsCurrent } from './workflow'
+import { mergeParams, validatePayload } from './json/params'
+import type { EndpointInput, ParamRow } from './types'
+const input: EndpointInput = { name: 'Query', path: '/query', method: 'POST', datasourceId: 'ds', jsonExample: '', params: [], sql: 'SELECT 1 AS id', timeoutSec: 5, maxReturnRows: 100, maxAffectedRows: 1, responseShape: 'rows', responseTemplate: '', successCode: '0000', successMessage: '成功', failureCode: '9999', failureMessage: '失败' }
+it('does not offer publication for historical proof invalidated by source changes', () => {
+  const proof = { testStatus: 'passed' as const, revisionId: 'r1', testedRevisionId: 'r1' }
+  expect(savedTestIsCurrent({ ...proof, testCurrent: false })).toBe(false)
+  expect(savedTestIsCurrent({ ...proof, testCurrent: true })).toBe(true)
+  expect(savedTestIsCurrent({ ...proof, revisionId: 'r2', testCurrent: true })).toBe(false)
+})
+describe('saved configuration identity', () => {
+  it.each(['name', 'responseShape', 'responseTemplate', 'successCode', 'successMessage', 'failureCode', 'failureMessage'] as const)('%s participates in dirty detection', key => {
+    expect(endpointStamp({ ...input, [key]: 'changed' })).not.toBe(endpointStamp(input))
+  })
+  it('rowVersion is transport metadata, not a user change', () => {
+    expect(endpointStamp({ ...input, rowVersion: 8 })).toBe(endpointStamp({ ...input, rowVersion: 7 }))
+  })
+})
+describe('explicit JSON import', () => {
+  const old: ParamRow[] = [{ name: 'actualKey', sourceKey: 'originalKey', type: 'integer', required: false }]
+  it('merges imports without deleting omitted parameters or user settings', () => {
+    const imported: ParamRow[] = [{ name: 'other', sourceKey: 'other', type: 'boolean', required: true }]
+    expect(mergeParams(old, imported)).toEqual([...old, ...imported])
+    expect(mergeParams(old, [])).toEqual(old)
+  })
+  it('uses request name to match, sourceKey is provenance', () => {
+    expect(mergeParams(old, [{ name: 'actualKey', sourceKey: 'actualKey', type: 'string', required: true }])).toEqual(old)
+  })
+  it('accepts null for optional legacy parameters', () => {
+    expect(validatePayload('{"actualKey":null}', old)).toEqual([])
+    expect(validatePayload('{"originalKey":42}', [{ ...old[0], required: true }])).toEqual(['缺少必填字段 actualKey'])
+  })
+})
+
+import { executionStamp } from './stamp'
+import { reconcileSqlParams, applyExampleImport, resultIsCurrent, saveThenTest, testRequest } from './workflow'
+describe('SQL parameters and import staging', () => {
+  it('adds binds once and retains removed parameters with their settings', () => {
+    const old: ParamRow[] = [{ name: 'id', sourceKey: 'original', type: 'integer', required: false }]
+    expect(reconcileSqlParams(old, 'SELECT :id::numeric, :next, :next, $$:ignored$$')).toEqual([
+      ...old, { name: 'next', sourceKey: 'next', type: 'string', required: true, typeConfirmed: false },
+    ])
+    expect(reconcileSqlParams(old, '')).toEqual(old)
+  })
+  it('extends an untouched provisional SQL bind while typing without accumulating prefixes', () => {
+    let params: ParamRow[] = []
+    let previousSql = 'SELECT '
+    for (const suffix of [':', ':s', ':st', ':sta', ':staff', ':staffId']) {
+      const sql = `SELECT ${suffix}`
+      params = reconcileSqlParams(params, sql, previousSql)
+      previousSql = sql
+    }
+    expect(params).toEqual([{ name: 'staffId', sourceKey: 'staffId', type: 'string', required: true, typeConfirmed: false }])
+  })
+  it('preserves confirmed, imported, modified and value-bearing parameters when a SQL name grows', () => {
+    const provisional: ParamRow = { name: 'id', sourceKey: 'id', type: 'string', required: true, typeConfirmed: false }
+    for (const row of [{ ...provisional, typeConfirmed: true }, { ...provisional, typeConfirmed: undefined }, { ...provisional, required: false }, { ...provisional, sourceKey: 'original' }, { ...provisional, type: 'integer' as const }]) {
+      expect(reconcileSqlParams([row], 'SELECT :ids', 'SELECT :id').map(p => p.name)).toEqual(['id', 'ids'])
+    }
+    expect(reconcileSqlParams([provisional], 'SELECT :ids', 'SELECT :id', ['id']).map(p => p.name)).toEqual(['id', 'ids'])
+  })
+  it('keeps removed binds and still-used names, and does not rename on unrelated edits', () => {
+    const provisional: ParamRow = { name: 'id', sourceKey: 'id', type: 'string', required: true, typeConfirmed: false }
+    expect(reconcileSqlParams([provisional], 'SELECT 1', 'SELECT :id')).toEqual([provisional])
+    expect(reconcileSqlParams([provisional], 'SELECT :ids, :id', 'SELECT :id, :id').map(p => p.name)).toEqual(['id', 'ids'])
+    expect(reconcileSqlParams([provisional], 'SELECT :ids, 2', 'SELECT :id, 1').map(p => p.name)).toEqual(['id', 'ids'])
+    expect(reconcileSqlParams([provisional], 'SELECT :id2::numeric', 'SELECT :id::numeric').map(p => p.name)).toEqual(['id2'])
+  })
+  it('invalid, partial, empty import cannot erase parameters or test values', () => {
+    const old: ParamRow[] = [{ name: 'id', sourceKey: 'id', type: 'integer', required: true }]
+    for (const draft of ['', '{', '[]']) expect(applyExampleImport(old, '{"id":9}', draft)).toBeNull()
+    expect(applyExampleImport(old, '{"id":9}', '{"id":2,"new":true}')).toEqual({
+      params: [...old, { name: 'new', sourceKey: 'new', type: 'boolean', required: true }],
+      payload: '{\n  "id": 9,\n  "new": true\n}',
+    })
+  })
+})
+describe('request snapshots', () => {
+  it('keeps dirty state separate from SQL eligibility', () => {
+    expect(executionStamp({ ...input, name: 'renamed', responseTemplate: '{"items":{{data}}}' })).toBe(executionStamp(input))
+    expect(executionStamp({ ...input, sql: 'SELECT 2 AS id' })).not.toBe(executionStamp(input))
+  })
+  it('old or unsaved request cannot provide current saved proof', () => {
+    const stamp = endpointStamp(input)
+    expect(resultIsCurrent(stamp, stamp, stamp, 'r1', 'r1')).toBe(true)
+    expect(resultIsCurrent(stamp, 'edit', stamp, 'r1', 'r1')).toBe(false)
+    expect(resultIsCurrent('edit', 'edit', stamp, 'r1', 'r1')).toBe(false)
+    expect(resultIsCurrent(stamp, stamp, stamp, 'r1', 'r2')).toBe(false)
+  })
+  it('save-and-test awaits the saved ID/revision and tests the sent snapshot once', async () => {
+    const events: string[] = []
+    const edited = { ...input }
+    const result = await saveThenTest(edited, { id: 1 }, async sent => {
+      events.push('save'); edited.sql = 'SELECT 3';
+      expect(sent.sql).toBe(input.sql)
+      return { id: 'new-id', revisionId: 'r2' }
+    }, async (saved, sent, payload) => {
+      events.push(`test:${saved.id}:${saved.revisionId}`)
+      expect(sent.sql).toBe(input.sql)
+      expect(payload).toEqual({ id: 1 })
+      return 'ok'
+    })
+    expect(events).toEqual(['save', 'test:new-id:r2'])
+    expect(result).toBe('ok')
+  })
+  it('does not test after save failure or cancellation', async () => {
+    let count = 0
+    await expect(saveThenTest(input, {}, async () => { throw new Error('409') }, async () => { count++; return '' })).rejects.toThrow('409')
+    expect(await saveThenTest(input, {}, async () => null, async () => { count++; return '' })).toBeNull()
+    expect(count).toBe(0)
+  })
+  it('test includes current response configuration', () => {
+    const body = testRequest(input, { id: 5 })
+    expect(body.responseShape).toBe('rows')
+    expect(body.responseTemplate).toBe('')
+    expect(body.successCode).toBe('0000')
+    expect(body.payload).toEqual({ id: 5 })
+  })
+})
+
+describe('advanced persisted contract', () => {
+  const typed = { ...input, params: [{ name: 'id', sourceKey: 'id', type: 'integer' as const, required: false }] }
+  it('tracks advanced defaults and response encoding in dirty state', () => {
+    expect(endpointStamp({ ...typed, responseEncoding: 'structured' })).not.toBe(endpointStamp(typed))
+    expect(endpointStamp({ ...typed, params: [{ ...typed.params[0], description: 'record ID' }] })).not.toBe(endpointStamp(typed))
+    expect(endpointStamp({ ...typed, params: [{ ...typed.params[0], nullable: false, hasDefault: true, defaultValue: 8 }] })).not.toBe(endpointStamp(typed))
+  })
+  it('SQL eligibility ignores parameter descriptions but includes defaults', () => {
+    expect(executionStamp({ ...typed, params: [{ ...typed.params[0], description: 'record ID' }] })).toBe(executionStamp(typed))
+    expect(executionStamp({ ...typed, params: [{ ...typed.params[0], hasDefault: true, defaultValue: 8 }] })).not.toBe(executionStamp(typed))
+  })
+  it('sends response encoding to tests', () => { expect(testRequest({ ...input, responseEncoding: 'structured' }, {}).responseEncoding).toBe('structured') })
+})
+
+import { fillExampleValues } from './workflow'
+it('explicit example fill preserves entered values and never substitutes defaults', () => {
+  const rows = [
+    { name: 'id', sourceKey: 'id', type: 'integer' as const, required: false, exampleValue: 4 },
+    { name: 'new', sourceKey: 'new', type: 'integer' as const, required: false, exampleValue: 5 },
+    { name: 'defaultOnly', sourceKey: 'defaultOnly', type: 'integer' as const, required: false, hasDefault: true, defaultValue: 6 },
+  ]
+  expect(fillExampleValues({ id: 9 }, rows)).toEqual({ id: 9, new: 5 })
+})
+it('example fill skips legacy null placeholders for non-nullable parameters', () => {
+  expect(fillExampleValues({}, [
+    { name: 'required', sourceKey: 'required', type: 'integer', required: true, exampleValue: null },
+    { name: 'explicit', sourceKey: 'explicit', type: 'integer', required: false, nullable: false, exampleValue: null },
+    { name: 'nullable', sourceKey: 'nullable', type: 'integer', required: false, nullable: true, exampleValue: null },
+  ])).toEqual({ nullable: null })
+})
+it('example fill preserves a valid __proto__ request key as an own property', () => {
+  const result = fillExampleValues({}, [{ name: '__proto__', sourceKey: '__proto__', type: 'jsonb', required: true, exampleValue: { safe: 1 } }])
+  expect(Object.hasOwn(result, '__proto__')).toBe(true)
+  expect(Object.getPrototypeOf(result)).toBe(Object.prototype)
+  expect(JSON.stringify(result)).toBe('{"__proto__":{"safe":1}}')
+})
