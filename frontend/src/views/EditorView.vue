@@ -5,7 +5,7 @@ import {
   Play, Save, CheckCircle2, XCircle, AlertTriangle, AlertCircle, RefreshCw, ChevronDown, ChevronUp,
   Sliders, Database, FileCode, Trash2, Copy, RotateCcw, FileText, Send,
   History, Terminal, ArrowLeft, Maximize2, Minimize2, Loader2, BookOpen,
-  Code2, X, ChevronRight, Columns2, Rocket, Clock, Check, ScrollText
+  Code2, X, ChevronRight, Rocket, Clock, Check, ScrollText
 } from 'lucide-vue-next'
 import * as api from '../api/client'
 import { ApiError } from '../api/client'
@@ -139,7 +139,6 @@ const configOpen = ref(true)
 const sqlHelpOpen = ref(false)
 const docMode = ref<'draft' | 'published'>('draft')
 const rightCardTab = ref<'params' | 'response'>('params')
-const consoleViewMode = ref<'split' | 'payload' | 'result'>('split')
 const testModalOpen = ref(false)
 const testModalFullscreen = ref(false)
 const errorModalOpen = ref(false)
@@ -1760,34 +1759,6 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- Center: View Mode Segmented -->
-          <div class="modal-view-segmented">
-            <button
-              type="button"
-              :class="{ active: consoleViewMode === 'split' }"
-              @click="consoleViewMode = 'split'"
-              title="分栏展示入参与结果"
-            >
-              <Columns2 :size="12" /> 分栏
-            </button>
-            <button
-              type="button"
-              :class="{ active: consoleViewMode === 'payload' }"
-              @click="consoleViewMode = 'payload'"
-              title="仅展示测试入参"
-            >
-              仅入参
-            </button>
-            <button
-              type="button"
-              :class="{ active: consoleViewMode === 'result' }"
-              @click="consoleViewMode = 'result'"
-              title="仅展示测试结果"
-            >
-              仅结果
-            </button>
-          </div>
-
           <!-- Right: Actions & Window Controls -->
           <div class="modal-header-actions">
             <span v-if="dirty" class="console-dirty-hint">配置有未保存修改</span>
@@ -1824,9 +1795,9 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="dialog-body workbench-modal-body">
-          <div class="workbench-layout" :class="`mode-${consoleViewMode}`">
+          <div class="workbench-layout">
             <!-- Left: Test Input Payload -->
-            <section v-show="consoleViewMode !== 'result'" class="workbench-pane workbench-input-pane">
+            <section class="workbench-pane workbench-input-pane">
               <TestPayloadPanel
                 v-model:payload="testBody"
                 v-model:params="form.params"
@@ -1836,7 +1807,7 @@ onBeforeUnmount(() => {
             </section>
 
             <!-- Right: Test Execution & Result -->
-            <section v-show="consoleViewMode !== 'payload'" class="workbench-pane workbench-result-pane">
+            <section class="workbench-pane workbench-result-pane">
               <div v-if="testErrors.length" class="test-err-box" role="alert">
                 <AlertCircle :size="14" class="test-err-icon" />
                 <div class="test-err-list">
@@ -2759,7 +2730,7 @@ onBeforeUnmount(() => {
   gap: 12px;
 }
 
-.workbench-layout.mode-split .workbench-input-pane {
+.workbench-layout .workbench-input-pane {
   flex: 0 0 38%;
   min-width: 320px;
   max-width: 480px;
@@ -2767,19 +2738,9 @@ onBeforeUnmount(() => {
   padding-right: 12px;
 }
 
-.workbench-layout.mode-split .workbench-result-pane {
+.workbench-layout .workbench-result-pane {
   flex: 1;
   min-width: 0;
-}
-
-.workbench-layout.mode-payload .workbench-input-pane {
-  flex: 1;
-  width: 100%;
-}
-
-.workbench-layout.mode-result .workbench-result-pane {
-  flex: 1;
-  width: 100%;
 }
 
 .workbench-pane {
@@ -3663,35 +3624,6 @@ onBeforeUnmount(() => {
   background: #f1f5f9;
   padding: 2px 7px;
   border-radius: 4px;
-}
-
-.modal-view-segmented {
-  display: inline-flex;
-  background: #e2e8f0;
-  border-radius: 6px;
-  padding: 2px;
-  gap: 1px;
-}
-
-.modal-view-segmented button {
-  border: 0;
-  background: transparent;
-  color: #64748b;
-  font-size: 11.5px;
-  padding: 3px 9px;
-  border-radius: 4px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  transition: all 0.15s ease;
-}
-
-.modal-view-segmented button.active {
-  background: #ffffff;
-  color: #0052d9;
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .modal-header-actions {
