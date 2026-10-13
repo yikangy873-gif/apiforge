@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
-  Play, Save, CheckCircle2, XCircle, AlertTriangle, AlertCircle, ChevronDown, ChevronUp,
+  Play, Save, CheckCircle2, XCircle, AlertTriangle, AlertCircle, RefreshCw, ChevronDown, ChevronUp,
   Sliders, Database, FileCode, Trash2, Copy, RotateCcw, FileText, Send,
   History, Terminal, ArrowLeft, Maximize2, Minimize2, Loader2, BookOpen,
   Code2, X, ChevronRight, Columns2, Rocket, Clock, Check, ScrollText
@@ -28,7 +28,7 @@ import { contractPayload, requestExample, responseStructureExample, usableRespon
 import { reconcileSqlParams, resultIsCurrent, savedTestIsCurrent, saveThenTest, testRequest } from '../workflow'
 import { DEFAULT_RESULT_CODES, cellText, copyText, formatCallAddress, invokeRequestPath, normalizeEndpointCall,
   responseTemplateError, shortId, type NormalizedEndpointCall } from '../open/call'
-import type { App, Datasource, Endpoint, EndpointInput, RevisionSummary, ScriptTestResult, SqlAnalysis, SqlAsset } from '../types'
+import type { App, Datasource, Endpoint, EndpointInput, ParamRow, RevisionSummary, ScriptTestResult, SqlAnalysis, SqlAsset } from '../types'
 
 const route = useRoute()
 const router = useRouter()
@@ -147,6 +147,40 @@ const errorModalOpen = ref(false)
 const nameInputRef = ref<HTMLInputElement | null>(null)
 const pathInputRef = ref<HTMLInputElement | null>(null)
 const dsSelectRef = ref<InstanceType<typeof UiSelect> | null>(null)
+
+const autoSyncSql = ref(false)
+const isUpdatingParams = ref(false)
+
+const sqlBinds = computed(() => scriptParams(form.value.sql))
+const hasUnsyncedSqlBinds = computed(() => {
+  if (form.value.mode === 'workflow') return false
+  const paramNames = form.value.params.map(p => p.name)
+  if (sqlBinds.value.length !== paramNames.length) return true
+  return sqlBinds.value.some(b => !paramNames.includes(b)) || paramNames.some(p => !sqlBinds.value.includes(p))
+})
+
+function syncSqlToParams() {
+  if (form.value.mode === 'workflow') return
+  isUpdatingParams.value = true
+  const binds = scriptParams(form.value.sql)
+  const existingMap = new Map(form.value.params.map(p => [p.name, p]))
+  const nextParams: ParamRow[] = binds.map(name => {
+    const existing = existingMap.get(name)
+    if (existing) {
+      return { ...existing, sourceKey: name, typeConfirmed: true }
+    }
+    return {
+      name,
+      sourceKey: name,
+      type: 'string',
+      required: true,
+      typeConfirmed: true
+    }
+  })
+  form.value.params = nextParams
+  notice.value = `已从 SQL 更新请求参数（共 ${nextParams.length} 项）`
+  setTimeout(() => { isUpdatingParams.value = false }, 400)
+}
 
 function hasError(keyword: string): boolean {
   return errors.value.some(e => e.includes(keyword))
@@ -365,7 +399,15 @@ const diagnostics = computed(() => (analysis.value?.diagnostics ?? []).filter(d 
   severity: d.severity === 'error' ? 'error' as const : 'warning' as const,
 })))
 
-const analyzeLabel = computed(() => !form.value.sql.trim() ? '输入 SQL，使用 :参数名 绑定请求字段' : analysisBusy.value ? '检查中…' : analysisError.value || (analysis.value?.status === 'valid' ? `检查通过 · ${analysis.value.statements.length} 句 · ${binds.value.length} 参数` : analysis.value?.status === 'invalid' ? 'SQL 需要修正' : '尚未校验'))
+const analyzeLabel = computed(() => {
+  if (!form.value.sql.trim()) return '输入 SQL，使用 :参数名 绑定请求字段'
+  if (analysisBusy.value) return '检查中…'
+  if (analysisError.value) return analysisError.value
+  if (!analysis.value) return '待检查 · 点击校验'
+  if (analysis.value.status === 'valid') return `检查通过 · ${analysis.value.statements.length} 句 · ${sqlBinds.value.length} 参数`
+  if (analysis.value.status === 'invalid') return 'SQL 需要修正'
+  return '待检查'
+})
 const primaryAction = computed(() => editorPrimaryAction(!!endpoint.value, dirty.value, testedSaved.value))
 const primaryLabel = computed(() => busy.value === 'publish' ? '发布中…' : busy.value === 'save-test' ? '保存并测试中…' : busy.value === 'test' ? '测试中…' : primaryAction.value === 'publish' ? '发布' : primaryAction.value === 'test' ? '重新测试' : '保存并测试')
 const draftContract = computed<PublishedContract>(() => ({ ...form.value, revisionId: endpoint.value?.revisionId ?? '', contentType: 'application/json' }))
@@ -512,32 +554,47 @@ watch(() => route.fullPath, () => {
   void load()
 })
 
-watch(() => form.value.sql, (value, previous) => {
-  if (form.value.mode === 'workflow') return
-  let protectedNames = form.value.params.map(p => p.name)
-  try {
-    const body = JSON.parse(testBody.value || '{}')
-    if (body && typeof body === 'object' && !Array.isArray(body)) protectedNames = Object.keys(body)
-  } catch { /* Preserve all when input is unfinished. */ }
-  form.value.params = reconcileSqlParams(form.value.params, value, previous, protectedNames)
-}, { flush: 'sync' })
+let autoSyncTimer: ReturnType<typeof setTimeout> | undefined
+watch(() => form.value.sql, () => {
+  if (form.value.mode === 'workflow' || !autoSyncSql.value) return
+  if (autoSyncTimer) clearTimeout(autoSyncTimer)
+  autoSyncTimer = setTimeout(() => {
+    syncSqlToParams()
+  }, 400)
+})
 
-watch(() => [form.value.sql, form.value.method, JSON.stringify(form.value.params)] as const, ([sql, method]) => {
+async function runSqlCheck() {
+  const sql = form.value.sql
+  const method = form.value.method
+  if (form.value.mode === 'workflow' || !sql.trim() || analysisBusy.value) return
   const token = ++analyzeSequence
   if (analyzeTimer) clearTimeout(analyzeTimer)
-  analysis.value = null; analysisError.value = ''; analysisBusy.value = false
-  if (form.value.mode === 'workflow' || !sql.trim()) return
   analysisBusy.value = true
-  analyzeTimer = setTimeout(async () => {
-    try {
-      const answer = await api.analyzeSql(sql, method, form.value.params)
-      if (token === analyzeSequence) analysis.value = answer
-    } catch {
-      if (token === analyzeSequence) analysisError.value = '静态检查不可用；保存和测试仍由服务端校验'
-    } finally {
-      if (token === analyzeSequence) analysisBusy.value = false
+  analysisError.value = ''
+  try {
+    const answer = await api.analyzeSql(sql, method, form.value.params)
+    if (token === analyzeSequence) {
+      analysis.value = answer
+      if (answer.status === 'valid') {
+        notice.value = `SQL 静态检查通过（共 ${answer.statements.length} 句）`
+      }
     }
-  }, 350)
+  } catch {
+    if (token === analyzeSequence) {
+      analysisError.value = '静态检查不可用；保存和测试仍由服务端校验'
+    }
+  } finally {
+    if (token === analyzeSequence) {
+      analysisBusy.value = false
+    }
+  }
+}
+
+watch(() => [form.value.sql, form.value.method, JSON.stringify(form.value.params)] as const, () => {
+  if (analysis.value || analysisError.value) {
+    analysis.value = null
+    analysisError.value = ''
+  }
 })
 
 function configErrors(input: EndpointInput, forSave: boolean): string[] {
@@ -1133,11 +1190,52 @@ onBeforeUnmount(() => {
               <div class="pane-title-group">
                 <h3>SQL 脚本</h3>
                 <span class="db-dialect">PostgreSQL · {{ form.method === 'GET' ? '只读' : '事务执行' }}</span>
-                <span :class="['analysis-pill', { invalid: analysis?.status === 'invalid', valid: analysis?.status === 'valid' }]">
-                  {{ analyzeLabel }}
-                </span>
+                <button
+                  type="button"
+                  class="analysis-pill-btn"
+                  :class="[
+                    {
+                      invalid: analysis?.status === 'invalid',
+                      valid: analysis?.status === 'valid',
+                      busy: analysisBusy,
+                      untested: !analysis
+                    }
+                  ]"
+                  :disabled="analysisBusy || !form.sql.trim()"
+                  title="点击执行 SQL 静态检查"
+                  @click="runSqlCheck"
+                >
+                  <Loader2 v-if="analysisBusy" :size="11" class="spin" />
+                  <span>{{ analyzeLabel }}</span>
+                </button>
               </div>
               <div class="pane-header-actions">
+                <button
+                  type="button"
+                  class="btn line btn-sm btn-check-sql"
+                  :disabled="analysisBusy || !form.sql.trim()"
+                  title="执行 SQL 静态语法与参数检查"
+                  @click="runSqlCheck"
+                >
+                  <Loader2 v-if="analysisBusy" :size="12" class="spin" />
+                  <CheckCircle2 v-else :size="12" />
+                  <span>{{ analysisBusy ? '检查中…' : '检查 SQL' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn line btn-sm btn-update-params"
+                  :class="{ 'is-highlight': hasUnsyncedSqlBinds }"
+                  title="从当前 SQL 语句中提取参数并更新右侧请求参数"
+                  @click="syncSqlToParams"
+                >
+                  <RefreshCw :size="12" :class="{ spin: isUpdatingParams }" />
+                  <span>更新参数</span>
+                  <span v-if="sqlBinds.length" class="param-count-badge">{{ sqlBinds.length }}</span>
+                </button>
+                <label class="auto-sync-toggle" title="编辑 SQL 时是否自动实时同步参数至右侧（默认关闭）">
+                  <input type="checkbox" v-model="autoSyncSql" />
+                  <span>自动同步</span>
+                </label>
                 <button type="button" class="btn ghost btn-sm" @click="sqlHelpOpen = true" title="查看 PostgreSQL SQL 规范规则">
                   <BookOpen :size="12" /> SQL 规范
                 </button>
@@ -1231,8 +1329,10 @@ onBeforeUnmount(() => {
                 :key="panelGeneration"
                 v-model:params="form.params"
                 v-model:json-example="form.jsonExample"
-                :binds="binds"
+                :binds="sqlBinds"
+                :has-unsynced-binds="hasUnsyncedSqlBinds"
                 :method="form.method"
+                @sync-sql-params="syncSqlToParams"
                 @invalid-inputs="paramDraftErrors = $event"
               />
               <ResponseConfigPanel
@@ -4114,4 +4214,116 @@ onBeforeUnmount(() => {
   background: #f8fafc;
   border-top: 1px solid #eef2f7;
 }
+
+.btn-update-params {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.btn-update-params.is-highlight {
+  border-color: #2563eb !important;
+  color: #1d4ed8 !important;
+  background-color: #eff6ff !important;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.param-count-badge {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: #dbeafe;
+  color: #1e40af;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+}
+
+.auto-sync-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #64748b;
+  cursor: pointer;
+  user-select: none;
+  padding: 2px 4px;
+}
+
+.auto-sync-toggle input[type="checkbox"] {
+  cursor: pointer;
+}
+
+.auto-sync-toggle:hover {
+  color: #1e293b;
+}
+
+.spin {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+
+.btn-check-sql {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+}
+
+.analysis-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #475569;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.analysis-pill-btn:hover:not(:disabled) {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+}
+
+.analysis-pill-btn.valid {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.analysis-pill-btn.invalid {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+.analysis-pill-btn.busy {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+
+.analysis-pill-btn.untested {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #64748b;
+}
+
+.analysis-pill-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 </style>

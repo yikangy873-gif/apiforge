@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, nextTick } from 'vue'
-import { Plus, Search, Trash2, SlidersHorizontal, FileJson, X, AlertCircle } from 'lucide-vue-next'
+import { Plus, Search, Trash2, SlidersHorizontal, FileJson, X, AlertCircle, RefreshCw, Code2 } from 'lucide-vue-next'
 import CodeEditor from '../CodeEditor.vue'
 import UiSelect, { type SelectOption } from '../UiSelect.vue'
 import { applyExampleImport } from '../../workflow'
@@ -13,12 +13,14 @@ const props = defineProps<{
   binds: string[]
   method: HttpMethod
   jsonExample?: string
+  hasUnsyncedBinds?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:params': [value: ParamRow[]]
   'invalid-inputs': [value: string[]]
   'update:jsonExample': [value: string]
+  'sync-sql-params': []
 }>()
 
 const panel = ref<HTMLElement | null>(null)
@@ -60,10 +62,18 @@ function setAdvancedValue(index: number, field: 'defaultValue' | 'exampleValue',
 
 const importing = ref(false)
 const importDraft = ref('')
+const importMode = ref<'replace' | 'merge'>('replace')
 const imported = computed(() => parseExample(importDraft.value))
 const importPreview = computed(() => paramImportPreview(props.params, imported.value.params))
 const rowIssues = computed(() => parameterIssues(props.params, props.method))
 const importable = computed(() => applyExampleImport(props.params, '', importDraft.value))
+
+function formatImportJson() {
+  try {
+    const obj = JSON.parse(importDraft.value)
+    importDraft.value = JSON.stringify(obj, null, 2)
+  } catch {}
+}
 
 const paramTypeOptions: SelectOption[] = [
   { label: '文本', value: 'string', badge: 'str', desc: 'string 字符串' },
@@ -115,8 +125,13 @@ function openImport() {
 }
 
 function applyImport() {
-  if (!importable.value) return
-  emit('update:params', importable.value.params)
+  if (importMode.value === 'replace') {
+    if (imported.value.error || !imported.value.params.length) return
+    emit('update:params', imported.value.params.map(p => ({ ...p, typeConfirmed: true })))
+  } else {
+    if (!importable.value) return
+    emit('update:params', importable.value.params.map(p => ({ ...p, typeConfirmed: true })))
+  }
   emit('update:jsonExample', importDraft.value)
   importing.value = false
 }
@@ -131,7 +146,17 @@ function applyImport() {
         <input v-model="search" class="search-input" placeholder="搜索请求参数..." />
       </div>
       <div class="toolbar-actions">
-        <button type="button" class="btn ghost btn-sm" @click="openImport" title="从示例 JSON 中提取并合并参数定义">
+        <button
+          v-if="binds.length"
+          type="button"
+          class="btn line btn-sm btn-sync-sql"
+          :class="{ 'has-diff': hasUnsyncedBinds }"
+          title="从 SQL 脚本中提取并更新绑定参数"
+          @click="$emit('sync-sql-params')"
+        >
+          <RefreshCw :size="12" /> 从 SQL 更新
+        </button>
+        <button type="button" class="btn ghost btn-sm" @click="openImport" title="从示例 JSON 中提取并格式化参数定义">
           <FileJson :size="12" /> 导入 JSON
         </button>
         <button type="button" class="btn line btn-sm" @click="add" title="添加新参数定义">
@@ -326,7 +351,24 @@ function applyImport() {
         </div>
 
         <div class="dialog-body">
-          <CodeEditor v-model="importDraft" label="待导入 JSON 报文" language="json" placeholder='{"id": 1, "name": "sample"}' />
+          <div class="import-mode-bar">
+            <span class="mode-label">生成方式：</span>
+            <div class="mode-options">
+              <label class="mode-radio" :class="{ active: importMode === 'replace' }">
+                <input type="radio" v-model="importMode" value="replace" />
+                <span>覆盖格式化（按 JSON 重新生成）</span>
+              </label>
+              <label class="mode-radio" :class="{ active: importMode === 'merge' }">
+                <input type="radio" v-model="importMode" value="merge" />
+                <span>合并追加（保留现有参数）</span>
+              </label>
+            </div>
+            <button type="button" class="btn line btn-xs btn-format-json" @click="formatImportJson" title="美化并格式化 JSON 排版">
+              <Code2 :size="12" /> 格式化 JSON
+            </button>
+          </div>
+
+          <CodeEditor v-model="importDraft" label="待导入 JSON 报文" language="json" placeholder='{\n  "state": "normal",\n  "page": 1\n}' />
           <p v-if="imported.error" class="badbox">{{ imported.error }}</p>
           <template v-else-if="importDraft.trim()">
             <table class="import-preview">
@@ -334,25 +376,34 @@ function applyImport() {
                 <tr><th>字段</th><th>导入类型</th><th>处理方式</th></tr>
               </thead>
               <tbody>
-                <tr v-for="row in importPreview" :key="row.name">
+                <tr v-for="row in (importMode === 'replace' ? imported.params.map(p => ({ name: p.name, incoming: p, status: 'new' as const, existing: undefined })) : importPreview)" :key="row.name">
                   <td>{{ row.name }}</td>
                   <td>{{ paramTypeLabel(row.incoming.type) }}{{ row.incoming.itemType ? ' / ' + row.incoming.itemType : '' }}</td>
                   <td :class="row.status">
-                    <strong>{{ row.status === 'new' ? '新增' : row.status === 'conflict' ? '类型冲突' : '保留' }}</strong>
-                    <small v-if="row.status === 'conflict' && row.existing">
+                    <strong>{{ importMode === 'replace' ? '全新生成' : (row.status === 'new' ? '新增' : row.status === 'conflict' ? '类型冲突' : '保留') }}</strong>
+                    <small v-if="importMode === 'merge' && row.status === 'conflict' && row.existing">
                       保留现有 {{ paramTypeLabel(row.existing.type) }}{{ row.existing.itemType ? ' / ' + row.existing.itemType : '' }}
                     </small>
                   </td>
                 </tr>
               </tbody>
             </table>
-            <p class="sub-hint">已有参数配置保留，仅新增未定义的字段。</p>
+            <p class="sub-hint">
+              {{ importMode === 'replace' ? '将使用 JSON 字段格式化生成新的请求参数列表。\n' : '已有同名参数配置保留，仅新增未定义的字段。\n' }}
+            </p>
           </template>
         </div>
 
         <div class="dialog-footer">
           <button type="button" class="btn ghost" @click="importing = false">取消</button>
-          <button type="button" class="btn" :disabled="!importable" @click="applyImport">应用合并</button>
+          <button
+            type="button"
+            class="btn"
+            :disabled="importMode === 'replace' ? (!importDraft.trim() || !!imported.error) : !importable"
+            @click="applyImport"
+          >
+            {{ importMode === 'replace' ? '确定格式化生成' : '应用合并' }}
+          </button>
         </div>
       </section>
     </div>
@@ -814,4 +865,62 @@ function applyImport() {
   border-top: 1px solid #e2e8f0;
   background: #f8fafc;
 }
+
+.btn-sync-sql {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.btn-sync-sql.has-diff {
+  border-color: #2563eb !important;
+  color: #1d4ed8 !important;
+  background-color: #eff6ff !important;
+}
+
+.import-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.import-mode-bar .mode-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.import-mode-bar .mode-options {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mode-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.mode-radio.active {
+  color: #0f172a;
+  font-weight: 500;
+}
+
+.btn-format-json {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 </style>
