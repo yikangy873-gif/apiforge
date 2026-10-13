@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
-  Play, Save, CheckCircle2, XCircle, AlertTriangle, ChevronDown, ChevronUp,
+  Play, Save, CheckCircle2, XCircle, AlertTriangle, AlertCircle, ChevronDown, ChevronUp,
   Sliders, Database, FileCode, Trash2, Copy, RotateCcw, FileText, Send,
   History, Terminal, ArrowLeft, Maximize2, Minimize2, Loader2, BookOpen,
   Code2, X, ChevronRight, Columns2, Rocket, Clock, Check, ScrollText
@@ -142,6 +142,102 @@ const rightCardTab = ref<'params' | 'response'>('params')
 const consoleViewMode = ref<'split' | 'payload' | 'result'>('split')
 const testModalOpen = ref(false)
 const testModalFullscreen = ref(false)
+const errorModalOpen = ref(false)
+
+const nameInputRef = ref<HTMLInputElement | null>(null)
+const pathInputRef = ref<HTMLInputElement | null>(null)
+const dsSelectRef = ref<InstanceType<typeof UiSelect> | null>(null)
+
+function hasError(keyword: string): boolean {
+  return errors.value.some(e => e.includes(keyword))
+}
+
+function isLocatable(msg: string): boolean {
+  return (
+    msg.includes('接口名称') ||
+    msg.includes('调用路径') ||
+    msg.includes('SQL') ||
+    msg.includes('数据源') ||
+    msg.includes('参数') ||
+    msg.includes('秒数') ||
+    msg.includes('行数') ||
+    msg.includes('响应模板')
+  )
+}
+
+function locateError(msg: string) {
+  if (msg.includes('接口名称')) {
+    configOpen.value = true
+    setTimeout(() => nameInputRef.value?.focus(), 50)
+  } else if (msg.includes('调用路径')) {
+    configOpen.value = true
+    setTimeout(() => pathInputRef.value?.focus(), 50)
+  } else if (msg.includes('数据源')) {
+    configOpen.value = true
+  } else if (msg.includes('SQL')) {
+    go('work')
+    setTimeout(() => editor.value?.focus?.(), 50)
+  } else if (msg.includes('参数')) {
+    go('work')
+    const match = msg.match(/参数\s+([^\s]+)\s+的类型/)
+    if (match?.[1]) {
+      focusParamInEditor(match[1])
+    } else {
+      rightCardTab.value = 'params'
+    }
+  } else if (msg.includes('秒数') || msg.includes('行数')) {
+    if (form.value.mode === 'workflow') {
+      go('work')
+    } else {
+      limitsOpen.value = true
+    }
+  } else if (msg.includes('响应模板')) {
+    go('work')
+    rightCardTab.value = 'response'
+  }
+}
+
+function jumpToFix(msg: string) {
+  errorModalOpen.value = false
+  locateError(msg)
+}
+
+function reloadConflictAndClose() {
+  errorModalOpen.value = false
+  reloadConflict()
+}
+
+function errorActionLabel(msg: string): string {
+  if (msg.includes('接口名称')) return '去填写'
+  if (msg.includes('调用路径')) return '去修改'
+  if (msg.includes('SQL')) return '去编写'
+  if (msg.includes('数据源')) return '去选择'
+  if (msg.includes('参数')) return '去配置'
+  if (msg.includes('秒数') || msg.includes('行数')) return '去设置'
+  if (msg.includes('响应模板')) return '去调整'
+  return '去处理'
+}
+
+watch(() => form.value.name, (val) => {
+  if (val?.trim() && hasError('接口名称')) {
+    errors.value = errors.value.filter(e => !e.includes('接口名称'))
+  }
+})
+watch(() => form.value.path, (val) => {
+  if (val?.startsWith('/') && hasError('调用路径')) {
+    errors.value = errors.value.filter(e => !e.includes('调用路径'))
+  }
+})
+watch(() => form.value.sql, (val) => {
+  if (val?.trim() && hasError('SQL')) {
+    errors.value = errors.value.filter(e => !e.includes('SQL'))
+  }
+})
+watch(() => form.value.datasourceId, (val) => {
+  if (val && hasError('数据源')) {
+    errors.value = errors.value.filter(e => !e.includes('数据源'))
+  }
+})
 
 function openTestModalAndRun() {
   testModalOpen.value = true
@@ -162,6 +258,10 @@ function handleKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     if (confirmMessage.value) {
       answerConfirm(false)
+      return
+    }
+    if (errorModalOpen.value) {
+      errorModalOpen.value = false
       return
     }
     if (testModalOpen.value) {
@@ -479,7 +579,10 @@ function payloadFor(input: EndpointInput): unknown | undefined {
 
 async function persist(input: EndpointInput, token: number): Promise<Endpoint | null> {
   errors.value = configErrors(input, true)
-  if (errors.value.length || !app.value || conflict.value) return null
+  if (errors.value.length || !app.value || conflict.value) {
+    if (errors.value.length) errorModalOpen.value = true
+    return null
+  }
   const appId = app.value.id
   const existingId = endpoint.value?.id
   const sentStamp = endpointStamp(input)
@@ -508,6 +611,7 @@ async function persist(input: EndpointInput, token: number): Promise<Endpoint | 
       const serverVersion = api.readServerRowVersion(e.data)
       errors.value = [`服务端配置已更新${serverVersion !== null ? `（版本 ${serverVersion}）` : ''}。本地输入已保留，可先复制内容，再重新加载。`]
     }
+    errorModalOpen.value = true
     return null
   }
 }
@@ -578,16 +682,27 @@ async function runTest() {
 }
 
 function primaryTest() {
+  if (!endpoint.value || dirty.value) {
+    const input = snapshot()
+    errors.value = configErrors(input, true)
+    if (errors.value.length) {
+      errorModalOpen.value = true
+      return
+    }
+  }
   testModalOpen.value = true
   return endpoint.value && !dirty.value ? runTest() : saveAndRun()
 }
 
 async function saveAndRun() {
-  testModalOpen.value = true
-  if (busy.value) return
   const input = snapshot()
   errors.value = configErrors(input, true)
-  if (errors.value.length) return
+  if (errors.value.length) {
+    errorModalOpen.value = true
+    return
+  }
+  testModalOpen.value = true
+  if (busy.value) return
   const payload = payloadFor(input)
   if (payload === undefined) return
   const token = session
@@ -617,7 +732,10 @@ async function reloadConflict() {
 async function publish() {
   if (busy.value || invokeBusy.value || dirty.value || !endpoint.value || !app.value) return
   errors.value = configErrors(snapshot(), true)
-  if (errors.value.length) return
+  if (errors.value.length) {
+    errorModalOpen.value = true
+    return
+  }
   const token = session
   busy.value = 'publish'
   errors.value = []
@@ -628,6 +746,7 @@ async function publish() {
     if (published.requestId) lastRequestId.value = published.requestId
     if (!published.ok || published.blocked) {
       errors.value = published.blockReasons.length ? published.blockReasons.map(r => r.message) : [published.message]
+      errorModalOpen.value = true
       return
     }
     const fresh = await api.getEndpoint(app.value.id, endpoint.value.id)
@@ -795,6 +914,7 @@ onBeforeUnmount(() => {
           <input
             v-model="form.name"
             class="endpoint-name-input"
+            :class="{ 'has-error': hasError('接口名称') }"
             maxlength="50"
             placeholder="未命名接口"
             title="接口名称（点击直接修改）"
@@ -906,9 +1026,9 @@ onBeforeUnmount(() => {
       <div class="config-drawer-content">
         <!-- Row 1: Core Inputs (4 columns) -->
         <div class="config-row-main">
-          <label class="config-field">
+          <label class="config-field" :class="{ 'has-error': hasError('接口名称') }">
             <span class="field-title">接口名称</span>
-            <input v-model="form.name" maxlength="50" placeholder="例如：查询员工" />
+            <input ref="nameInputRef" v-model="form.name" maxlength="50" placeholder="例如：查询员工" />
           </label>
           <label class="config-field method-field">
             <span class="field-title">请求方法</span>
@@ -923,13 +1043,14 @@ onBeforeUnmount(() => {
               style="width: 100%"
             />
           </label>
-          <label class="config-field path-field">
+          <label class="config-field path-field" :class="{ 'has-error': hasError('调用路径') }">
             <span class="field-title">调用路径</span>
-            <input v-model="form.path" placeholder="/staff/by-id" />
+            <input ref="pathInputRef" v-model="form.path" placeholder="/staff/by-id" />
           </label>
-          <label class="config-field ds-field">
+          <label class="config-field ds-field" :class="{ 'has-error': hasError('数据源') }">
             <span class="field-title">数据源</span>
             <UiSelect
+              ref="dsSelectRef"
               v-model="form.datasourceId"
               :options="datasourceOptions"
               placeholder="选择数据源"
@@ -973,11 +1094,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- Alerts and Notifications -->
-    <div v-if="errors.length" class="badbox workflow-alert">
-      <div v-for="e in errors" :key="e">{{ e }}</div>
-      <button v-if="conflict" class="btn line btn-sm" @click="reloadConflict">重新加载服务端配置</button>
-    </div>
+
         <!-- Floating Toast Notification -->
     <transition name="toast">
       <div v-if="notice" class="toast-notice" role="status">
@@ -1011,7 +1128,7 @@ onBeforeUnmount(() => {
         <!-- Script Mode: Two-Pane Workbench -->
         <div v-else class="workbench-panes">
           <!-- Left Pane: SQL Workspace -->
-          <section class="pane-card sql-workspace">
+          <section class="pane-card sql-workspace" :class="{ 'has-error': hasError('SQL') }">
             <div class="pane-header">
               <div class="pane-title-group">
                 <h3>SQL 脚本</h3>
@@ -1620,8 +1737,11 @@ onBeforeUnmount(() => {
 
             <!-- Right: Test Execution & Result -->
             <section v-show="consoleViewMode !== 'payload'" class="workbench-pane workbench-result-pane">
-              <div v-if="testErrors.length" class="badbox test-err-box">
-                <div v-for="e in testErrors" :key="e">{{ e }}</div>
+              <div v-if="testErrors.length" class="test-err-box" role="alert">
+                <AlertCircle :size="14" class="test-err-icon" />
+                <div class="test-err-list">
+                  <div v-for="e in testErrors" :key="e" class="test-err-item">{{ e }}</div>
+                </div>
               </div>
               <div v-if="result && !result.unreachable && result.workflowSteps?.length" class="flow-trace">
                 <h4>逐步骤执行</h4>
@@ -1749,6 +1869,74 @@ onBeforeUnmount(() => {
           >
             {{ confirmOkText }}
           </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- Validation Error Modal Dialog -->
+    <div v-if="errorModalOpen && errors.length" class="modal-shade validation-modal-shade" @click.self="errorModalOpen = false">
+      <section class="modal-dialog validation-dialog" role="dialog" aria-modal="true" aria-label="保存校验未通过">
+        <div class="validation-dialog-header">
+          <div class="validation-icon-wrap" :class="{ danger: !conflict, warning: conflict }">
+            <AlertCircle v-if="!conflict" :size="20" />
+            <AlertTriangle v-else :size="20" />
+          </div>
+          <div class="validation-title-box">
+            <h3 class="validation-title">{{ conflict ? '配置保存冲突' : '保存校验未通过' }}</h3>
+            <span class="validation-sub">
+              {{ conflict ? '服务端配置已更新，请先重新加载' : `发现 ${errors.length} 项未完善的配置，请处理后重试` }}
+            </span>
+          </div>
+          <button type="button" class="dialog-close-btn" aria-label="关闭" @click="errorModalOpen = false">
+            <X :size="16" />
+          </button>
+        </div>
+
+        <div class="validation-dialog-body">
+          <div v-if="conflict" class="conflict-notice-block">
+            <p v-for="e in errors" :key="e">{{ e }}</p>
+            <button class="btn line btn-sm" @click="reloadConflictAndClose">重新加载服务端配置</button>
+          </div>
+          <div v-else class="validation-error-list">
+            <div
+              v-for="(e, index) in errors"
+              :key="e"
+              class="validation-error-item"
+              :class="{ clickable: isLocatable(e) }"
+              @click="isLocatable(e) && jumpToFix(e)"
+            >
+              <div class="error-item-left">
+                <span class="error-item-index">{{ index + 1 }}</span>
+                <span class="error-item-text">{{ e }}</span>
+              </div>
+              <button
+                v-if="isLocatable(e)"
+                type="button"
+                class="btn line btn-xs error-item-action"
+                @click.stop="jumpToFix(e)"
+              >
+                <span>{{ errorActionLabel(e) }}</span>
+                <ChevronRight :size="12" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="validation-dialog-footer">
+          <div class="footer-tip">
+            <span v-if="!conflict">点击任意项可快速定位到对应输入位置</span>
+          </div>
+          <div class="footer-actions">
+            <button type="button" class="btn ghost btn-sm" @click="errorModalOpen = false">我知道了</button>
+            <button
+              v-if="!conflict && errors.length && isLocatable(errors[0])"
+              type="button"
+              class="btn btn-sm"
+              @click="jumpToFix(errors[0])"
+            >
+              前往完善首项
+            </button>
+          </div>
         </div>
       </section>
     </div>
@@ -2607,8 +2795,221 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
 }
 
+
+/* Validation Modal Dialog */
+.validation-modal-shade {
+  z-index: 1200;
+}
+
+.validation-dialog {
+  width: min(480px, 94vw);
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(15, 23, 42, 0.28), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+}
+
+.validation-dialog-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #f1f5f9;
+  background: #ffffff;
+}
+
+.validation-icon-wrap {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.validation-icon-wrap.danger {
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fee2e2;
+}
+
+.validation-icon-wrap.warning {
+  background: #fffbeb;
+  color: #d97706;
+  border: 1px solid #fef3c7;
+}
+
+.validation-title-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.validation-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: #0f172a;
+}
+
+.validation-sub {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.validation-dialog-body {
+  padding: 16px 20px;
+  background: #ffffff;
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.validation-error-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.validation-error-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  transition: all 0.15s ease;
+}
+
+.validation-error-item.clickable {
+  cursor: pointer;
+}
+
+.validation-error-item.clickable:hover {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  transform: translateY(-1px);
+}
+
+.error-item-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.error-item-index {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fee2e2;
+  color: #dc2626;
+  font-size: 11px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.error-item-text {
+  font-size: 13px;
+  color: #1e293b;
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.error-item-action {
+  flex-shrink: 0;
+  gap: 3px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.validation-dialog-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  background: #f8fafc;
+  border-top: 1px solid #eef2f7;
+}
+
+.footer-tip {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.conflict-notice-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  color: #475569;
+}
+
+/* Error highlight on form fields */
+.endpoint-name-input.has-error {
+  border-color: #e53e3e !important;
+  background-color: #fffaf0 !important;
+}
+
+.config-field.has-error input {
+  border-color: #e53e3e !important;
+  background-color: #fffaf0 !important;
+}
+
+.config-field.has-error input:focus {
+  box-shadow: 0 0 0 3px rgba(229, 62, 62, 0.15) !important;
+}
+
+.config-field.has-error :deep(.ui-select-trigger) {
+  border-color: #e53e3e !important;
+  background-color: #fffaf0 !important;
+}
+
+.sql-workspace.has-error {
+  border-color: #feb2b2 !important;
+}
+
 .test-err-box {
   margin-bottom: 8px;
+  padding: 8px 12px;
+  background: #fff8f8;
+  border: 1px solid #fed7d7;
+  border-left: 3.5px solid #e53e3e;
+  border-radius: 6px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #9b2c2c;
+}
+
+.test-err-icon {
+  color: #e53e3e;
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+.test-err-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.test-err-item {
+  line-height: 1.4;
 }
 
 
