@@ -1279,6 +1279,8 @@ public final class Platform implements AutoCloseable {
         int maxAffected = number(body, "maxAffectedRows", current == null ? 1 : current.maxAffectedRows, 1, 100_000, "影响行数");
         String now = now();
         Endpoint endpoint = new Endpoint(id, appId, name, path, method, contentType, datasourceId, jsonExample, params, sql, timeout, maxReturn, maxAffected, now);
+        endpoint.testInput = body.has("testInput") ? testInput(body.get("testInput"))
+                : current == null || current.testInput == null ? null : current.testInput.deepCopy();
         endpoint.mode=text(body,"mode",current==null?"script":current.mode);
         if (!Set.of("script","workflow").contains(endpoint.mode)) throw RuleException.bad("mode 必须是 script 或 workflow");
         endpoint.workflow=body.has("workflow")?body.get("workflow"):current==null?null:current.workflow;
@@ -1297,6 +1299,24 @@ public final class Platform implements AutoCloseable {
         ParameterPolicy.validate(sql, method, params);
         endpoint.updatedAt = now;
         return endpoint;
+    }
+
+    /** Editor input is saved independently of executable configuration and public request examples. */
+    private ObjectNode testInput(JsonNode input) {
+        if (input == null || input.isNull()) return null;
+        if (!input.isObject()) throw RuleException.field("testInput", "测试输入必须是 JSON 对象");
+        ObjectNode normalized = mapper.createObjectNode();
+        for (String key : List.of("payload", "headers", "query")) {
+            JsonNode value = input.get(key);
+            if (value == null) value = mapper.createObjectNode();
+            if (!value.isObject()) throw RuleException.field("testInput." + key, "测试输入的 " + key + " 必须是 JSON 对象");
+            if ("headers".equals(key)) for (var header : value.properties()) {
+                if (!header.getValue().isString())
+                    throw RuleException.field("testInput.headers." + header.getKey(), "测试请求头的值必须是字符串");
+            }
+            normalized.set(key, value.deepCopy());
+        }
+        return normalized;
     }
 
     private static String responseEncoding(JsonNode body, Endpoint current) {
@@ -1578,6 +1598,7 @@ public final class Platform implements AutoCloseable {
         view.put("id", endpoint.id); view.put("appId", endpoint.appId); view.put("name", endpoint.name);
         view.put("path", endpoint.path); view.put("method", endpoint.method); view.put("contentType", endpoint.contentType);
         view.put("datasourceId", endpoint.datasourceId); view.put("jsonExample", endpoint.jsonExample);
+        view.put("testInput", endpoint.testInput == null ? null : endpoint.testInput.deepCopy());
         view.put("mode",endpoint.mode); view.put("workflow",endpoint.workflow); view.put("responseMapping",endpoint.responseMapping);
         view.put("params", endpoint.params);
         view.put("sql", endpoint.sql); view.put("timeoutSec", endpoint.timeoutSec); view.put("maxReturnRows", endpoint.maxReturnRows); view.put("maxAffectedRows", endpoint.maxAffectedRows);
@@ -1713,6 +1734,7 @@ public final class Platform implements AutoCloseable {
         List<String> fields = new ArrayList<>();
         for (JsonNode item : node.path("outputFields")) fields.add(item.asString());
         Endpoint endpoint = new Endpoint(node.path("id").asString(), node.path("appId").asString(), node.path("name").asString(), node.path("path").asString(), node.path("method").asString(), node.path("contentType").asString(), node.path("datasourceId").isNull() ? null : node.path("datasourceId").asString(), node.path("jsonExample").asString(""), params, node.path("sql").asString(""), node.path("timeoutSec").asInt(), node.path("maxReturnRows").asInt(), node.path("maxAffectedRows").asInt(), node.path("createdAt").asString());
+        endpoint.testInput = testInput(node.get("testInput"));
         endpoint.mode=node.path("mode").asString("script"); endpoint.workflow=node.get("workflow"); endpoint.responseMapping=node.get("responseMapping"); endpoint.frozenWorkflow=node.get("frozenWorkflow");
         endpoint.extensions = node.isObject() ? ((ObjectNode)node).deepCopy() : null;
         endpoint.updatedAt = node.path("updatedAt").asString();
@@ -2025,6 +2047,7 @@ public final class Platform implements AutoCloseable {
     private record Proof(String fingerprint, Instant at) {}
 
     public static final class Endpoint {
+        public ObjectNode testInput;
         public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
         private ObjectNode extensions;
         public final String id; public final String appId; public String name; public String path; public String method; public String contentType; public String datasourceId; public String jsonExample; public List<Param> params; public String sql; public int timeoutSec; public int maxReturnRows; public int maxAffectedRows; public String testStatus = "untested"; public String testedStamp; public String testedAt; public Long testedSourceVersion; public String testedRevisionId; public String revisionId; public List<String> outputFields = List.of(); public String lastTest; public boolean published; public String publishedAt; public String publishedStamp; public String publishedRevisionId; public PublishedSnapshot publishedSnapshot; public String responseEncoding = "legacy"; public String responseShape = "rows"; public String responseTemplate = ""; public String successCode = "0000"; public String successMessage = "成功"; public String failureCode = "9999"; public String failureMessage = "失败"; public String createdAt; public String updatedAt; public long rowVersion = 1L; public List<PublishedSnapshot> revisionHistory = new ArrayList<>();

@@ -1,4 +1,6 @@
 import type { PublishedContract } from './publishedContract'
+import type { EndpointTestInput } from './testInput'
+export type { EndpointTestInput }
 export type HttpMethod = 'POST' | 'GET'
 
 export type ParamType = 'integer' | 'number' | 'string' | 'boolean' | 'null' | 'array' | 'json' | 'jsonb'
@@ -132,6 +134,8 @@ export interface Endpoint extends FlowFields {
   failureMessage?: string
   /** 乐观锁版本（详情必有；保存 PUT 原样带回） */
   rowVersion?: number
+  /** 测试工作台请求输入持久化（独立元数据，不进入发布契约或修订指纹） */
+  testInput?: EndpointTestInput | null
   createdAt: string
   updatedAt: string
 }
@@ -159,6 +163,8 @@ export interface EndpointInput extends FlowFields {
   failureMessage?: string
   /** 更新时带回详情的 rowVersion；缺省则后端不做冲突检测 */
   rowVersion?: number
+  /** 测试工作台请求输入持久化 */
+  testInput?: EndpointTestInput | null
 }
 
 export interface DatasourceReference {

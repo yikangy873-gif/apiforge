@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import {
   Play, Save, CheckCircle2, XCircle, AlertTriangle, AlertCircle, RefreshCw, ChevronDown, ChevronUp,
   Sliders, Database, FileCode, Trash2, Copy, RotateCcw, FileText, Send,
@@ -27,6 +27,7 @@ import { endpointStamp, executionStamp } from '../stamp'
 import { publishedSnapshot, editorPrimaryAction, captureInvocation, invocationIsCurrent, confirmInvocation, PublishCoordinator, configOf } from '../publishedState'
 import { contractPayload, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from '../publishedContract'
 import { reconcileSqlParams, resultIsCurrent, savedTestIsCurrent, saveThenTest, testRequest } from '../workflow'
+import { captureTestInput, computeCurrentTestInputStamp, computeTestInputStamp, restoreTestInput } from '../testInput'
 import { DEFAULT_RESULT_CODES, cellText, copyText, formatCallAddress, invokeRequestPath, normalizeEndpointCall,
   responseTemplateError, shortId, type NormalizedEndpointCall } from '../open/call'
 import type { App, Datasource, Endpoint, EndpointInput, ParamRow, RevisionSummary, ScriptTestResult, SqlAnalysis, SqlAsset } from '../types'
@@ -45,6 +46,8 @@ const savedExecutionStamp = ref(executionStamp(form.value))
 const testBody = ref('{}')
 const testHeaders = ref<Record<string,string>>({})
 const testQuery = ref<Record<string,unknown>>({})
+const savedTestInputStamp = ref(computeCurrentTestInputStamp(testBody.value, testHeaders.value, testQuery.value))
+const testInputDirty = computed(() => computeCurrentTestInputStamp(testBody.value, testHeaders.value, testQuery.value) !== savedTestInputStamp.value)
 const queryProblem = ref('')
 const flowProblems = ref<string[]>([])
 const mappingProblem = ref('')
@@ -502,7 +505,11 @@ function fill(ep: Endpoint) {
   savedStamp.value = endpointStamp(saved)
   savedExecutionStamp.value = executionStamp(saved)
   form.value = saved
-  testBody.value = ep.jsonExample?.trim() || '{}'
+  const restored = restoreTestInput(ep)
+  testBody.value = restored.testBody
+  testHeaders.value = restored.testHeaders
+  testQuery.value = restored.testQuery
+  savedTestInputStamp.value = computeCurrentTestInputStamp(testBody.value, testHeaders.value, testQuery.value)
   result.value = ep.lastTest
   resultHistorical.value = !ep.lastTest
   resultStamp.value = ep.testedRevisionId === ep.revisionId ? savedStamp.value : ''
@@ -555,6 +562,9 @@ async function load() {
       savedStamp.value = endpointStamp(form.value)
       savedExecutionStamp.value = executionStamp(form.value)
       testBody.value = '{}'
+      testHeaders.value = {}
+      testQuery.value = {}
+      savedTestInputStamp.value = computeCurrentTestInputStamp('{}', {}, {})
       errors.value = []
       testErrors.value = []
       conflict.value = false
@@ -700,6 +710,7 @@ async function persist(input: EndpointInput, token: number): Promise<Endpoint | 
   const appId = app.value.id
   const existingId = endpoint.value?.id
   const sentStamp = endpointStamp(input)
+  const sentTestInputStamp = input.testInput ? computeTestInputStamp(input.testInput) : null
   const body = { ...input, ...(existingId ? { rowVersion: endpoint.value?.rowVersion } : {}) }
   try {
     const ep = existingId ? await api.updateEndpoint(appId, existingId, body) : await api.createEndpoint(appId, body)
@@ -709,9 +720,12 @@ async function persist(input: EndpointInput, token: number): Promise<Endpoint | 
     savedStamp.value = endpointStamp(saved)
     savedExecutionStamp.value = executionStamp(saved)
     if (stamp.value === sentStamp) form.value = saved
+    if (sentTestInputStamp !== null) {
+      savedTestInputStamp.value = sentTestInputStamp
+    }
     setPublished(ep)
     conflict.value = false
-    notice.value = dirty.value ? '已保存发送时的配置，后续修改仍未保存。' : '草稿已保存'
+    notice.value = (dirty.value || testInputDirty.value) ? '已保存发送时的配置，后续修改仍未保存。' : '草稿已保存'
     if (!existingId) {
       skipLoadPath = `/apps/${appId}/endpoints/${ep.id}`
       await router.replace(skipLoadPath)
@@ -733,20 +747,43 @@ async function persist(input: EndpointInput, token: number): Promise<Endpoint | 
 
 async function save() {
   if (busy.value || refreshStateBusy.value) return
+  const capturedTest = captureTestInput(testBody.value, testHeaders.value, testQuery.value)
+  if (!capturedTest.ok) {
+    errors.value = [capturedTest.error]
+    errorModalOpen.value = true
+    return
+  }
   const token = session
   busy.value = 'save'
   notice.value = ''
-  try { await persist(snapshot(), token) } finally { if (token === session) busy.value = '' }
+  try {
+    const inputWithTest: EndpointInput = {
+      ...snapshot(),
+      testInput: capturedTest.testInput,
+    }
+    await persist(inputWithTest, token)
+  } finally {
+    if (token === session) busy.value = ''
+  }
 }
 
-async function execute(ep: Endpoint, input: EndpointInput, payload: unknown, token: number) {
+async function execute(
+  ep: Endpoint,
+  input: EndpointInput,
+  payload: unknown,
+  token: number,
+  overrideHeaders?: Record<string, string>,
+  overrideQuery?: Record<string, unknown>
+) {
   if (!app.value || token !== session) return
   const seq = ++testSequence
   const sentStamp = endpointStamp(input)
   const sentRevision = ep.revisionId ?? null
   const draft = sentStamp !== savedStamp.value
-  const sentHeaders = input.mode === 'workflow' ? JSON.parse(JSON.stringify(testHeaders.value)) : undefined
-  const sentQuery = input.mode === 'workflow' && input.method === 'POST' ? JSON.parse(JSON.stringify(testQuery.value)) : undefined
+  const headersSource = overrideHeaders ?? testHeaders.value
+  const querySource = overrideQuery ?? testQuery.value
+  const sentHeaders = input.mode === 'workflow' ? JSON.parse(JSON.stringify(headersSource)) : undefined
+  const sentQuery = input.mode === 'workflow' && input.method === 'POST' ? JSON.parse(JSON.stringify(querySource)) : undefined
   const payloadText = requestInputStamp(payload, sentHeaders, sentQuery)
   const response = await api.testScript(app.value.id, ep.id, {
     ...testRequest(input, payload),
@@ -797,7 +834,7 @@ async function runTest() {
 }
 
 function primaryTest() {
-  if (!endpoint.value || dirty.value) {
+  if (!endpoint.value || dirty.value || testInputDirty.value) {
     const input = snapshot()
     errors.value = configErrors(input, true)
     if (errors.value.length) {
@@ -806,7 +843,7 @@ function primaryTest() {
     }
   }
   testModalOpen.value = true
-  return endpoint.value && !dirty.value ? runTest() : saveAndRun()
+  return endpoint.value && !dirty.value && !testInputDirty.value ? runTest() : saveAndRun()
 }
 
 async function saveAndRun() {
@@ -818,13 +855,29 @@ async function saveAndRun() {
   }
   testModalOpen.value = true
   if (busy.value || refreshStateBusy.value) return
+  const capturedTest = captureTestInput(testBody.value, testHeaders.value, testQuery.value)
+  if (!capturedTest.ok) {
+    testErrors.value = [capturedTest.error]
+    return
+  }
   const payload = payloadFor(input)
   if (payload === undefined) return
+  const inputWithTest: EndpointInput = {
+    ...input,
+    testInput: capturedTest.testInput,
+  }
+  const capturedHeaders = JSON.parse(JSON.stringify(capturedTest.testInput.headers))
+  const capturedQuery = JSON.parse(JSON.stringify(capturedTest.testInput.query))
   const token = session
   busy.value = 'save-test'
   notice.value = ''
   try {
-    await saveThenTest(input, payload, sent => persist(sent, token), (ep, _sent, body) => execute(ep, configOf(ep), body, token))
+    await saveThenTest(
+      inputWithTest,
+      payload,
+      sent => persist(sent, token),
+      (ep, _sent, body) => execute(ep, configOf(ep), body, token, capturedHeaders, capturedQuery)
+    )
   } catch (e) {
     if (token === session) testErrors.value = [capture(e)]
   } finally {
@@ -834,7 +887,7 @@ async function saveAndRun() {
 
 async function reloadConflict() {
   if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value) return
-  if (!await confirmAction('重新加载会替换本地未保存内容，确认继续？')) return
+  if ((dirty.value || testInputDirty.value) && !await confirmAction('重新加载会替换本地未保存内容，确认继续？')) return
   const token = session
   try {
     const fresh = await api.getEndpoint(app.value.id, endpoint.value.id)
@@ -1025,10 +1078,17 @@ function go(sectionName: typeof section.value) {
 }
 
 function beforeUnload(e: BeforeUnloadEvent) {
-  if (dirty.value) { e.preventDefault(); e.returnValue = '' }
+  if (dirty.value || testInputDirty.value) { e.preventDefault(); e.returnValue = '' }
 }
 
-onBeforeRouteLeave(() => !dirty.value || confirmAction('有未保存修改，确定离开？'))
+async function confirmNavigationGuard(to: RouteLocationNormalized) {
+  if (to.path === skipLoadPath) return true
+  if (!(dirty.value || testInputDirty.value)) return true
+  return confirmAction('有未保存修改，确定离开？')
+}
+
+onBeforeRouteLeave(confirmNavigationGuard)
+onBeforeRouteUpdate(confirmNavigationGuard)
 onMounted(() => { window.addEventListener('beforeunload', beforeUnload); void load() })
 onBeforeUnmount(() => {
   confirmResolve?.(false)
@@ -1899,16 +1959,17 @@ onBeforeUnmount(() => {
           <!-- Right: Actions & Window Controls -->
           <div class="modal-header-actions">
             <span v-if="dirty" class="console-dirty-hint">配置有未保存修改</span>
+            <span v-else-if="testInputDirty" class="console-dirty-hint">测试输入未保存</span>
             <button
               type="button"
               class="btn btn-sm btn-primary-run"
               :disabled="!!busy || conflict"
               @click="primaryTest"
-              :title="endpoint && !dirty ? '执行测试' : '保存配置并执行测试'"
+              :title="endpoint && !dirty && !testInputDirty ? '执行测试' : '保存配置并执行测试'"
             >
               <Loader2 v-if="busy === 'test' || busy === 'save-test'" :size="12" class="spin" />
               <Play v-else :size="12" />
-              <span>{{ busy === 'test' || busy === 'save-test' ? '执行中…' : (endpoint && !dirty ? '测试运行' : '保存并测试') }}</span>
+              <span>{{ busy === 'test' || busy === 'save-test' ? '执行中…' : (endpoint && !dirty && !testInputDirty ? '测试运行' : '保存并测试') }}</span>
             </button>
             <button
               type="button"

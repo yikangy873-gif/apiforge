@@ -183,6 +183,7 @@ public final class PostgresCatalogRepository implements CatalogRepository {
             }
         }
         private UUID saveRevision(UUID ep,JsonNode n,Map<String,JsonNode> sources)throws SQLException {
+            ObjectNode revisionConfig=((ObjectNode)n).deepCopy();revisionConfig.remove("testInput");n=revisionConfig;
             UUID revision=uuid(n,"revisionId");if(revision==null)revision=key(ep+":legacy:"+n.toString());
             UUID ds=uuid(n,"datasourceId"),dsRev=null;
             if(ds!=null){JsonNode src=n.path("frozenSource").isObject()?n.path("frozenSource"):sources.get(ds.toString());if(src!=null){saveSourceRevisionOnly(src);dsRev=sourceRevision(src);}}

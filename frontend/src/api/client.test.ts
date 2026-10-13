@@ -89,6 +89,53 @@ it('normalizes 409 PUBLISH_REVISION_CONFLICT response correctly without throwing
   expect(result.requestId).toBe('req-conflict-409')
 })
 
+it('preserves testInput in getEndpoint, createEndpoint, and updateEndpoint', async () => {
+  const mockEndpoint = {
+    id: 'ep-1',
+    appId: 'app-1',
+    name: 'test',
+    path: '/test',
+    method: 'POST',
+    datasourceId: null,
+    jsonExample: '{}',
+    params: [],
+    sql: 'SELECT 1',
+    timeoutSec: 5,
+    maxReturnRows: 100,
+    maxAffectedRows: 0,
+    testInput: {
+      payload: { staff_id: 'demo-42' },
+      headers: { 'X-Custom': 'value' },
+      query: { filter: true },
+    },
+  }
+
+  let capturedBody: unknown = null
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.body) capturedBody = JSON.parse(String(init.body))
+    return new Response(JSON.stringify(mockEndpoint), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+
+  const { getEndpoint, createEndpoint, updateEndpoint } = await import('./client')
+
+  const fetched = await getEndpoint('app-1', 'ep-1')
+  expect(fetched.testInput).toEqual(mockEndpoint.testInput)
+
+  const created = await createEndpoint('app-1', {
+    ...mockEndpoint,
+    testInput: mockEndpoint.testInput,
+  } as any)
+  expect(capturedBody).toMatchObject({ testInput: mockEndpoint.testInput })
+  expect(created.testInput).toEqual(mockEndpoint.testInput)
+
+  const updated = await updateEndpoint('app-1', 'ep-1', {
+    ...mockEndpoint,
+    testInput: mockEndpoint.testInput,
+  } as any)
+  expect(capturedBody).toMatchObject({ testInput: mockEndpoint.testInput })
+  expect(updated.testInput).toEqual(mockEndpoint.testInput)
+})
+
 it('preserves requestPath in endpoint params and test requests without dropping fields', async () => {
   const paramWithNested = {
     sourceKey: 'state',
