@@ -134,7 +134,7 @@ describe('advanced persisted contract', () => {
   it('sends response encoding to tests', () => { expect(testRequest({ ...input, responseEncoding: 'structured' }, {}).responseEncoding).toBe('structured') })
 })
 
-import { fillExampleValues } from './workflow'
+import { fillExampleValues, fillExampleResult } from './workflow'
 it('explicit example fill preserves entered values and never substitutes defaults', () => {
   const rows = [
     { name: 'id', sourceKey: 'id', type: 'integer' as const, required: false, exampleValue: 4 },
@@ -155,4 +155,92 @@ it('example fill preserves a valid __proto__ request key as an own property', ()
   expect(Object.hasOwn(result, '__proto__')).toBe(true)
   expect(Object.getPrototypeOf(result)).toBe(Object.prototype)
   expect(JSON.stringify(result)).toBe('{"__proto__":{"safe":1}}')
+})
+
+it('fillExampleValues supports requestPath and preserves sibling fields', () => {
+  const params: ParamRow[] = [
+    { name: 'state', sourceKey: 'state', requestPath: 'data.state', type: 'string', required: true, exampleValue: 'X' },
+  ]
+  const filled = fillExampleValues({ data: { other: 123 } }, params)
+  expect(filled).toEqual({
+    data: {
+      other: 123,
+      state: 'X',
+    },
+  })
+})
+
+it('applyExampleImport with expandNested imports nested candidate paths and retains siblings', () => {
+  const params: ParamRow[] = [
+    { name: 'id', sourceKey: 'id', type: 'integer', required: true },
+  ]
+  const imported = applyExampleImport(params, '{"data":{"other":1}}', '{"data":{"state":"X"}}', { expandNested: true })
+  expect(imported).not.toBeNull()
+  expect(imported!.params.some(p => p.name === 'state' && p.requestPath === 'data.state')).toBe(true)
+  expect(JSON.parse(imported!.payload)).toEqual({
+    data: {
+      state: 'X',
+      other: 1,
+    },
+  })
+})
+
+import { deepMergeObjects } from './workflow'
+
+describe('deepMergeObjects safe own key handling (Item 4 reproduction)', () => {
+  it('preserves __proto__ as an own property without prototype mutation or property loss', () => {
+    const target = {}
+    Object.defineProperty(target, '__proto__', { value: { a: 1 }, enumerable: true, writable: true, configurable: true })
+    const source = {}
+    Object.defineProperty(source, '__proto__', { value: { b: 2 }, enumerable: true, writable: true, configurable: true })
+    const merged = deepMergeObjects(target, source)
+    expect(Object.hasOwn(merged, '__proto__')).toBe(true)
+    expect(Object.getOwnPropertyDescriptor(merged, '__proto__')?.enumerable).toBe(true)
+    expect(Object.getPrototypeOf(merged)).toBe(Object.prototype)
+    expect((merged as any).__proto__).toEqual({ a: 1, b: 2 })
+    expect(JSON.stringify(merged)).toBe('{"__proto__":{"a":1,"b":2}}')
+  })
+
+  it('preserves constructor as an own property without reading Object.prototype.constructor', () => {
+    const target = { a: 1 }
+    const source = JSON.parse('{"constructor": {"role": "admin"}}')
+    const merged = deepMergeObjects(target, source)
+    expect(Object.hasOwn(merged, 'constructor')).toBe(true)
+    expect((merged as any).constructor).toEqual({ role: 'admin' })
+  })
+
+  it('preserves prototype as an own property', () => {
+    const target = { a: 1 }
+    const source = JSON.parse('{"prototype": {"v": 42}}')
+    const merged = deepMergeObjects(target, source)
+    expect(Object.hasOwn(merged, 'prototype')).toBe(true)
+    expect((merged as any).prototype).toEqual({ v: 42 })
+  })
+})
+
+describe('fillExampleResult conflict reporting (Item 2 reproduction)', () => {
+  it('surfaces conflicts when example values have overlapping structural conflicts', () => {
+    const params: ParamRow[] = [
+      { name: 'data', sourceKey: 'data', requestPath: 'data', type: 'integer', required: true, exampleValue: 123 },
+      { name: 'state', sourceKey: 'state', requestPath: 'data.state', type: 'string', required: true, exampleValue: 'X' },
+    ]
+    const res = fillExampleResult({}, params)
+    expect(res.conflicts).toBeDefined()
+    expect(res.conflicts.length).toBeGreaterThan(0)
+    expect(res.conflicts[0]).toContain('不是对象')
+  })
+})
+
+
+describe('fillExampleValues business key preservation (Defect reproduction)', () => {
+  it('preserves user business field named "conflicts" without metadata overwrite or json omission', () => {
+    const params: ParamRow[] = [
+      { name: 'state', sourceKey: 'state', requestPath: 'data.state', type: 'string', required: true, exampleValue: 'X' },
+    ]
+    const input = { conflicts: 'keep_this_business_value', other: 1 }
+    const result = fillExampleValues(input, params)
+    expect(Object.prototype.propertyIsEnumerable.call(result, 'conflicts')).toBe(true)
+    expect(result.conflicts).toBe('keep_this_business_value')
+    expect(JSON.parse(JSON.stringify(result)).conflicts).toBe('keep_this_business_value')
+  })
 })

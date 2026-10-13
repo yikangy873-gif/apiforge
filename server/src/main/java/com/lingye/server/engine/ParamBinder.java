@@ -23,18 +23,20 @@ public final class ParamBinder {
         Map<String, Object> values = new LinkedHashMap<>();
         Map<String, Object> source = payload == null ? Map.of() : payload;
         for (Platform.Param param : params) {
-            boolean present = source.containsKey(param.name());
-            Object value = present ? source.get(param.name()) : null;
+            RequestPath.Lookup lookup = RequestPath.resolve(source, param.name(), param.requestPath());
+            boolean present = lookup.present();
+            Object value = present ? lookup.value() : null;
+            String label = RequestPath.label(param.name(), param.requestPath());
             if (!present && param.hasDefault()) value = param.defaultValue();
-            else if (!present && param.required()) throw RuleException.bad("缺少参数 " + param.name(), param.name());
+            else if (!present && param.required()) throw RuleException.bad("缺少参数 " + label, param.name());
             if (value == null) {
-                if (!param.nullable()) throw RuleException.bad("参数不允许为空：" + param.name(), param.name());
+                if (!param.nullable()) throw RuleException.bad("参数不允许为空：" + label, param.name());
                 values.put(param.name(), typed(param, null));
                 continue;
             }
             requireWithinLimits(param, value);
             if (!valueOk(param, value)) {
-                throw RuleException.bad("参数类型不对：" + param.name(), param.name());
+                throw RuleException.bad("参数类型不对：" + label, param.name());
             }
             values.put(param.name(), typed(param, value));
         }
@@ -106,6 +108,7 @@ public final class ParamBinder {
         Map<String, Object> payload = new LinkedHashMap<>();
         if (params == null) return payload;
         for (Platform.Param param : params) {
+            RequestPath.rejectGet(param.name(), param.requestPath());
             if (ParameterPolicy.structured(param.type())) throw RuleException.bad("数组和 JSON 参数首批仅支持 POST："+param.name(),param.name());
             if (!raw.containsKey(param.name())) continue;
             payload.put(param.name(), coerceQueryValue(param.type(), raw.get(param.name()), param.name()));

@@ -3,9 +3,11 @@ import { computed, ref, watch } from 'vue'
 import { Code2, FileJson, Sparkles, X } from 'lucide-vue-next'
 import { formatJson } from '../../editorText'
 import CodeEditor from '../CodeEditor.vue'
-import { applyExampleImport, fillExampleValues } from '../../workflow'
-import { parseExample, paramTypeLabel, paramImportPreview } from '../../json/params'
+import { applyExampleImport, fillExampleValues, fillExampleResult } from '../../workflow'
+import { parseExample, paramTypeLabel, paramImportPreview, mergeParams, validateCandidateNames, applyCandidateCustomNames, candidateKey } from '../../json/params'
 import type { ParamRow, HttpMethod } from '../../types'
+
+import { readPathValue, setPathValue, deletePathValue, validateFormPathWrite } from '../../json/requestPath'
 
 const props = defineProps<{
   payload: string
@@ -22,6 +24,7 @@ const emit = defineEmits<{
 
 const mode = ref<'form' | 'json'>('json')
 const valueDrafts = ref<Record<string, string>>({})
+const structureConflict = ref('')
 let emittedPayload = ''
 
 watch(() => props.payload, value => {
@@ -47,32 +50,93 @@ const body = computed<Record<string, unknown> | null>(() => {
 })
 
 function state(p: ParamRow): string {
-  return !body.value || !Object.hasOwn(body.value, p.name) ? 'omit' : body.value[p.name] === null ? 'null' : 'value'
+  if (!body.value) return 'omit'
+  const lookup = readPathValue(body.value, p.requestPath, p.name)
+  if (lookup.structureError) return 'omit'
+  if (!lookup.present) return 'omit'
+  return lookup.value === null ? 'null' : 'value'
+}
+
+function valueOf(p: ParamRow): unknown {
+  if (!body.value) return undefined
+  const lookup = readPathValue(body.value, p.requestPath, p.name)
+  return lookup.present ? lookup.value : undefined
 }
 
 function setState(p: ParamRow, value: string) {
   delete valueDrafts.value[p.name]
-  const next = { ...(body.value ?? {}) }
-  if (value === 'omit') delete next[p.name]
-  else if (value === 'null') next[p.name] = null
-  else if (state(p) !== 'value') {
-    next[p.name] = p.type === 'boolean' ? false : p.type === 'number' || p.type === 'integer' ? 0 : p.type === 'array' ? [] : p.type === 'json' || p.type === 'jsonb' ? {} : ''
+  structureConflict.value = ''
+  const current = body.value ?? {}
+
+  if (value === 'omit') {
+    const conflict = validateFormPathWrite(p, true, undefined, current, props.params)
+    if (conflict) {
+      structureConflict.value = conflict
+      return
+    }
+    const next = JSON.parse(JSON.stringify(current))
+    const res = deletePathValue(next, p.requestPath, p.name)
+    if (!res.ok && res.error) structureConflict.value = res.error
+    outputPayload(next)
+  } else if (value === 'null') {
+    const conflict = validateFormPathWrite(p, false, null, current, props.params)
+    if (conflict) {
+      structureConflict.value = conflict
+      return
+    }
+    const next = JSON.parse(JSON.stringify(current))
+    const res = setPathValue(next, p.requestPath, p.name, null)
+    if (!res.ok && res.error) structureConflict.value = res.error
+    outputPayload(next)
+  } else if (state(p) !== 'value') {
+    const defaultVal = p.type === 'boolean' ? false : p.type === 'number' || p.type === 'integer' ? 0 : p.type === 'array' ? [] : p.type === 'json' || p.type === 'jsonb' ? {} : ''
+    const conflict = validateFormPathWrite(p, false, defaultVal, current, props.params)
+    if (conflict) {
+      structureConflict.value = conflict
+      return
+    }
+    const next = JSON.parse(JSON.stringify(current))
+    const res = setPathValue(next, p.requestPath, p.name, defaultVal)
+    if (!res.ok && res.error) structureConflict.value = res.error
+    outputPayload(next)
   }
-  outputPayload(next)
 }
 
 function setValue(p: ParamRow, raw: string) {
   valueDrafts.value[p.name] = raw
-  const next = { ...(body.value ?? {}) }
+  structureConflict.value = ''
+  const current = body.value ?? {}
+  let targetVal: unknown = raw
+  let isOmit = false
+
   if (p.type === 'number' || p.type === 'integer') {
-    if (!raw.trim()) delete next[p.name]
-    else { const n = Number(raw); next[p.name] = Number.isNaN(n) ? raw : n }
+    if (!raw.trim()) {
+      isOmit = true
+    } else {
+      const n = Number(raw)
+      targetVal = Number.isNaN(n) ? raw : n
+    }
   } else if (p.type === 'boolean') {
-    next[p.name] = raw === 'true'
+    targetVal = raw === 'true'
   } else if (p.type === 'array' || p.type === 'json' || p.type === 'jsonb') {
-    try { next[p.name] = JSON.parse(raw) } catch { next[p.name] = raw }
-  } else {
-    next[p.name] = raw
+    try { targetVal = JSON.parse(raw) } catch { targetVal = raw }
+  }
+
+  const conflict = validateFormPathWrite(p, isOmit, targetVal, current, props.params)
+  if (conflict) {
+    structureConflict.value = conflict
+    return
+  }
+
+  const next = JSON.parse(JSON.stringify(current))
+  if (isOmit) {
+    deletePathValue(next, p.requestPath, p.name)
+    outputPayload(next)
+    return
+  }
+  const res = setPathValue(next, p.requestPath, p.name, targetVal)
+  if (!res.ok && res.error) {
+    structureConflict.value = res.error
   }
   outputPayload(next)
 }
@@ -80,9 +144,23 @@ function setValue(p: ParamRow, raw: string) {
 // JSON Import Modal State
 const importing = ref(false)
 const importDraft = ref('')
+const expandNested = ref(true)
+const customNames = ref<Record<string, string>>({})
+
+function setCandidateName(param: ParamRow, index: number, value: string) {
+  const key = candidateKey(param, index)
+  customNames.value = { ...customNames.value, [key]: value }
+}
+
 const imported = computed(() => parseExample(importDraft.value))
-const importPreview = computed(() => paramImportPreview(props.params, imported.value.params))
-const importable = computed(() => applyExampleImport(props.params, props.payload, importDraft.value))
+const rawCandidates = computed(() => expandNested.value ? imported.value.expandedParams : imported.value.params)
+const candidates = computed(() => applyCandidateCustomNames(rawCandidates.value, customNames.value))
+const nameValidation = computed(() => validateCandidateNames(candidates.value))
+const importPreview = computed(() => paramImportPreview(props.params, candidates.value, nameValidation.value.duplicateNames))
+const importable = computed(() => {
+  if (!importDraft.value.trim() || imported.value.error || !nameValidation.value.valid) return false
+  return candidates.value.length > 0
+})
 
 function formatPayloadJson() {
   const { formatted, error } = formatJson(props.payload)
@@ -91,24 +169,46 @@ function formatPayloadJson() {
   }
 }
 
-function applyImport() {
-  if (!importable.value) return
-  emit('update:params', importable.value.params)
-  emit('update:payload', importable.value.payload)
-  emit('update:jsonExample', importDraft.value)
+function openImport() {
+  importDraft.value = props.jsonExample || ''
+  customNames.value = {}
+  importing.value = true
+}
+
+function closeImport() {
+  customNames.value = {}
   importing.value = false
 }
 
-function openImport() {
-  importDraft.value = props.jsonExample || ''
-  importing.value = true
+function applyImport() {
+  if (!importable.value) return
+  const toApply = candidates.value.map(p => ({ ...p, typeConfirmed: p.type !== 'null' }))
+  emit('update:params', mergeParams(props.params, toApply))
+  const importedPayload = applyExampleImport(
+    props.params,
+    props.payload,
+    importDraft.value,
+    { expandNested: expandNested.value, customParams: toApply },
+  )
+  if (importedPayload) {
+    emit('update:payload', importedPayload.payload)
+  }
+  emit('update:jsonExample', importDraft.value)
+  customNames.value = {}
+  importing.value = false
 }
 
 function fillExamples() {
   if (body.value) {
-    outputPayload(fillExampleValues(body.value, props.params))
+    structureConflict.value = ''
+    const { payload: nextPayload, conflicts } = fillExampleResult(body.value, props.params)
+    if (conflicts.length) {
+      structureConflict.value = conflicts.join('；')
+    }
+    outputPayload(nextPayload)
   }
 }
+
 </script>
 
 <template>
@@ -166,7 +266,10 @@ function fillExamples() {
           </thead>
           <tbody>
             <tr v-for="p in params" :key="p.name">
-              <td class="value-name">{{ p.name }}</td>
+              <td class="value-name">
+                <span class="param-binding-name">:{{ p.name }}</span>
+                <span v-if="p.requestPath" class="path-tag" :title="`取值路径: ${p.requestPath}`">← {{ p.requestPath }}</span>
+              </td>
               <td>
                 <div class="test-value">
                   <select :aria-label="`${p.name} 值状态`" :value="state(p)" :disabled="!body" @change="setState(p, ($event.target as HTMLSelectElement).value)">
@@ -174,7 +277,7 @@ function fillExamples() {
                     <option value="value">传值</option>
                     <option value="null">null</option>
                   </select>
-                  <select v-if="p.type === 'boolean' && state(p) === 'value'" :aria-label="`${p.name} 测试值`" :value="String(body?.[p.name])" @change="setValue(p, ($event.target as HTMLSelectElement).value)">
+                  <select v-if="p.type === 'boolean' && state(p) === 'value'" :aria-label="`${p.name} 测试值`" :value="String(valueOf(p))" @change="setValue(p, ($event.target as HTMLSelectElement).value)">
                     <option value="true">true</option>
                     <option value="false">false</option>
                   </select>
@@ -182,7 +285,7 @@ function fillExamples() {
                     v-else
                     :aria-label="`${p.name} 测试值`"
                     :disabled="state(p) !== 'value' || !body"
-                    :value="state(p) === 'value' ? (valueDrafts[p.name] ?? valueText(body?.[p.name])) : ''"
+                    :value="state(p) === 'value' ? (valueDrafts[p.name] ?? valueText(valueOf(p))) : ''"
                     placeholder="测试值"
                     @input="setValue(p, ($event.target as HTMLInputElement).value)"
                   />
@@ -193,26 +296,56 @@ function fillExamples() {
         </table>
       </div>
     </div>
+    <p v-if="structureConflict" class="badbox payload-error">{{ structureConflict }}</p>
     <p v-if="!body" class="badbox payload-error">测试 JSON 语法尚未完成，请在 JSON 模式修正。</p>
 
     <!-- JSON Import Dialog -->
-    <div v-if="importing" class="modal-shade" @click.self="importing = false">
+    <div v-if="importing" class="modal-shade" @click.self="closeImport">
       <section class="import-dialog" role="dialog" aria-modal="true" aria-label="导入 JSON 参数">
         <div class="dialog-head">
           <h3>导入 JSON 生成参数</h3>
-          <button type="button" class="close-btn" @click="importing = false"><X :size="16" /></button>
+          <button type="button" class="close-btn" @click="closeImport"><X :size="16" /></button>
+        </div>
+        <div class="import-mode-bar">
+          <span class="mode-label">对象字段处理：</span>
+          <div class="mode-options">
+            <label class="mode-radio" :class="{ active: expandNested }">
+              <input type="radio" :value="true" v-model="expandNested" />
+              <span>展开字段路径（如 data.state）</span>
+            </label>
+            <label class="mode-radio" :class="{ active: !expandNested }">
+              <input type="radio" :value="false" v-model="expandNested" />
+              <span>对象整体作为 JSONB</span>
+            </label>
+          </div>
         </div>
         <CodeEditor v-model="importDraft" label="待导入 JSON" language="json" placeholder='{"id": 1, "name": "sample"}' />
         <p v-if="imported.error" class="badbox">{{ imported.error }}</p>
-        <template v-else-if="importDraft.trim()">
+        <div v-if="!imported.error && !nameValidation.valid" class="badbox">
+          <p v-for="err in nameValidation.errors" :key="err">{{ err }}</p>
+        </div>
+        <template v-if="importDraft.trim() && !imported.error">
           <table class="import-preview">
-            <thead><tr><th>字段</th><th>导入类型</th><th>处理</th></tr></thead>
+            <thead><tr><th>字段 / 取值路径</th><th>SQL 参数名</th><th>导入类型</th><th>处理</th></tr></thead>
             <tbody>
-              <tr v-for="row in importPreview" :key="row.name">
-                <td>{{ row.name }}</td>
+              <tr v-for="(row, idx) in importPreview" :key="(row.incoming.requestPath || row.name) + idx">
+                <td><code>{{ row.incoming.requestPath || row.name }}</code></td>
+                <td class="candidate-name-cell">
+                  <div class="name-edit-wrap">
+                    <span class="bind-prefix">:</span>
+                    <input
+                      class="candidate-name-input"
+                      :value="row.incoming.name"
+                      :aria-label="`修改 ${row.incoming.requestPath || row.name} 的 SQL 参数名`"
+                      @input="setCandidateName(row.incoming, idx, ($event.target as HTMLInputElement).value)"
+                    />
+                  </div>
+                </td>
                 <td>{{ paramTypeLabel(row.incoming.type) }}{{ row.incoming.itemType ? ' / ' + row.incoming.itemType : '' }}</td>
                 <td :class="row.status">
-                  <strong>{{ row.status === 'new' ? '新增' : row.status === 'conflict' ? '类型冲突' : '保留' }}</strong>
+                  <strong v-if="row.status === 'duplicate_leaf'" class="bad-text">参数名冲突</strong>
+                  <strong v-else-if="row.status === 'path_update'" class="info-text">更新路径</strong>
+                  <strong v-else>{{ row.status === 'new' ? '新增' : row.status === 'conflict' ? '类型冲突' : '保留' }}</strong>
                   <small v-if="row.status === 'conflict' && row.existing">保留 {{ paramTypeLabel(row.existing.type) }}{{ row.existing.itemType ? ' / ' + row.existing.itemType : '' }}</small>
                 </td>
               </tr>
@@ -221,7 +354,7 @@ function fillExamples() {
           <p class="sub">已有参数配置和测试值保留，新增字段才使用导入值。</p>
         </template>
         <div class="dialog-foot">
-          <button type="button" class="btn ghost" @click="importing = false">取消</button>
+          <button type="button" class="btn ghost" @click="closeImport">取消</button>
           <button type="button" class="btn" :disabled="!importable" @click="applyImport">应用合并</button>
         </div>
       </section>
@@ -430,4 +563,100 @@ function fillExamples() {
 .import-preview .new { color: #16a34a; }
 .import-preview .conflict { color: #d97706; }
 .import-preview .retained { color: #64748b; }
+
+.param-binding-name {
+  font-weight: 500;
+  color: #1e293b;
+}
+
+.path-tag {
+  font-size: 10px;
+  color: #0284c7;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 3px;
+  padding: 1px 4px;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+.bad-text {
+  color: #dc2626;
+}
+
+.info-text {
+  color: #0284c7;
+}
+
+.import-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+
+.import-mode-bar .mode-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.import-mode-bar .mode-options {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mode-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.mode-radio.active {
+  color: #0f172a;
+  font-weight: 500;
+}
+
+.name-edit-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.candidate-name-input {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 4px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  width: 100%;
+  max-width: 120px;
+  background: #ffffff;
+  color: #0f172a;
+  box-sizing: border-box;
+}
+
+.candidate-name-input:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 1px #2563eb;
+}
+
+.bind-prefix {
+  font-family: var(--font-mono, monospace);
+  font-weight: 700;
+  color: #64748b;
+  font-size: 11px;
+}
 </style>

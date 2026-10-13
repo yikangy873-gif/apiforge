@@ -1,0 +1,8 @@
+{
+  "stopped": [
+    "api_pid",
+    "web_pid",
+    "isolated_pg"
+  ],
+  "only_run_directory": "/tmp/lingye-nested-final-acceptance"
+}

@@ -1,0 +1,8 @@
+{
+  "events": [
+    "A18 parent null write blocked and payload preserved",
+    "A18 parent omit blocked and payload preserved",
+    "A18 fill example shows overlapping structure conflict"
+  ],
+  "status": "passed"
+}

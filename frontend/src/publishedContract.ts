@@ -24,23 +24,53 @@ export function usableResponsePreview(result: ScriptTestResult | null, context: 
   return { status: result.responsePreview.status, body: result.responsePreview.body }
 }
 
+import { readPathValue, setPathValue, buildExamplePayload } from './json/requestPath'
+
 /** Sample values come from this immutable publication, never from the working draft or defaults. */
 export function contractPayload(contract: PublishedContract): Record<string, unknown> {
   let sample: Record<string, unknown> = {}
   try {
     const parsed: unknown = JSON.parse(contract.jsonExample || '{}')
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) sample = parsed as Record<string, unknown>
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) sample = JSON.parse(JSON.stringify(parsed))
   } catch { /* An unavailable example leaves its explicitly documented parameter samples. */ }
-  for (const parameter of contract.params) {
-    if (Object.hasOwn(sample, parameter.name) || parameter.exampleValue === undefined) continue
-    if (parameter.exampleValue === null && !(parameter.nullable ?? !parameter.required)) continue
-    // Defining an own property also handles a valid parameter named __proto__.
-    Object.defineProperty(sample, parameter.name, {
-      value: JSON.parse(JSON.stringify(parameter.exampleValue)), enumerable: true, writable: true, configurable: true,
-    })
-  }
-  return sample
+  const { payload } = buildExamplePayload(contract.params, sample)
+  return payload
 }
+
+export function samplePathConflicts(contract: PublishedContract): string[] {
+  let sample: Record<string, unknown> = {}
+  try {
+    const parsed: unknown = JSON.parse(contract.jsonExample || '{}')
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) sample = JSON.parse(JSON.stringify(parsed))
+  } catch {
+    return []
+  }
+  const conflicts: string[] = []
+  const conflictedParamNames = new Set<string>()
+
+  for (const p of contract.params) {
+    if (!p.requestPath) continue
+    const lookup = readPathValue(sample, p.requestPath, p.name)
+    if (lookup.structureError) {
+      conflictedParamNames.add(p.name)
+      conflicts.push(`参数 ${p.name} 的请求路径 ${p.requestPath} 与报文示例结构冲突：${lookup.structureError}`)
+    }
+  }
+
+  const result = buildExamplePayload(contract.params, sample)
+  for (const c of result.conflicts) {
+    const matchedParam = contract.params.find(p => c.includes(`参数 ${p.name}`))
+    if (matchedParam && conflictedParamNames.has(matchedParam.name)) {
+      continue
+    }
+    if (!conflicts.includes(c)) {
+      conflicts.push(c)
+    }
+  }
+  return conflicts
+}
+
+
 
 /** HTTP-shaped documentation, using the authoritative published method/path. */
 export function requestExample(contract: PublishedContract): string {

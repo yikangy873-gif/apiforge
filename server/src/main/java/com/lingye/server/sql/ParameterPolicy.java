@@ -2,6 +2,7 @@ package com.lingye.server.sql;
 
 import com.lingye.server.RuleException;
 import com.lingye.server.contract.Platform;
+import com.lingye.server.engine.RequestPath;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -24,6 +25,7 @@ public final class ParameterPolicy {
         for (var param : params) {
             if ("GET".equalsIgnoreCase(method) && structured(param.type()))
                 throw RuleException.bad("数组和 JSON 参数首批仅支持 POST：" + param.name(), param.name());
+            if ("GET".equalsIgnoreCase(method)) RequestPath.rejectGet(param.name(), param.requestPath());
         }
         List<Token> tokens = tokens(sql);
         for (int i = 0; i < tokens.size(); i++) {

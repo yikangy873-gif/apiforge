@@ -1,0 +1,11 @@
+{
+  "status": "passed",
+  "payload": {
+    "conflicts": "keep",
+    "other": 1,
+    "filter": {
+      "state": "X"
+    }
+  },
+  "errors": []
+}

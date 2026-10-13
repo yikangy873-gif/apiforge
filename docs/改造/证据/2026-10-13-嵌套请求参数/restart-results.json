@@ -1,0 +1,12 @@
+{
+  "status": "passed",
+  "draftPath": "filter.state",
+  "publishedPath": "data.state",
+  "formalResult": {
+    "rows": [
+      {
+        "state": "X"
+      }
+    ]
+  }
+}

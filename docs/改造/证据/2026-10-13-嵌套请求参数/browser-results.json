@@ -1,0 +1,12 @@
+{
+  "evidence": [
+    {
+      "name": "A10 SQL update preserves mapping"
+    },
+    {
+      "name": "Save and browser reload preserve requestPath"
+    }
+  ],
+  "errors": [],
+  "phase": "configured"
+}

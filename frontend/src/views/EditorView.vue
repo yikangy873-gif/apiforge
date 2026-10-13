@@ -20,11 +20,12 @@ import { convertScript, flowErrors, requestInputStamp } from '../flowConfig'
 import ResultPanel from '../components/editor/ResultPanel.vue'
 import UiSelect from '../components/UiSelect.vue'
 import { paramNameError, validatePayload, paramTypeLabel, paramContractErrors, queryPayloadErrors } from '../json/params'
+import { readPathValue } from '../json/requestPath'
 import { scriptParams } from '../sql/analyze'
 import { statementStartLine } from '../editorText'
 import { endpointStamp, executionStamp } from '../stamp'
 import { publishedSnapshot, editorPrimaryAction, captureInvocation, invocationIsCurrent, confirmInvocation } from '../publishedState'
-import { contractPayload, requestExample, responseStructureExample, usableResponsePreview, type PublishedContract } from '../publishedContract'
+import { contractPayload, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from '../publishedContract'
 import { reconcileSqlParams, resultIsCurrent, savedTestIsCurrent, saveThenTest, testRequest } from '../workflow'
 import { DEFAULT_RESULT_CODES, cellText, copyText, formatCallAddress, invokeRequestPath, normalizeEndpointCall,
   responseTemplateError, shortId, type NormalizedEndpointCall } from '../open/call'
@@ -423,6 +424,16 @@ const docRealResponse = computed(() => {
 })
 
 const publishedRequest = computed(() => publishedContract.value ? requestExample({ ...publishedContract.value, path: invokeRequestPath(publishedAddress.value) }) : '')
+const publishedConflicts = computed(() => publishedContract.value ? samplePathConflicts(publishedContract.value) : [])
+
+function fillPublishedExample() {
+  if (!publishedContract.value) return
+  const conflicts = samplePathConflicts(publishedContract.value)
+  if (conflicts.length) {
+    notice.value = `发布示例存在路径冲突：${conflicts.join('；')}`
+  }
+  invokeBody.value = JSON.stringify(contractPayload(publishedContract.value), null, 2)
+}
 
 function runPrimaryAction() { return primaryAction.value === 'publish' ? publish() : primaryTest() }
 function showPublishedDocs() { docMode.value = 'published'; section.value = 'docs' }
@@ -600,6 +611,33 @@ function configErrors(input: EndpointInput, forSave: boolean): string[] {
   const list = input.mode === 'workflow'
     ? [...flowErrors(input.workflow), ...flowProblems.value, ...[mappingProblem.value, headerProblem.value, input.method === 'POST' ? queryProblem.value : ''].filter(Boolean)]
     : [...paramNameError(input.params), ...paramContractErrors(input.params, input.method), ...paramDraftErrors.value]
+  if (input.mode === 'workflow') {
+    for (const step of input.workflow?.steps ?? []) {
+      for (const p of step.params ?? []) {
+        if (p.requestPath && p.requestPath.trim()) {
+          list.push(`流程步骤「${step.name}」参数 ${p.name} 不支持配置请求取值路径`)
+        }
+      }
+    }
+    for (const p of input.params) {
+      if (p.requestPath && p.requestPath.trim()) {
+        list.push(`流程模式不支持配置请求取值路径：参数 ${p.name}`)
+      }
+    }
+  } else if (input.jsonExample?.trim()) {
+    try {
+      const parsed = JSON.parse(input.jsonExample)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const p of input.params) {
+          if (!p.requestPath) continue
+          const lookup = readPathValue(parsed, p.requestPath, p.name)
+          if (lookup.structureError) {
+            list.push(`参数 ${p.name} 的请求路径 ${p.requestPath} 与配置的报文示例结构冲突，请修正报文示例`)
+          }
+        }
+      }
+    } catch {}
+  }
   if (forSave && !input.name.trim()) list.push('填写接口名称')
   if (forSave && !input.path.startsWith('/')) list.push('调用路径须以 / 开头')
   if (input.mode !== 'workflow' && !input.sql.trim()) list.push('填写 SQL')
@@ -1433,7 +1471,7 @@ onBeforeUnmount(() => {
           <div class="header-actions">
             <button
               class="btn ghost btn-sm"
-              @click="invokeBody = JSON.stringify(contractPayload(publishedContract), null, 2)"
+              @click="fillPublishedExample"
               title="根据契约填入示例报文"
             >
               填入发布示例
@@ -1453,6 +1491,9 @@ onBeforeUnmount(() => {
 
         <div class="invoke-body-grid">
           <div class="invoke-input-col">
+            <p v-if="publishedConflicts.length" class="badbox invoke-conflict-warn">
+              发布示例存在路径冲突：{{ publishedConflicts.join('；') }}
+            </p>
             <div class="section-subhead">
               <strong>正式调用请求体 (JSON)</strong>
             </div>
@@ -1647,18 +1688,23 @@ onBeforeUnmount(() => {
               <table class="aux-table doc-param-table">
                 <thead>
                   <tr>
-                    <th style="width: 25%">参数字段名</th>
-                    <th style="width: 20%">数据类型</th>
-                    <th style="width: 12%">必填</th>
-                    <th style="width: 12%">允许 null</th>
-                    <th style="width: 15%">默认值</th>
-                    <th style="width: 16%">业务说明</th>
+                    <th style="width: 20%">SQL 参数名</th>
+                    <th style="width: 20%">请求取值路径</th>
+                    <th style="width: 15%">数据类型</th>
+                    <th style="width: 10%">必填</th>
+                    <th style="width: 10%">允许 null</th>
+                    <th style="width: 12%">默认值</th>
+                    <th style="width: 13%">业务说明</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="p in docContract.params" :key="p.name">
                     <td>
-                      <strong class="param-name">{{ p.name }}</strong>
+                      <strong class="param-name">:{{ p.name }}</strong>
+                    </td>
+                    <td>
+                      <code v-if="p.requestPath" class="path-val">{{ p.requestPath }}</code>
+                      <span v-else class="text-muted">（顶层）{{ p.name }}</span>
                     </td>
                     <td>
                       <span class="type-badge">{{ p.typeConfirmed === false ? '待确认' : paramTypeLabel(p.type) }}</span>
@@ -3298,6 +3344,16 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   color: #334155;
   margin-left: 6px;
+}
+
+.path-val {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  color: #0284c7;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 3px;
+  padding: 1px 4px;
 }
 
 .log-status-pill {

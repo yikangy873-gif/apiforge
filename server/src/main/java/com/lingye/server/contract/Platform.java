@@ -5,6 +5,7 @@ import com.lingye.server.workflow.WorkflowEngine;
 import com.lingye.server.sqlasset.SqlAssetLibrary;
 import com.lingye.server.datasource.AuditLog;
 import com.lingye.server.engine.ParamBinder;
+import com.lingye.server.engine.RequestPath;
 import com.lingye.server.engine.TransactionStatus;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.PgConnectionTester;
@@ -1388,9 +1389,10 @@ public final class Platform implements AutoCloseable {
             boolean hasDefault = item.path("hasDefault").asBoolean(false);
             if (hasDefault && !item.has("defaultValue")) throw RuleException.bad("参数默认值未设置：" + name, name);
             if (params.stream().anyMatch(param -> param.name().equals(name))) throw RuleException.bad("参数名重复：" + name, name);
+            String requestPath = RequestPath.normalize(item.get("requestPath"), name.isBlank() ? "params" : name);
             Param param = new Param(sourceKey, name, type, required, nullable, hasDefault,
                     scalarOrNull(item.path("defaultValue"), name), item.path("description").asString(""),
-                    scalarOrNull(item.path("exampleValue"), name), item.path("itemType").asString(null));
+                    scalarOrNull(item.path("exampleValue"), name), item.path("itemType").asString(null), requestPath);
             if (validate) ParamBinder.validateDefinition(param);
             params.add(param);
         }
@@ -1982,9 +1984,29 @@ public final class Platform implements AutoCloseable {
     }
 
     public record Param(String sourceKey, String name, String type, boolean required, boolean nullable,
-                        boolean hasDefault, Object defaultValue, String description, Object exampleValue, String itemType) {
+                        boolean hasDefault, Object defaultValue, String description, Object exampleValue, String itemType,
+                        String requestPath) {
+        public Param {
+            if (requestPath != null && requestPath.isBlank()) requestPath = null;
+        }
+
+        public Param(String sourceKey, String name, String type, boolean required, boolean nullable,
+                     boolean hasDefault, Object defaultValue, String description, Object exampleValue, String itemType) {
+            this(sourceKey, name, type, required, nullable, hasDefault, defaultValue, description, exampleValue, itemType, null);
+        }
+
         public Param(String sourceKey, String name, String type, boolean required) {
-            this(sourceKey, name, type, required, !required, false, null, "", null, null);
+            this(sourceKey, name, type, required, !required, false, null, "", null, null, null);
+        }
+
+        /** 未配置路径时与增加该字段之前的文本一致，避免空路径单独制造新修订。 */
+        @Override public String toString() {
+            String text = "Param[sourceKey=" + sourceKey + ", name=" + name + ", type=" + type
+                    + ", required=" + required + ", nullable=" + nullable + ", hasDefault=" + hasDefault
+                    + ", defaultValue=" + defaultValue + ", description=" + description
+                    + ", exampleValue=" + exampleValue + ", itemType=" + itemType;
+            if (requestPath != null) text += ", requestPath=" + requestPath;
+            return text + "]";
         }
     }
     private record Draft(String name, String dbType, String host, int port, String database, String schema, String username, String password, String options) {}

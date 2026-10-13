@@ -64,3 +64,62 @@ it('row issues identify duplicates, unknown types and contradictory parameter co
   expect(issues[2].join(' ')).toContain('类型')
   expect(issues[3].join(' ')).toContain('默认值')
 })
+
+describe('requestPath validation and payload extraction in params', () => {
+  const nested = p({ name: 'state', sourceKey: 'state', requestPath: 'data.state', type: 'string', required: true })
+
+  it('validates nested payload by requestPath and ignores top-level', () => {
+    expect(validatePayload('{"data":{"state":"X"}}', [nested])).toEqual([])
+    expect(validatePayload('{"state":"Y","data":{"state":"X"}}', [nested])).toEqual([])
+  })
+
+  it('reports missing required leaf with requestPath explanation', () => {
+    const errs1 = validatePayload('{"state":"X"}', [nested])
+    expect(errs1).toEqual(['缺少必填字段 state（路径 data.state）'])
+
+    const errs2 = validatePayload('{"data":{}}', [nested])
+    expect(errs2).toEqual(['缺少必填字段 state（路径 data.state）'])
+
+    const errs3 = validatePayload('{}', [nested])
+    expect(errs3).toEqual(['缺少必填字段 state（路径 data.state）'])
+  })
+
+  it('reports structure error when parent node is null, array, or scalar', () => {
+    const errsNull = validatePayload('{"data":null}', [nested])
+    expect(errsNull[0]).toContain('请求结构错误')
+    expect(errsNull[0]).toContain('data.state')
+
+    const errsArr = validatePayload('{"data":[]}', [nested])
+    expect(errsArr[0]).toContain('请求结构错误')
+
+    const errsStr = validatePayload('{"data":"scalar"}', [nested])
+    expect(errsStr[0]).toContain('请求结构错误')
+  })
+
+  it('validates leaf type and explicit null', () => {
+    expect(validatePayload('{"data":{"state":1}}', [nested])).toEqual(['字段 state（路径 data.state） 应为文本'])
+    expect(validatePayload('{"data":{"state":null}}', [nested])).toEqual(['字段 state（路径 data.state） 不能为空'])
+    const nullableNested = p({ name: 'state', requestPath: 'data.state', type: 'string', required: true, nullable: true })
+    expect(validatePayload('{"data":{"state":null}}', [nullableNested])).toEqual([])
+  })
+
+  it('flags requestPath errors in contract definitions', () => {
+    expect(paramContractErrors([p({ requestPath: 'data.state' })], 'GET')[0]).toContain('GET 请求不支持')
+    expect(paramContractErrors([p({ requestPath: '$.data.state' })], 'POST')[0]).toContain('仅支持字母、数字、下划线')
+    expect(paramContractErrors([p({ requestPath: 'data..state' })], 'POST')[0]).toContain('段名不能为空')
+  })
+
+  it('parses nested example into both JSONB and expanded param candidates', () => {
+    const parsed = parseExample('{"data":{"state":"X"}}')
+    expect(parsed.params[0].name).toBe('data')
+    expect(parsed.params[0].type).toBe('jsonb')
+    expect(parsed.expandedParams[0].name).toBe('state')
+    expect(parsed.expandedParams[0].requestPath).toBe('data.state')
+    expect(parsed.expandedParams[0].type).toBe('string')
+  })
+
+  it('detects duplicate leaf names among expanded candidates', () => {
+    const parsed = parseExample('{"data":{"state":"X"},"filter":{"state":"Y"}}')
+    expect(parsed.duplicateLeafNames).toContain('state')
+  })
+})

@@ -1,9 +1,12 @@
 import type { ParamRow, ParamType } from '../types'
+import { readPathValue, validateRequestPath, extractNestedParamCandidates } from './requestPath'
 
 export interface ExampleParse {
   error: string
   nestedKeys: string[]
   params: ParamRow[]
+  expandedParams: ParamRow[]
+  duplicateLeafNames: string[]
 }
 
 const TYPE_LABEL: Record<ParamType, string> = {
@@ -39,21 +42,23 @@ function inferArrayItemType(value: unknown[]): ParamRow['itemType'] {
   return undefined
 }
 
-/** 空白 JSON 不生成参数。格式错误时说明无法按 JSON 解析。只把最外层字段作为请求参数，嵌套值使用 JSONB。 */
+/** 空白 JSON 不生成参数。格式错误时说明无法按 JSON 解析。同时提供对象作为 JSONB 和展开字段路径两种候选。 */
 export function parseExample(text: string): ExampleParse {
-  if (!text.trim()) return { error: '', nestedKeys: [], params: [] }
+  if (!text.trim()) return { error: '', nestedKeys: [], params: [], expandedParams: [], duplicateLeafNames: [] }
   let value: unknown
   try {
     value = JSON.parse(text)
   } catch (err) {
     const detail = err instanceof Error ? err.message : '无法解析'
-    return { error: `无法按 JSON 解析：${detail}`, nestedKeys: [], params: [] }
+    return { error: `无法按 JSON 解析：${detail}`, nestedKeys: [], params: [], expandedParams: [], duplicateLeafNames: [] }
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return {
       error: '无法按 JSON 对象解析。最外层须为对象。',
       nestedKeys: [],
       params: [],
+      expandedParams: [],
+      duplicateLeafNames: [],
     }
   }
   const nestedKeys: string[] = []
@@ -67,7 +72,30 @@ export function parseExample(text: string): ExampleParse {
       required: field !== null,
     })
   }
-  return { error: '', nestedKeys, params }
+
+  // 展开嵌套对象候选
+  const candidates = extractNestedParamCandidates(value)
+  const nameCounts = new Map<string, number>()
+  for (const c of candidates) {
+    const k = c.name.toLowerCase()
+    nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1)
+  }
+  const duplicateLeafNames = Array.from(nameCounts.entries())
+    .filter(([, count]) => count > 1)
+    .map(([name]) => name)
+
+  const expandedParams: ParamRow[] = candidates.map(c => ({
+    sourceKey: c.name,
+    name: c.name,
+    requestPath: c.requestPath,
+    type: inferType(c.value),
+    ...(inferType(c.value) === 'array' ? { itemType: inferArrayItemType(c.value as unknown[]) } : {}),
+    required: c.value !== null,
+    typeConfirmed: c.value !== null,
+    exampleValue: c.value,
+  }))
+
+  return { error: '', nestedKeys, params, expandedParams, duplicateLeafNames }
 }
 
 /** Explicit additive import. The request name is identity; sourceKey is provenance only. */
@@ -75,9 +103,15 @@ export function mergeParams(prev: ParamRow[], inferred: ParamRow[]): ParamRow[] 
   const result = prev.map(row => ({ ...row }))
   for (const next of inferred) {
     const index = result.findIndex(row => row.name === next.name)
-    if (index < 0) result.push({ ...next })
-    else if (result[index].typeConfirmed === false && next.typeConfirmed !== false) {
-      result[index] = { ...result[index], type: next.type, typeConfirmed: true, ...(next.itemType ? { itemType: next.itemType } : {}) }
+    if (index < 0) {
+      result.push({ ...next })
+    } else {
+      if (next.requestPath !== undefined && next.requestPath !== null) {
+        result[index].requestPath = next.requestPath
+      }
+      if (result[index].typeConfirmed === false && next.typeConfirmed !== false) {
+        result[index] = { ...result[index], type: next.type, typeConfirmed: true, ...(next.itemType ? { itemType: next.itemType } : {}) }
+      }
     }
   }
   return result
@@ -85,7 +119,10 @@ export function mergeParams(prev: ParamRow[], inferred: ParamRow[]): ParamRow[] 
 
 export function validatePayload(raw: string, params: ParamRow[], method: 'GET' | 'POST' = 'POST'): string[] {
   if (!raw.trim()) {
-    return params.filter((p) => p.required).map((p) => `缺少必填字段 ${p.name}`)
+    return params.filter((p) => p.required).map((p) => {
+      const pathDesc = p.requestPath ? `（路径 ${p.requestPath}）` : ''
+      return `缺少必填字段 ${p.name}${pathDesc}`
+    })
   }
   let value: unknown
   try {
@@ -100,17 +137,29 @@ export function validatePayload(raw: string, params: ParamRow[], method: 'GET' |
   const body = value as Record<string, unknown>
   const errors: string[] = method === 'GET' ? queryPayloadErrors(body) : []
   for (const param of params) {
-    if (!Object.prototype.hasOwnProperty.call(body, param.name)) {
-      if (param.required) errors.push(`缺少必填字段 ${param.name}`)
+    const lookup = readPathValue(body, param.requestPath, param.name)
+    if (lookup.structureError) {
+      errors.push(`请求结构错误：${lookup.structureError}（参数 ${param.name}，路径 ${param.requestPath ?? param.name}）`)
       continue
     }
-    const field = body[param.name]
+    if (!lookup.present) {
+      if (param.required) {
+        const pathDesc = param.requestPath ? `（路径 ${param.requestPath}）` : ''
+        errors.push(`缺少必填字段 ${param.name}${pathDesc}`)
+      }
+      continue
+    }
+    const field = lookup.value
     if (field === null) {
-      if (method !== 'GET' && !(param.nullable ?? !param.required)) errors.push(`字段 ${param.name} 不能为空`)
+      if (method !== 'GET' && !(param.nullable ?? !param.required)) {
+        const pathDesc = param.requestPath ? `（路径 ${param.requestPath}）` : ''
+        errors.push(`字段 ${param.name}${pathDesc} 不能为空`)
+      }
       continue
     }
     if (!valueMatches(field, param.type, param.itemType)) {
-      errors.push(`字段 ${param.name} 应为${TYPE_LABEL[param.type]}`)
+      const pathDesc = param.requestPath ? `（路径 ${param.requestPath}）` : ''
+      errors.push(`字段 ${param.name}${pathDesc} 应为${TYPE_LABEL[param.type]}`)
     }
   }
   return errors
@@ -151,6 +200,8 @@ export function paramContractErrors(params: ParamRow[], method: 'GET' | 'POST'):
     if (p.type === 'array' && !p.itemType) errors.push(`${p.name}：选择数组元素类型`)
     if (method === 'GET' && ['array', 'json', 'jsonb'].includes(p.type)) errors.push(`${p.name}：数组和 JSON 参数仅支持 POST`)
     if (p.hasDefault && (p.defaultValue === undefined || (p.defaultValue === null ? !nullable : !valueMatches(p.defaultValue, p.type, p.itemType)))) errors.push(`${p.name}：默认值与类型或可空设置不符`)
+    const pathError = validateRequestPath(p.requestPath, method)
+    if (pathError) errors.push(`${p.name}：${pathError}`)
   }
   return errors
 }
@@ -165,16 +216,89 @@ export interface ParamImportPreview {
   name: string
   incoming: ParamRow
   existing?: ParamRow
-  status: 'new' | 'retained' | 'conflict'
+  status: 'new' | 'retained' | 'conflict' | 'path_update' | 'duplicate_leaf'
 }
-/** Compare the incoming evidence without changing the existing contract. */
-export function paramImportPreview(existing: ParamRow[], incoming: ParamRow[]): ParamImportPreview[] {
-  return incoming.map(row => {
-    const previous = existing.find(p => p.name === row.name)
-    const conflict = previous && previous.typeConfirmed !== false && (previous.type !== row.type || (row.type === 'array' && previous.itemType !== row.itemType))
-    return { name: row.name, incoming: row, existing: previous, status: !previous ? 'new' : conflict ? 'conflict' : 'retained' }
+
+export interface CandidateNameValidation {
+  valid: boolean
+  errors: string[]
+  duplicateNames: string[]
+}
+
+/**
+ * 校验候选参数自定义名称是否合法且唯一。
+ */
+export function validateCandidateNames(candidates: ParamRow[]): CandidateNameValidation {
+  const errors: string[] = []
+  const nameCounts = new Map<string, number>()
+
+  for (const c of candidates) {
+    const raw = (c.name ?? '').trim()
+    if (!raw) {
+      errors.push(`参数路径 ${c.requestPath || '未知'} 的 SQL 参数名不能为空`)
+      continue
+    }
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(raw)) {
+      errors.push(`SQL 参数名 "${raw}" 不合法，仅支持字母、数字、下划线且不能以数字开头（1-63字符）`)
+    }
+    const lower = raw.toLowerCase()
+    nameCounts.set(lower, (nameCounts.get(lower) ?? 0) + 1)
+  }
+
+  const duplicateNames = Array.from(nameCounts.entries())
+    .filter(([, count]) => count > 1)
+    .map(([name]) => name)
+
+  if (duplicateNames.length > 0) {
+    errors.push(`存在重复的 SQL 参数名：${duplicateNames.join('、')}，请为重名参数指定不同的 SQL 参数名`)
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    duplicateNames,
+  }
+}
+
+export function candidateKey(param: ParamRow, index?: number): string {
+  return param.requestPath || (index !== undefined ? `${index}:${param.name}` : param.name)
+}
+
+export function applyCandidateCustomNames(
+  candidates: ParamRow[],
+  customNames: Record<string, string>,
+): ParamRow[] {
+  return candidates.map((c, idx) => {
+    const key = candidateKey(c, idx)
+    const custom = customNames[key]
+    if (custom !== undefined) {
+      return { ...c, name: custom }
+    }
+    return c
   })
 }
+
+/** Compare the incoming evidence without changing the existing contract. */
+export function paramImportPreview(
+  existing: ParamRow[],
+  incoming: ParamRow[],
+  duplicateLeafNames: string[] = [],
+): ParamImportPreview[] {
+  const dupSet = new Set(duplicateLeafNames.map(n => n.toLowerCase()))
+  return incoming.map(row => {
+    const previous = existing.find(p => p.name === row.name)
+    if (dupSet.has(row.name.toLowerCase())) {
+      return { name: row.name, incoming: row, existing: previous, status: 'duplicate_leaf' }
+    }
+    const conflict = previous && previous.typeConfirmed !== false && (previous.type !== row.type || (row.type === 'array' && previous.itemType !== row.itemType))
+    let status: ParamImportPreview['status'] = !previous ? 'new' : conflict ? 'conflict' : 'retained'
+    if (previous && !conflict && row.requestPath && row.requestPath !== previous.requestPath) {
+      status = 'path_update'
+    }
+    return { name: row.name, incoming: row, existing: previous, status }
+  })
+}
+
 
 /** Each rule belongs to its parameter row, including both sides of a duplicate. */
 export function parameterIssues(params: ParamRow[], method: 'GET' | 'POST'): string[][] {

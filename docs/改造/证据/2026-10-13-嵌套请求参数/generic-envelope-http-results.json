@@ -1,0 +1,94 @@
+{
+  "status": "passed",
+  "cases": [
+    {
+      "case": "request",
+      "paths": {
+        "state": "request.status"
+      },
+      "body": {
+        "request": {
+          "status": "X"
+        }
+      },
+      "testOutcome": "passed",
+      "formalResult": {
+        "rows": [
+          {
+            "state": "X"
+          }
+        ]
+      }
+    },
+    {
+      "case": "envelope",
+      "paths": {
+        "state": "envelope.criteria.status"
+      },
+      "body": {
+        "envelope": {
+          "criteria": {
+            "status": "X"
+          }
+        }
+      },
+      "testOutcome": "passed",
+      "formalResult": {
+        "rows": [
+          {
+            "state": "X"
+          }
+        ]
+      }
+    },
+    {
+      "case": "message",
+      "paths": {
+        "state": "message.payload.filter.activeState"
+      },
+      "body": {
+        "message": {
+          "payload": {
+            "filter": {
+              "activeState": "X"
+            }
+          }
+        }
+      },
+      "testOutcome": "passed",
+      "formalResult": {
+        "rows": [
+          {
+            "state": "X"
+          }
+        ]
+      }
+    },
+    {
+      "case": "branches",
+      "paths": {
+        "state": "body.filter.status",
+        "request_id": "header.traceId"
+      },
+      "body": {
+        "header": {
+          "traceId": "r1"
+        },
+        "body": {
+          "filter": {
+            "status": "X"
+          }
+        }
+      },
+      "testOutcome": "passed",
+      "formalResult": {
+        "rows": [
+          {
+            "state": "X",
+            "request_id": "r1"
+          }
+        ]
+      }
+    }
+  ]
+}

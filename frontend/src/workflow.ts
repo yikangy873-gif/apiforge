@@ -25,17 +25,96 @@ export function reconcileSqlParams(params: ParamRow[], sql: string, previousSql?
   }
   return mergeParams(retained, binds.map(name => ({ name, sourceKey: name, type: 'string', required: true, typeConfirmed: false })))
 }
-export function applyExampleImport(params: ParamRow[], payload: string, draft: string): { params: ParamRow[]; payload: string } | null {
+import { readPathValue, setPathValue, buildExamplePayload } from './json/requestPath'
+
+function clonePlainObject(obj: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {}
+  for (const key of Object.getOwnPropertyNames(obj)) {
+    if (!Object.prototype.hasOwnProperty.call(obj, key)) continue
+    const val = (obj as any)[key]
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      Object.defineProperty(result, key, {
+        value: clonePlainObject(val as Record<string, unknown>),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    } else {
+      Object.defineProperty(result, key, {
+        value: val,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  return result
+}
+
+export function deepMergeObjects(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = clonePlainObject(target || {})
+  for (const key of Object.getOwnPropertyNames(source || {})) {
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue
+    const sourceVal = (source as any)[key]
+    const hasTargetKey = Object.prototype.hasOwnProperty.call(result, key)
+    const targetVal = hasTargetKey ? (result as any)[key] : undefined
+
+    if (
+      hasTargetKey &&
+      sourceVal &&
+      typeof sourceVal === 'object' &&
+      !Array.isArray(sourceVal) &&
+      targetVal &&
+      typeof targetVal === 'object' &&
+      !Array.isArray(targetVal)
+    ) {
+      Object.defineProperty(result, key, {
+        value: deepMergeObjects(targetVal as Record<string, unknown>, sourceVal as Record<string, unknown>),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    } else if (sourceVal && typeof sourceVal === 'object' && !Array.isArray(sourceVal)) {
+      Object.defineProperty(result, key, {
+        value: clonePlainObject(sourceVal as Record<string, unknown>),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    } else {
+      Object.defineProperty(result, key, {
+        value: sourceVal,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  return result
+}
+
+
+export function applyExampleImport(
+  params: ParamRow[],
+  payload: string,
+  draft: string,
+  options?: { expandNested?: boolean; customParams?: ParamRow[] },
+): { params: ParamRow[]; payload: string } | null {
   if (!draft.trim()) return null
   const parsed = parseExample(draft)
-  if (parsed.error || parsed.nestedKeys.length) return null
+  if (parsed.error) return null
   let current: Record<string, unknown> = {}
   try {
     const value = JSON.parse(payload || '{}')
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null
     current = value
   } catch { return null }
-  return { params: mergeParams(params, parsed.params), payload: JSON.stringify({ ...JSON.parse(draft), ...current }, null, 2) }
+  const importedParams = options?.customParams
+    ? options.customParams
+    : (options?.expandNested ? parsed.expandedParams : parsed.params)
+  const draftObj = JSON.parse(draft)
+  const mergedPayload = deepMergeObjects(draftObj, current)
+  return { params: mergeParams(params, importedParams), payload: JSON.stringify(mergedPayload, null, 2) }
 }
 export function resultIsCurrent(sent: string, current: string, saved: string, sentRevision: string | null, currentRevision: string | null): boolean {
   return sent === current && sent === saved && !!sentRevision && sentRevision === currentRevision
@@ -62,12 +141,23 @@ export function testRequest(input: EndpointInput, payload: unknown): ScriptTestR
     failureCode: input.failureCode, failureMessage: input.failureMessage }
 }
 
-/** Explicit example action; defaults remain server-side missing-key behavior. */
-export function fillExampleValues(payload: Record<string, unknown>, params: ParamRow[]): Record<string, unknown> {
-  const result = { ...payload }
-  for (const p of params) {
-    if (Object.hasOwn(result, p.name) || p.exampleValue === undefined || (p.exampleValue === null && !(p.nullable ?? !p.required))) continue
-    Object.defineProperty(result, p.name, { value: JSON.parse(JSON.stringify(p.exampleValue)), enumerable: true, writable: true, configurable: true })
-  }
-  return result
+export interface ExampleFillResult {
+  payload: Record<string, unknown>
+  conflicts: string[]
+}
+
+/** Explicit example action returning independent result with conflicts report. */
+export function fillExampleResult(
+  payload: Record<string, unknown>,
+  params: ParamRow[],
+): ExampleFillResult {
+  return buildExamplePayload(params, payload)
+}
+
+/** Explicit example action returning pure payload; defaults remain server-side missing-key behavior. */
+export function fillExampleValues(
+  payload: Record<string, unknown>,
+  params: ParamRow[],
+): Record<string, unknown> {
+  return buildExamplePayload(params, payload).payload
 }

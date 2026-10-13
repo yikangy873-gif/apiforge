@@ -1,4 +1,5 @@
 import type { EndpointInput } from './types'
+import { normalizeRequestPath } from './json/requestPath'
 
 function fnv(text: string): string {
   let h = 2166136261
@@ -19,7 +20,8 @@ export function endpointStamp(input: Pick<EndpointInput,
     datasourceId: input.datasourceId, jsonExample: input.jsonExample,
     params: input.params.map(p => ({ sourceKey: p.sourceKey, name: p.name, type: p.type,
       required: p.required, source: p.source, nullable: p.nullable ?? !p.required, hasDefault: p.hasDefault ?? false,
-      defaultValue: p.hasDefault ? p.defaultValue : undefined, description: p.description ?? '', exampleValue: p.exampleValue, itemType: p.itemType })),
+      defaultValue: p.hasDefault ? p.defaultValue : undefined, description: p.description ?? '', exampleValue: p.exampleValue, itemType: p.itemType,
+      requestPath: normalizeRequestPath(p.requestPath) })),
     mode: input.mode ?? 'script', workflow: input.mode === 'workflow' ? input.workflow : undefined, responseMapping: input.mode === 'workflow' ? input.responseMapping : undefined,
     sql: input.sql, timeoutSec: input.timeoutSec,
     maxReturnRows: input.maxReturnRows, maxAffectedRows: input.maxAffectedRows,
@@ -33,7 +35,8 @@ export function endpointStamp(input: Pick<EndpointInput,
 export function executionStamp(input: EndpointInput): string {
   return fnv(JSON.stringify({ method: input.method, datasourceId: input.datasourceId,
     params: input.params.map(p => ({ name: p.name, type: p.type, required: p.required, source: p.source, nullable: p.nullable ?? !p.required, hasDefault: p.hasDefault ?? false,
-      defaultValue: p.hasDefault ? p.defaultValue : undefined, itemType: p.itemType })),
+      defaultValue: p.hasDefault ? p.defaultValue : undefined, itemType: p.itemType,
+      requestPath: normalizeRequestPath(p.requestPath) })),
     mode: input.mode ?? 'script', workflow: input.mode === 'workflow' ? input.workflow : undefined, responseMapping: input.mode === 'workflow' ? input.responseMapping : undefined,
     sql: input.sql, timeoutSec: input.timeoutSec, maxReturnRows: input.maxReturnRows,
     maxAffectedRows: input.maxAffectedRows }))

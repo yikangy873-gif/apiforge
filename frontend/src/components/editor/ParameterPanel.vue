@@ -5,7 +5,7 @@ import CodeEditor from '../CodeEditor.vue'
 import UiSelect, { type SelectOption } from '../UiSelect.vue'
 import { applyExampleImport } from '../../workflow'
 import { removeRowDrafts } from '../../parameterDrafts'
-import { parseExample, paramTypeLabel, paramImportPreview, parameterIssues } from '../../json/params'
+import { parseExample, paramTypeLabel, paramImportPreview, parameterIssues, mergeParams, validateCandidateNames, applyCandidateCustomNames, candidateKey } from '../../json/params'
 import type { ParamRow, ParamType, HttpMethod } from '../../types'
 
 const props = defineProps<{
@@ -63,10 +63,30 @@ function setAdvancedValue(index: number, field: 'defaultValue' | 'exampleValue',
 const importing = ref(false)
 const importDraft = ref('')
 const importMode = ref<'replace' | 'merge'>('replace')
+const expandNested = ref(true)
+const customNames = ref<Record<string, string>>({})
+
+function setCandidateName(param: ParamRow, index: number, value: string) {
+  const key = candidateKey(param, index)
+  customNames.value = { ...customNames.value, [key]: value }
+}
+
 const imported = computed(() => parseExample(importDraft.value))
-const importPreview = computed(() => paramImportPreview(props.params, imported.value.params))
+const rawCandidates = computed(() => {
+  return expandNested.value ? imported.value.expandedParams : imported.value.params
+})
+const candidates = computed(() => {
+  return applyCandidateCustomNames(rawCandidates.value, customNames.value)
+})
+const nameValidation = computed(() => validateCandidateNames(candidates.value))
+const importPreview = computed(() => {
+  return paramImportPreview(props.params, candidates.value, nameValidation.value.duplicateNames)
+})
 const rowIssues = computed(() => parameterIssues(props.params, props.method))
-const importable = computed(() => applyExampleImport(props.params, '', importDraft.value))
+const importable = computed(() => {
+  if (!importDraft.value.trim() || imported.value.error || !nameValidation.value.valid) return false
+  return candidates.value.length > 0
+})
 
 function formatImportJson() {
   try {
@@ -121,20 +141,29 @@ function add() {
 
 function openImport() {
   importDraft.value = props.jsonExample || ''
+  customNames.value = {}
   importing.value = true
 }
 
-function applyImport() {
-  if (importMode.value === 'replace') {
-    if (imported.value.error || !imported.value.params.length) return
-    emit('update:params', imported.value.params.map(p => ({ ...p, typeConfirmed: true })))
-  } else {
-    if (!importable.value) return
-    emit('update:params', importable.value.params.map(p => ({ ...p, typeConfirmed: true })))
-  }
-  emit('update:jsonExample', importDraft.value)
+function closeImport() {
+  customNames.value = {}
   importing.value = false
 }
+
+function applyImport() {
+  if (!importable.value) return
+  const toApply = candidates.value.map(p => ({ ...p, typeConfirmed: p.type !== 'null' }))
+  if (importMode.value === 'replace') {
+    if (imported.value.error || !toApply.length) return
+    emit('update:params', toApply)
+  } else {
+    emit('update:params', mergeParams(props.params, toApply))
+  }
+  emit('update:jsonExample', importDraft.value)
+  customNames.value = {}
+  importing.value = false
+}
+
 </script>
 
 <template>
@@ -170,10 +199,11 @@ function applyImport() {
       <table class="param-table">
         <thead>
           <tr>
-            <th style="width: 38%">请求字段</th>
-            <th style="width: 32%">类型</th>
-            <th style="width: 14%">必填</th>
-            <th style="width: 16%; text-align: right">操作</th>
+            <th style="width: 25%">SQL 参数名</th>
+            <th style="width: 28%">请求取值路径</th>
+            <th style="width: 23%">类型</th>
+            <th style="width: 10%">必填</th>
+            <th style="width: 14%; text-align: right">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -186,8 +216,8 @@ function applyImport() {
               <td class="param-name-cell">
                 <input
                   :value="p.name"
-                  :aria-label="`参数名 ${p.name}`"
-                  placeholder="参数名"
+                  :aria-label="`SQL 参数名 ${p.name}`"
+                  placeholder="SQL 参数名"
                   @input="patch(i, { name: ($event.target as HTMLInputElement).value, sourceKey: ($event.target as HTMLInputElement).value })"
                 />
                 <span
@@ -197,6 +227,25 @@ function applyImport() {
                 >
                   :{{ p.name }}
                 </span>
+              </td>
+              <td class="param-path-cell">
+                <div class="path-input-wrap">
+                  <input
+                    :value="p.requestPath ?? ''"
+                    :disabled="method === 'GET'"
+                    :title="method === 'GET' ? 'GET 请求不支持嵌套路径，仅支持顶层查询参数' : ''"
+                    :aria-label="`${p.name} 请求取值路径`"
+                    placeholder="默认读取同名顶层字段"
+                    @input="patch(i, { requestPath: ($event.target as HTMLInputElement).value.trim() || null })"
+                  />
+                  <span
+                    v-if="p.requestPath"
+                    class="path-binding-pill"
+                    :title="`运行时从 Body 的 ${p.requestPath} 读取值并绑定到 SQL :${p.name}`"
+                  >
+                    :{{ p.name }} ← {{ p.requestPath }}
+                  </span>
+                </div>
               </td>
               <td class="param-type-cell">
                 <UiSelect
@@ -247,7 +296,7 @@ function applyImport() {
 
             <!-- Validation Issues Row -->
             <tr v-if="rowIssues[i]?.length && matches(p.name)" class="parameter-errors">
-              <td colspan="4">
+              <td colspan="5">
                 <button v-for="issue in rowIssues[i]" :key="issue" @click="focusParam(p.name)">
                   <AlertCircle :size="11" /> {{ issue }}
                 </button>
@@ -256,7 +305,7 @@ function applyImport() {
 
             <!-- Advanced Config Row -->
             <tr v-if="advanced[i] && matches(p.name)" class="advanced-row">
-              <td colspan="4">
+              <td colspan="5">
                 <div class="advanced-grid">
                   <label class="check-field">
                     <input
@@ -335,8 +384,8 @@ function applyImport() {
     </div>
 
     <!-- JSON Import Modal Dialog -->
-    <div v-if="importing" class="modal-shade" @click.self="importing = false">
-      <section class="import-dialog" role="dialog" aria-modal="true" aria-label="导入 JSON 参数">
+    <div v-if="importing" class="modal-shade" @click.self="closeImport">
+      <section class="import-dialog" role="dialog" aria-modal="true" aria-label="从 JSON 导入参数定义">
         <div class="dialog-header">
           <div class="dialog-title-group">
             <FileJson :size="16" class="dialog-ico" />
@@ -345,7 +394,7 @@ function applyImport() {
               <p class="dialog-desc">粘贴 JSON 样本，系统将自动分析键名与类型并合并至参数列表</p>
             </div>
           </div>
-          <button type="button" class="dialog-close-btn" aria-label="关闭" @click="importing = false">
+          <button type="button" class="dialog-close-btn" aria-label="关闭" @click="closeImport">
             <X :size="16" />
           </button>
         </div>
@@ -368,38 +417,71 @@ function applyImport() {
             </button>
           </div>
 
-          <CodeEditor v-model="importDraft" label="待导入 JSON 报文" language="json" placeholder='{\n  "state": "normal",\n  "page": 1\n}' />
+          <div class="import-mode-bar">
+            <span class="mode-label">对象字段处理：</span>
+            <div class="mode-options">
+              <label class="mode-radio" :class="{ active: expandNested }">
+                <input type="radio" :value="true" v-model="expandNested" />
+                <span>展开对象字段映射（推荐，如 data.state）</span>
+              </label>
+              <label class="mode-radio" :class="{ active: !expandNested }">
+                <input type="radio" :value="false" v-model="expandNested" />
+                <span>对象整体作为 JSONB</span>
+              </label>
+            </div>
+          </div>
+
+          <CodeEditor v-model="importDraft" label="待导入 JSON 报文" language="json" placeholder='{\n  "data": {\n    "state": "normal"\n  },\n  "page": 1\n}' />
           <p v-if="imported.error" class="badbox">{{ imported.error }}</p>
-          <template v-else-if="importDraft.trim()">
+          <div v-if="!imported.error && !nameValidation.valid" class="badbox">
+            <p v-for="err in nameValidation.errors" :key="err">{{ err }}</p>
+          </div>
+          <template v-if="importDraft.trim() && !imported.error">
             <table class="import-preview">
               <thead>
-                <tr><th>字段</th><th>导入类型</th><th>处理方式</th></tr>
+                <tr><th>字段 / 取值路径</th><th>SQL 参数名</th><th>导入类型</th><th>处理方式</th></tr>
               </thead>
               <tbody>
-                <tr v-for="row in (importMode === 'replace' ? imported.params.map(p => ({ name: p.name, incoming: p, status: 'new' as const, existing: undefined })) : importPreview)" :key="row.name">
-                  <td>{{ row.name }}</td>
+                <tr v-for="(row, idx) in importPreview" :key="(row.incoming.requestPath || row.name) + idx">
+                  <td><code>{{ row.incoming.requestPath || row.name }}</code></td>
+                  <td class="candidate-name-cell">
+                    <div class="name-edit-wrap">
+                      <span class="bind-prefix">:</span>
+                      <input
+                        class="candidate-name-input"
+                        :value="row.incoming.name"
+                        :aria-label="`修改 ${row.incoming.requestPath || row.name} 的 SQL 参数名`"
+                        @input="setCandidateName(row.incoming, idx, ($event.target as HTMLInputElement).value)"
+                      />
+                    </div>
+                  </td>
                   <td>{{ paramTypeLabel(row.incoming.type) }}{{ row.incoming.itemType ? ' / ' + row.incoming.itemType : '' }}</td>
                   <td :class="row.status">
-                    <strong>{{ importMode === 'replace' ? '全新生成' : (row.status === 'new' ? '新增' : row.status === 'conflict' ? '类型冲突' : '保留') }}</strong>
+                    <strong v-if="row.status === 'duplicate_leaf'" class="bad-text">参数名冲突</strong>
+                    <strong v-else-if="row.status === 'path_update'" class="info-text">更新路径</strong>
+                    <strong v-else>{{ importMode === 'replace' ? '全新生成' : (row.status === 'new' ? '新增' : row.status === 'conflict' ? '类型冲突' : '保留') }}</strong>
                     <small v-if="importMode === 'merge' && row.status === 'conflict' && row.existing">
                       保留现有 {{ paramTypeLabel(row.existing.type) }}{{ row.existing.itemType ? ' / ' + row.existing.itemType : '' }}
+                    </small>
+                    <small v-if="row.status === 'path_update'">
+                      设置路径 {{ row.incoming.requestPath }}
                     </small>
                   </td>
                 </tr>
               </tbody>
             </table>
             <p class="sub-hint">
-              {{ importMode === 'replace' ? '将使用 JSON 字段格式化生成新的请求参数列表。\n' : '已有同名参数配置保留，仅新增未定义的字段。\n' }}
+              {{ importMode === 'replace' ? '将使用 JSON 字段格式化生成新的请求参数列表。\n' : '已有同名参数配置保留，仅新增未定义的字段或应用路径映射。\n' }}
             </p>
           </template>
         </div>
 
         <div class="dialog-footer">
-          <button type="button" class="btn ghost" @click="importing = false">取消</button>
+          <button type="button" class="btn ghost" @click="closeImport">取消</button>
           <button
             type="button"
             class="btn"
-            :disabled="importMode === 'replace' ? (!importDraft.trim() || !!imported.error) : !importable"
+            :disabled="!importable"
             @click="applyImport"
           >
             {{ importMode === 'replace' ? '确定格式化生成' : '应用合并' }}
@@ -542,6 +624,58 @@ function applyImport() {
 .bind-tag.unbound {
   background: #f1f5f9;
   color: #94a3b8;
+}
+
+.param-path-cell {
+  position: relative;
+}
+
+.path-input-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.path-input-wrap input {
+  width: 100%;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 11.5px;
+  border-radius: 4px;
+  font-family: ui-monospace, monospace;
+}
+
+.path-input-wrap input:hover,
+.path-input-wrap input:focus {
+  border-color: #cbd5e1;
+  background: #ffffff;
+}
+
+.path-input-wrap input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: #f8fafc;
+}
+
+.path-binding-pill {
+  font-size: 9.5px;
+  color: #0284c7;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 3px;
+  padding: 0 4px;
+  display: inline-block;
+  white-space: nowrap;
+  font-family: ui-monospace, monospace;
+}
+
+.bad-text {
+  color: #dc2626;
+}
+
+.info-text {
+  color: #0284c7;
 }
 
 .param-table select {
@@ -921,6 +1055,39 @@ function applyImport() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.name-edit-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.candidate-name-input {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 5px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  width: 100%;
+  max-width: 130px;
+  background: #ffffff;
+  color: #0f172a;
+  box-sizing: border-box;
+}
+
+.candidate-name-input:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 1px #2563eb;
+}
+
+.bind-prefix {
+  font-family: var(--font-mono, monospace);
+  font-weight: 700;
+  color: #64748b;
+  font-size: 12px;
 }
 
 </style>

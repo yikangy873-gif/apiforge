@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { reactive } from 'vue'
-import { contractPayload, requestExample, responseStructureExample, usableResponsePreview, type PublishedContract } from './publishedContract'
+import { contractPayload, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from './publishedContract'
 import type { RealScriptTest } from './types'
 
 const contract: PublishedContract = { revisionId: 'published-r1', method: 'POST', path: '/staff', contentType: 'application/json', jsonExample: '{"id":7}', params: [], responseShape: 'rows' }
@@ -31,6 +31,30 @@ describe('published request examples', () => {
     const get = requestExample({ ...contract, method: 'GET', path: '/published?fixed=yes', jsonExample: '{"name":"A B&中","ids":[1,2],"skip":null}' })
     expect(get).toBe('GET /published?fixed=yes&name=A+B%26%E4%B8%AD&ids=%5B1%2C2%5D')
     expect(requestExample({ ...contract, path: '/published-post' })).toBe('POST /published-post\nContent-Type: application/json\n\n{\n  "id": 7\n}')
+  })
+  it('generates data.state=X when only exampleValue and requestPath are configured (F6/A20)', () => {
+    const ep = {
+      ...contract,
+      jsonExample: '',
+      params: [
+        { name: 'state', sourceKey: 'state', requestPath: 'data.state', type: 'string' as const, required: true, exampleValue: 'X' },
+      ],
+    }
+    expect(contractPayload(ep)).toEqual({ data: { state: 'X' } })
+    expect(requestExample(ep)).toBe('POST /staff\nContent-Type: application/json\n\n{\n  "data": {\n    "state": "X"\n  }\n}')
+  })
+  it('detects parent/overlapping conflicts during step-by-step exampleValue generation (Item 2 reproduction)', () => {
+    const conflictContract: PublishedContract = {
+      ...contract,
+      jsonExample: '',
+      params: [
+        { name: 'data', sourceKey: 'data', requestPath: 'data', type: 'integer', required: true, exampleValue: 123 },
+        { name: 'state', sourceKey: 'state', requestPath: 'data.state', type: 'string', required: true, exampleValue: 'X' },
+      ],
+    }
+    const conflicts = samplePathConflicts(conflictContract)
+    expect(conflicts.length).toBeGreaterThan(0)
+    expect(conflicts[0]).toContain('不是对象')
   })
 })
 

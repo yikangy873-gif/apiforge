@@ -68,6 +68,9 @@ public final class WorkflowEngine {
         List<Platform.Param> params=new ArrayList<>();Set<String> seen=new HashSet<>();
         for(JsonNode p:defs) {
             String name=p.path("name").asString();if(!name.matches("[A-Za-z_][A-Za-z0-9_]{0,62}")||!seen.add(name))throw RuleException.bad("参数名无效或重复："+name);
+            JsonNode requestPath=p.get("requestPath");
+            if(requestPath!=null && !requestPath.isNull() && !(requestPath.isString() && requestPath.asString().isBlank()))
+                throw RuleException.bad("流程步骤不支持请求取值路径："+name,name);
             String type=p.path("type").asString("string");if(!Set.of("integer","number","string","boolean","array","json","jsonb").contains(type))throw RuleException.bad("不支持的参数类型："+type);
             boolean required=p.path("required").asBoolean(false);
             var param=new Platform.Param(p.path("sourceKey").asString(name),name,type,required,p.path("nullable").asBoolean(!required),p.path("hasDefault").asBoolean(false),p.has("defaultValue")?JSON.convertValue(p.get("defaultValue"),Object.class):null,p.path("description").asString(""),null,p.path("itemType").asString(null));

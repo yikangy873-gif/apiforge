@@ -1,0 +1,33 @@
+{
+  "evidence": [
+    {
+      "name": "A11 form preserves sibling"
+    },
+    {
+      "name": "A01 browser save-and-test nested payload passes"
+    },
+    {
+      "name": "A12 browser reload restores full nested testInput"
+    },
+    {
+      "name": "A01 actual published HTTP invocation returns X"
+    },
+    {
+      "name": "A03 configured path ignores flat field"
+    },
+    {
+      "name": "A04 actual flat HTTP request rejected"
+    },
+    {
+      "name": "A20 published document sample nested"
+    },
+    {
+      "name": "A13/A14 draft path invalidates proof and leaves publication stable"
+    },
+    {
+      "name": "Browser no uncaught JavaScript errors"
+    }
+  ],
+  "errors": [],
+  "status": "passed"
+}

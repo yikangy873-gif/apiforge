@@ -10,3 +10,40 @@ it('preserves backend result metadata, actual rows, response preview and omissio
   expect(result.unreachable).toBe(false)
   if (!result.unreachable) { expect(result.field).toBe('id'); expect(result.result).toEqual(body.result); expect(result.responsePreview).toEqual(body.responsePreview) }
 })
+
+it('preserves requestPath in endpoint params and test requests without dropping fields', async () => {
+  const paramWithNested = {
+    sourceKey: 'state',
+    name: 'state',
+    requestPath: 'data.state',
+    type: 'string' as const,
+    required: true,
+  }
+  const mockEndpoint = {
+    id: 'ep-nest',
+    appId: 'app-1',
+    name: 'nested-test',
+    path: '/nested',
+    method: 'POST',
+    datasourceId: null,
+    jsonExample: '{"data":{"state":"X"}}',
+    params: [paramWithNested],
+    sql: 'SELECT 1',
+    timeoutSec: 5,
+    maxReturnRows: 100,
+    maxAffectedRows: 0,
+  }
+
+  let capturedBody: unknown = null
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.body) capturedBody = JSON.parse(String(init.body))
+    return new Response(JSON.stringify(mockEndpoint), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+
+  const { getEndpoint, updateEndpoint } = await import('./client')
+  const ep = await getEndpoint('app-1', 'ep-nest')
+  expect(ep.params[0].requestPath).toBe('data.state')
+
+  await updateEndpoint('app-1', 'ep-nest', mockEndpoint as any)
+  expect((capturedBody as any).params[0].requestPath).toBe('data.state')
+})

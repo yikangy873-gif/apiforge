@@ -8,6 +8,8 @@ export interface ParamRow {
   /** SQL 自动补全的类型未经用户确认；仅本地提示。 */
   typeConfirmed?: boolean
   name: string
+  /** 请求取值路径（点分嵌套路径，未配置时读取同名顶层字段） */
+  requestPath?: string | null
   type: ParamType
   required: boolean
   nullable?: boolean

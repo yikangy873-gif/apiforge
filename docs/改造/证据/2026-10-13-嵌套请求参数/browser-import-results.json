@@ -1,0 +1,9 @@
+{
+  "status": "passed",
+  "events": [
+    "A10 duplicate leaf names editable independently",
+    "A10 cancel import preserves contract",
+    "A10 test workbench import uses configured aliases",
+    "Aliased imported request executes SQL in browser"
+  ]
+}
