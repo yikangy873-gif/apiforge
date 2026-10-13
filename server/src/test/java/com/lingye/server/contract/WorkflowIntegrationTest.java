@@ -11,6 +11,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class WorkflowIntegrationTest {
  final ObjectMapper json=new ObjectMapper(); int port;
  JsonNode call(String method,String path,Object body,int status)throws Exception{
+  if ("POST".equals(method) && path.endsWith("/publish") && body instanceof Map<?, ?> map && map.isEmpty()) {
+      body = Map.of("expectedRevisionId", call("GET", path.substring(0, path.length() - 8), null, 200).path("revisionId").asString());
+  }
   var b=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path)).header("Content-Type","application/json").header("X-Tenant","tenant-a").header("X-Secret","hidden");
   b.method(method,body==null?HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
   var r=HttpClient.newHttpClient().send(b.build(),HttpResponse.BodyHandlers.ofString()); assertEquals(status,r.statusCode(),r.body());return r.body().isBlank()?json.createObjectNode():json.readTree(r.body());

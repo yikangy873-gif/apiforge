@@ -12,7 +12,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -217,6 +216,9 @@ public class OptimisticLockAndRollbackTest {
     }
 
     private JsonNode send(int port, String method, String path, Object body) throws Exception {
+        if ("POST".equals(method) && path.endsWith("/publish") && body instanceof Map<?, ?> map && map.isEmpty()) {
+            body = Map.of("expectedRevisionId", send(port, "GET", path.substring(0, path.length() - 8), null).path("revisionId").asString());
+        }
         HttpResponse<String> response = raw(port, method, path, body);
         assertTrue(response.statusCode() >= 200 && response.statusCode() < 300, response.statusCode() + " " + response.body());
         if (response.statusCode() == 204 || response.body().isBlank()) return mapper.nullNode();

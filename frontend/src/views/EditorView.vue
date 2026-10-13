@@ -24,7 +24,7 @@ import { readPathValue } from '../json/requestPath'
 import { scriptParams } from '../sql/analyze'
 import { statementStartLine } from '../editorText'
 import { endpointStamp, executionStamp } from '../stamp'
-import { publishedSnapshot, editorPrimaryAction, captureInvocation, invocationIsCurrent, confirmInvocation } from '../publishedState'
+import { publishedSnapshot, editorPrimaryAction, captureInvocation, invocationIsCurrent, confirmInvocation, PublishCoordinator, configOf } from '../publishedState'
 import { contractPayload, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from '../publishedContract'
 import { reconcileSqlParams, resultIsCurrent, savedTestIsCurrent, saveThenTest, testRequest } from '../workflow'
 import { DEFAULT_RESULT_CODES, cellText, copyText, formatCallAddress, invokeRequestPath, normalizeEndpointCall,
@@ -123,6 +123,11 @@ watch(notice, (val) => {
   }
 })
 const conflict = ref(false)
+const conflictType = ref<'save' | 'publish'>('save')
+const publishSyncWarning = ref('')
+const publishUnconfirmed = ref(false)
+const unconfirmedTargetRevisionId = ref('')
+const refreshStateBusy = ref(false)
 const busy = ref<'' | 'save' | 'test' | 'save-test' | 'publish' | 'rollback' | 'delete'>('')
 const result = ref<ScriptTestResult | null>(null)
 const resultStamp = ref('')
@@ -147,6 +152,7 @@ const errorModalOpen = ref(false)
 const nameInputRef = ref<HTMLInputElement | null>(null)
 const pathInputRef = ref<HTMLInputElement | null>(null)
 const dsSelectRef = ref<InstanceType<typeof UiSelect> | null>(null)
+const invokeEditorRef = ref<InstanceType<typeof CodeEditor> | null>(null)
 
 const autoSyncSql = ref(false)
 const isUpdatingParams = ref(false)
@@ -239,6 +245,16 @@ function jumpToFix(msg: string) {
 function reloadConflictAndClose() {
   errorModalOpen.value = false
   reloadConflict()
+}
+
+function formatAuditTime(timeStr: string | undefined): string {
+  if (!timeStr || timeStr === '—') return '—'
+  // Handle ISO-like formats like 2026-10-13T15:25:09.564924+08:00
+  const m = timeStr.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2}:\d{2})/)
+  if (m) {
+    return `${m[1]} ${m[2]}`
+  }
+  return timeStr
 }
 
 function errorActionLabel(msg: string): string {
@@ -435,24 +451,17 @@ function fillPublishedExample() {
   invokeBody.value = JSON.stringify(contractPayload(publishedContract.value), null, 2)
 }
 
-function runPrimaryAction() { return primaryAction.value === 'publish' ? publish() : primaryTest() }
+function runPrimaryAction() {
+  if (publishUnconfirmed.value) {
+    notice.value = '发布结果暂未确认，请先点击「重新查询状态」核对线上版本，请勿重复发布。'
+    return
+  }
+  return primaryAction.value === 'publish' ? publish() : primaryTest()
+}
 function showPublishedDocs() { docMode.value = 'published'; section.value = 'docs' }
 
 function blank(): EndpointInput {
   return { mode:'script', name: '', path: '', method: 'POST', datasourceId: null, jsonExample: '', params: [], sql: '', timeoutSec: 5, maxReturnRows: 1000, maxAffectedRows: 1, responseEncoding: 'legacy', responseShape: 'rows', responseTemplate: '', ...DEFAULT_RESULT_CODES }
-}
-
-function configOf(ep: Endpoint): EndpointInput {
-  return {
-    mode: ep.mode ?? 'script',
-    workflow: ep.workflow ? JSON.parse(JSON.stringify(ep.workflow)) : undefined,
-    responseMapping: ep.responseMapping === undefined ? undefined : JSON.parse(JSON.stringify(ep.responseMapping)),
-    name: ep.name, path: ep.path, method: ep.method, datasourceId: ep.datasourceId, jsonExample: ep.jsonExample || '',
-    params: ep.params.map(p => ({ ...p })), sql: ep.sql, timeoutSec: ep.timeoutSec, maxReturnRows: ep.maxReturnRows, maxAffectedRows: ep.maxAffectedRows,
-    responseEncoding: ep.responseEncoding ?? 'legacy', responseShape: ep.responseShape ?? 'rows', responseTemplate: ep.responseTemplate ?? '',
-    successCode: ep.successCode ?? DEFAULT_RESULT_CODES.successCode, successMessage: ep.successMessage ?? DEFAULT_RESULT_CODES.successMessage,
-    failureCode: ep.failureCode ?? DEFAULT_RESULT_CODES.failureCode, failureMessage: ep.failureMessage ?? DEFAULT_RESULT_CODES.failureMessage
-  }
 }
 
 function snapshot(): EndpointInput { return JSON.parse(JSON.stringify(form.value)) }
@@ -480,6 +489,7 @@ function setPublished(ep: Endpoint, resetInput = false) {
 }
 
 function fill(ep: Endpoint) {
+  coordinator.resetSession()
   panelGeneration.value++
   flowProblems.value = []
   mappingProblem.value = ''
@@ -502,12 +512,19 @@ function fill(ep: Endpoint) {
   testErrors.value = []
   paramDraftErrors.value = []
   conflict.value = false
+  conflictType.value = 'save'
+  refreshStateBusy.value = false
+  publishSyncWarning.value = ''
+  publishUnconfirmed.value = false
+  unconfirmedTargetRevisionId.value = ''
   setPublished(ep, true)
 }
 
 async function load() {
   const token = ++session
   testSequence++
+  coordinator.resetSession()
+  refreshStateBusy.value = false
   queryProblem.value = ''
   headerProblem.value = ''
   mappingProblem.value = ''
@@ -521,6 +538,9 @@ async function load() {
   loadError.value = ''
   notice.value = ''
   result.value = null
+  publishSyncWarning.value = ''
+  publishUnconfirmed.value = false
+  unconfirmedTargetRevisionId.value = ''
   try {
     const appId = String(route.params.appId)
     const [a, s] = await Promise.all([api.getApp(appId), api.listDatasources()])
@@ -702,6 +722,7 @@ async function persist(input: EndpointInput, token: number): Promise<Endpoint | 
     errors.value = [capture(e)]
     if (e instanceof ApiError && e.status === 409) {
       conflict.value = true
+      conflictType.value = 'save'
       const serverVersion = api.readServerRowVersion(e.data)
       errors.value = [`服务端配置已更新${serverVersion !== null ? `（版本 ${serverVersion}）` : ''}。本地输入已保留，可先复制内容，再重新加载。`]
     }
@@ -711,7 +732,7 @@ async function persist(input: EndpointInput, token: number): Promise<Endpoint | 
 }
 
 async function save() {
-  if (busy.value) return
+  if (busy.value || refreshStateBusy.value) return
   const token = session
   busy.value = 'save'
   notice.value = ''
@@ -760,7 +781,7 @@ async function execute(ep: Endpoint, input: EndpointInput, payload: unknown, tok
 
 async function runTest() {
   testModalOpen.value = true
-  if (busy.value) return
+  if (busy.value || refreshStateBusy.value) return
   const input = snapshot()
   testErrors.value = configErrors(input, false)
   if (!endpoint.value) testErrors.value.push('新接口先点「保存并测试」取得修订。')
@@ -796,7 +817,7 @@ async function saveAndRun() {
     return
   }
   testModalOpen.value = true
-  if (busy.value) return
+  if (busy.value || refreshStateBusy.value) return
   const payload = payloadFor(input)
   if (payload === undefined) return
   const token = session
@@ -812,7 +833,7 @@ async function saveAndRun() {
 }
 
 async function reloadConflict() {
-  if (!endpoint.value || !app.value || busy.value) return
+  if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value) return
   if (!await confirmAction('重新加载会替换本地未保存内容，确认继续？')) return
   const token = session
   try {
@@ -823,40 +844,58 @@ async function reloadConflict() {
   }
 }
 
+const coordinator = new PublishCoordinator({
+  getApp: () => app.value,
+  getEndpoint: () => endpoint.value,
+  setEndpoint: (ep) => { endpoint.value = ep },
+  getForm: () => form.value,
+  getSavedStamp: () => savedStamp.value,
+  setSavedStamp: (s) => { savedStamp.value = s },
+  getSavedExecutionStamp: () => savedExecutionStamp.value,
+  setSavedExecutionStamp: (s) => { savedExecutionStamp.value = s },
+  isDirty: () => dirty.value,
+  isTestedSaved: () => testedSaved.value,
+  getSession: () => session,
+  setBusy: (b) => { busy.value = b },
+  getBusy: () => busy.value,
+  setRefreshBusy: (b) => { refreshStateBusy.value = b },
+  getRefreshBusy: () => refreshStateBusy.value,
+  setPublishedContract: (c) => { publishedContract.value = c },
+  setPublishedAddress: (a) => { publishedAddress.value = a },
+  setNotice: (n) => { notice.value = n },
+  setErrors: (errs) => { errors.value = errs },
+  setErrorModalOpen: (open) => { errorModalOpen.value = open },
+  setConflict: (c, type) => {
+    conflict.value = c
+    if (type) conflictType.value = type
+  },
+  setPublishSyncWarning: (w) => { publishSyncWarning.value = w },
+  setPublishUnconfirmed: (u, targetRev) => {
+    publishUnconfirmed.value = u
+    unconfirmedTargetRevisionId.value = targetRev || ''
+  },
+  setLastRequestId: (id) => { lastRequestId.value = id },
+  syncPublished: (ep) => setPublished(ep),
+  api: {
+    publishEndpoint: (appId, id, rev) => api.publishEndpoint(appId, id, rev),
+    getEndpoint: (appId, id) => api.getEndpoint(appId, id),
+  },
+})
+
 async function publish() {
-  if (busy.value || invokeBusy.value || dirty.value || !endpoint.value || !app.value) return
+  if (busy.value || invokeBusy.value || refreshStateBusy.value || publishUnconfirmed.value || dirty.value || !endpoint.value || !app.value) return
   errors.value = configErrors(snapshot(), true)
   if (errors.value.length) {
     errorModalOpen.value = true
     return
   }
-  const token = session
-  busy.value = 'publish'
-  errors.value = []
-  notice.value = ''
-  try {
-    const published = await api.publishEndpoint(app.value.id, endpoint.value.id)
-    if (token !== session) return
-    if (published.requestId) lastRequestId.value = published.requestId
-    if (!published.ok || published.blocked) {
-      errors.value = published.blockReasons.length ? published.blockReasons.map(r => r.message) : [published.message]
-      errorModalOpen.value = true
-      return
-    }
-    const fresh = await api.getEndpoint(app.value.id, endpoint.value.id)
-    if (token !== session) return
-    endpoint.value = fresh
-    setPublished(fresh)
-    if (published.callUrl && publishedContract.value) {
-      publishedAddress.value = formatCallAddress(published.callUrl, app.value.code, publishedContract.value.path, publishedContract.value.method)
-    }
-    notice.value = dirty.value ? '已发布保存的草稿，后续修改仍未保存。' : '发布成功'
-    section.value = 'publish'
-  } catch (e) {
-    if (token === session) errors.value = [capture(e)]
-  } finally {
-    if (token === session) busy.value = ''
-  }
+  section.value = 'publish'
+  await coordinator.publish()
+}
+
+async function refreshOnlineState() {
+  if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value) return
+  await coordinator.refreshOnlineState()
 }
 
 async function copy(value: string) {
@@ -892,7 +931,16 @@ async function invoke() {
       query: target.method === 'POST' ? requestQuery : undefined
     })
     if (!invocationIsCurrent(target, session, publishedContract.value)) return
-    invokeText.value = answer.text || (answer.status === 0 ? '无法连接服务端' : '（空响应）')
+    if (answer.text) {
+      try {
+        const parsed = JSON.parse(answer.text)
+        invokeText.value = JSON.stringify(parsed, null, 2)
+      } catch {
+        invokeText.value = answer.text
+      }
+    } else {
+      invokeText.value = answer.status === 0 ? '无法连接服务端' : '（空响应）'
+    }
     invokeStatus.value = answer.status
     invokeRevisionId.value = target.revisionId
     if (answer.requestId) lastRequestId.value = answer.requestId
@@ -935,7 +983,7 @@ async function loadRevisions() {
 }
 
 async function rollback(id: string) {
-  if (!endpoint.value || !app.value || busy.value) return
+  if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value) return
   if (!await confirmAction('将此历史版本复制为未测试的新草稿。当前未保存修改会被替换，线上版本不变。继续？')) return
   const token = session
   busy.value = 'rollback'
@@ -954,7 +1002,7 @@ async function rollback(id: string) {
 }
 
 async function remove() {
-  if (!endpoint.value || !app.value || busy.value || !await confirmAction('确定删除此接口？')) return
+  if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value || !await confirmAction('确定删除此接口？')) return
   const token = session
   busy.value = 'delete'
   try {
@@ -1073,7 +1121,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="btn ghost btn-sm"
-          :disabled="!!busy || conflict"
+          :disabled="!!busy || conflict || refreshStateBusy"
           @click="save"
           title="保存当前草稿"
         >
@@ -1097,7 +1145,7 @@ onBeforeUnmount(() => {
           v-if="primaryAction === 'publish'"
           type="button"
           class="btn line btn-sm"
-          :disabled="!!busy"
+          :disabled="!!busy || refreshStateBusy"
           @click="runTest"
         >
           重新测试
@@ -1105,7 +1153,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="btn btn-sm btn-primary-run"
-          :disabled="!!busy || conflict || (primaryAction === 'publish' && invokeBusy)"
+          :disabled="!!busy || conflict || publishUnconfirmed || refreshStateBusy || (primaryAction === 'publish' && invokeBusy)"
           @click="runPrimaryAction"
         >
           <Loader2 v-if="busy === 'test' || busy === 'save-test' || busy === 'publish'" :size="13" class="spin" />
@@ -1402,7 +1450,7 @@ onBeforeUnmount(() => {
           </div>
           <button
             class="btn btn-sm"
-            :disabled="!!busy || invokeBusy || dirty || !endpoint || !testedSaved"
+            :disabled="!!busy || invokeBusy || dirty || !endpoint || !testedSaved || conflict || publishUnconfirmed || refreshStateBusy"
             @click="publish"
             title="发布当前已测试通过的草稿版本"
           >
@@ -1429,6 +1477,38 @@ onBeforeUnmount(() => {
             <code class="published-badge">
               {{ shortId(publishedContract?.revisionId) || '未发布' }}
             </code>
+          </div>
+        </div>
+
+        <div v-if="publishSyncWarning" class="status-alert-banner warning publish-sync-banner">
+          <AlertTriangle :size="14" />
+          <div class="banner-content">
+            <span>{{ publishSyncWarning }}</span>
+            <button
+              type="button"
+              class="btn line btn-xs"
+              :disabled="refreshStateBusy"
+              @click="refreshOnlineState"
+            >
+              <RotateCcw :size="11" :class="{ spin: refreshStateBusy }" />
+              <span>{{ refreshStateBusy ? '查询中…' : '重新查询状态' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="publishUnconfirmed" class="status-alert-banner warning publish-sync-banner">
+          <AlertTriangle :size="14" />
+          <div class="banner-content">
+            <span>{{ unconfirmedTargetRevisionId ? `发布请求未收到明确回执（目标修订：${shortId(unconfirmedTargetRevisionId)}），线上运行结果暂未确认。请勿重复点击发布，可通过查询状态核实。` : '发布请求未收到明确回执，线上运行结果暂未确认。请勿重复点击发布，可通过查询状态核实。' }}</span>
+            <button
+              type="button"
+              class="btn line btn-xs"
+              :disabled="refreshStateBusy"
+              @click="refreshOnlineState"
+            >
+              <RotateCcw :size="11" :class="{ spin: refreshStateBusy }" />
+              <span>{{ refreshStateBusy ? '查询中…' : '重新查询状态' }}</span>
+            </button>
           </div>
         </div>
 
@@ -1497,7 +1577,7 @@ onBeforeUnmount(() => {
             <div class="section-subhead">
               <strong>正式调用请求体 (JSON)</strong>
             </div>
-            <CodeEditor v-model="invokeBody" label="正式调用 JSON" language="json" class="invoke-editor" />
+            <CodeEditor ref="invokeEditorRef" v-model="invokeBody" label="正式调用 JSON" language="json" class="invoke-editor" />
 
             <details v-if="publishedContract.mode === 'workflow'" class="workflow-query-headers">
               <summary>Query 参数与请求头设置</summary>
@@ -1508,10 +1588,21 @@ onBeforeUnmount(() => {
 
           <div class="invoke-output-col">
             <div class="section-subhead">
-              <strong>调用响应报文</strong>
-              <span v-if="invokeStatus !== null" :class="['status-pill', invokeStatus === 200 ? 'pass' : 'fail']">
-                HTTP {{ invokeStatus }} · 修订 {{ shortId(invokeRevisionId) }}
-              </span>
+              <div class="subhead-title">
+                <strong>调用响应报文</strong>
+                <span v-if="invokeStatus !== null" class="invoke-status-badge" :class="invokeStatus === 200 ? 'pass' : 'fail'">
+                  HTTP {{ invokeStatus }} · 修订 {{ shortId(invokeRevisionId) }}
+                </span>
+              </div>
+              <button
+                v-if="invokeText !== null"
+                type="button"
+                class="btn ghost btn-xs btn-copy-res"
+                @click="copy(invokeText)"
+                title="复制完整响应报文"
+              >
+                <Copy :size="12" /> 复制报文
+              </button>
             </div>
             <div class="code-viewport">
               <pre v-if="invokeText !== null" class="formatted-json">{{ invokeText }}</pre>
@@ -1551,7 +1642,7 @@ onBeforeUnmount(() => {
             </thead>
             <tbody>
               <tr v-for="(c,i) in calls" :key="i">
-                <td class="font-mono text-muted">{{ c.time }}</td>
+                <td class="font-mono text-muted audit-time-cell" :title="c.time">{{ formatAuditTime(c.time) }}</td>
                 <td>
                   <span class="method-tag mini" :class="c.method.toLowerCase()">{{ c.method }}</span>
                   <code class="path-mono">{{ c.path }}</code>
@@ -2000,9 +2091,9 @@ onBeforeUnmount(() => {
             <AlertTriangle v-else :size="20" />
           </div>
           <div class="validation-title-box">
-            <h3 class="validation-title">{{ conflict ? '配置保存冲突' : '保存校验未通过' }}</h3>
+            <h3 class="validation-title">{{ conflict ? (conflictType === 'publish' ? '版本冲突未发布' : '配置保存冲突') : '保存校验未通过' }}</h3>
             <span class="validation-sub">
-              {{ conflict ? '服务端配置已更新，请先重新加载' : `发现 ${errors.length} 项未完善的配置，请处理后重试` }}
+              {{ conflict ? (conflictType === 'publish' ? '服务端草稿已变化，请重新加载并确认测试' : '服务端配置已更新，请先重新加载') : `发现 ${errors.length} 项未完善的配置，请处理后重试` }}
             </span>
           </div>
           <button type="button" class="dialog-close-btn" aria-label="关闭" @click="errorModalOpen = false">
@@ -3245,6 +3336,14 @@ onBeforeUnmount(() => {
   color: #b45309;
 }
 
+.publish-sync-banner .banner-content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 12px;
+}
+
 .endpoint-url-bar {
   display: flex;
   align-items: center;
@@ -3273,32 +3372,106 @@ onBeforeUnmount(() => {
 .invoke-body-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.invoke-input-col,
+.invoke-output-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.section-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  min-height: 24px;
+}
+
+.section-subhead strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e3a5f;
+}
+
+.subhead-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.subhead-title strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e3a5f;
 }
 
 .invoke-editor {
-  height: 220px !important;
+  height: 340px !important;
+  max-height: 340px !important;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
 }
 
 .code-viewport {
   background: #0f172a;
+  border: 1px solid #1e293b;
   border-radius: 6px;
-  padding: 10px 12px;
-  max-height: 280px;
+  padding: 12px 14px;
+  height: 340px;
+  max-height: 340px;
   overflow-y: auto;
+  overflow-x: auto;
   position: relative;
+  box-sizing: border-box;
 }
 
 .formatted-json {
   margin: 0;
-  font-family: ui-monospace, 'SF Mono', monospace;
-  font-size: 11.5px;
-  line-height: 1.45;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
   color: #38bdf8;
-  white-space: pre-wrap;
-  word-break: break-all;
+  white-space: pre;
+  word-break: normal;
+  tab-size: 2;
+}
+
+.invoke-status-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+}
+
+.invoke-status-badge.pass {
+  background: #ecfdf5;
+  color: #059669;
+  border-color: #a7f3d0;
+}
+
+.invoke-status-badge.fail {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.btn-copy-res {
+  font-size: 11.5px;
+  padding: 2px 7px;
+}
+
+.audit-time-cell {
+  white-space: nowrap;
+  font-size: 12px;
+  color: #334155 !important;
 }
 
 .empty-code-hint {
@@ -3610,10 +3783,14 @@ onBeforeUnmount(() => {
 .aux-page-main {
   flex: 1;
   overflow: auto;
-  padding: 14px 18px;
+  padding: 16px 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+  max-width: 1600px;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
 }
 
 

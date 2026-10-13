@@ -1,6 +1,5 @@
 package com.lingye.server.admin;
 
-import com.lingye.server.RuleException;
 import com.lingye.server.contract.Platform;
 import java.util.List;
 import java.util.Map;
@@ -89,8 +88,8 @@ public class AdminCompatController {
     }
 
     @PostMapping("/api/apps/{appId}/endpoints/{id}/publish")
-    public Map<String, Object> publish(@PathVariable String appId, @PathVariable String id) {
-        return platform.publish(appId, id);
+    public Map<String, Object> publish(@PathVariable String appId, @PathVariable String id, @RequestBody(required = false) JsonNode body) {
+        return platform.publish(appId, id, body);
     }
 
     @PostMapping("/api/apps/{appId}/endpoints/{id}/offline")

@@ -10,7 +10,6 @@ import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -108,7 +107,7 @@ public final class LingyeServer {
         Map<String, String> options = new LinkedHashMap<>();
         JsonNode optionNode = node.get("options");
         if (optionNode != null && optionNode.isObject()) optionNode.properties().forEach(entry -> options.put(entry.getKey(), entry.getValue().asString()));
-        else if (optionNode != null && optionNode.isTextual() && !optionNode.asString().isBlank()) throw RuleException.bad("连接选项必须是 JSON 对象");
+        else if (optionNode != null && optionNode.isString() && !optionNode.asString().isBlank()) throw RuleException.bad("连接选项必须是 JSON 对象");
         boolean passwordProvided = node.has("password") && !node.get("password").isNull();
         if (passwordRequired && !passwordProvided) throw RuleException.bad("密码不能为空");
         String password = passwordProvided ? node.get("password").asString() : null;

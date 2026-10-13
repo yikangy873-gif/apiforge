@@ -123,8 +123,10 @@ class StageAMigrationTest {
   try(IsolatedPostgres pg=new IsolatedPostgres(dir);var c=pg.connection()) {
    try(var s=c.createStatement()){s.execute("CREATE SCHEMA tenant");}
    String original;try(var s=c.createStatement();var r=s.executeQuery("SHOW search_path")){r.next();original=r.getString(1);}
-   JdbcSqlSession session=new JdbcSqlSession(c,"tenant");session.begin(5);session.commit();
-   try(var s=c.createStatement();var r=s.executeQuery("SHOW search_path")){r.next();assertEquals(original,r.getString(1));}
+   try(JdbcSqlSession session=new JdbcSqlSession(c,"tenant")) {
+    session.begin(5);session.commit();
+    try(var s=c.createStatement();var r=s.executeQuery("SHOW search_path")){assertTrue(r.next());assertEquals(original,r.getString(1));}
+   }
   }
  }
 }

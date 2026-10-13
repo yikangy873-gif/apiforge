@@ -11,6 +11,84 @@ it('preserves backend result metadata, actual rows, response preview and omissio
   if (!result.unreachable) { expect(result.field).toBe('id'); expect(result.result).toEqual(body.result); expect(result.responsePreview).toEqual(body.responsePreview) }
 })
 
+it('sends expectedRevisionId in publishEndpoint request body', async () => {
+  let capturedBody: unknown = null
+  let capturedMethod: string | null = null
+  let capturedPath: string | null = null
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    capturedPath = url
+    capturedMethod = init?.method ?? null
+    capturedBody = init?.body ? JSON.parse(String(init.body)) : null
+    const res = {
+      ok: true,
+      blocked: false,
+      message: '发布成功',
+      callUrl: 'POST http://127.0.0.1:18080/api/open/demo/n',
+      revisionId: 'rev-1',
+      publishedRevisionId: 'rev-1',
+      publishedAt: '2026-10-13T07:00:00Z',
+      publishedContract: {
+        revisionId: 'rev-1',
+        method: 'POST',
+        path: '/n',
+        contentType: 'application/json',
+        jsonExample: '{}',
+        params: [],
+      },
+      requestId: 'req-publish-1',
+    }
+    return new Response(JSON.stringify(res), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+
+  const { publishEndpoint } = await import('./client')
+  const result = await publishEndpoint('app-1', 'ep-1', 'rev-1')
+
+  expect(capturedMethod).toBe('POST')
+  expect(capturedPath).toContain('/api/apps/app-1/endpoints/ep-1/publish')
+  expect(capturedBody).toEqual({ expectedRevisionId: 'rev-1' })
+  expect(result.ok).toBe(true)
+  expect(result.blocked).toBe(false)
+  expect(result.publishedAt).toBe('2026-10-13T07:00:00Z')
+  expect(result.publishedContract?.revisionId).toBe('rev-1')
+  expect(result.callUrl).toBe('POST http://127.0.0.1:18080/api/open/demo/n')
+  expect(result.requestId).toBe('req-publish-1')
+})
+
+it('normalizes 409 PUBLISH_REVISION_CONFLICT response correctly without throwing unhandled error', async () => {
+  const conflictPayload = {
+    code: 'PUBLISH_REVISION_CONFLICT',
+    field: 'expectedRevisionId',
+    expectedRevisionId: 'rev-old',
+    currentRevisionId: 'rev-new',
+    ok: false,
+    blocked: true,
+    message: '接口草稿已变化，本次未发布。请重新加载并确认测试版本。',
+    blockReasons: [
+      { code: 'PUBLISH_REVISION_CONFLICT', message: '接口草稿已变化，本次未发布。请重新加载并确认测试版本。' }
+    ],
+    requestId: 'req-conflict-409',
+  }
+
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    return new Response(JSON.stringify(conflictPayload), {
+      status: 409,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }))
+
+  const { publishEndpoint } = await import('./client')
+  const result = await publishEndpoint('app-1', 'ep-1', 'rev-old')
+
+  expect(result.ok).toBe(false)
+  expect(result.blocked).toBe(true)
+  expect(result.code).toBe('PUBLISH_REVISION_CONFLICT')
+  expect(result.expectedRevisionId).toBe('rev-old')
+  expect(result.currentRevisionId).toBe('rev-new')
+  expect(result.message).toContain('接口草稿已变化')
+  expect(result.blockReasons[0].code).toBe('PUBLISH_REVISION_CONFLICT')
+  expect(result.requestId).toBe('req-conflict-409')
+})
+
 it('preserves requestPath in endpoint params and test requests without dropping fields', async () => {
   const paramWithNested = {
     sourceKey: 'state',

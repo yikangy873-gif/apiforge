@@ -15,8 +15,6 @@ import java.util.Map;
 import java.util.function.Function;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 
 public final class ApiService {
     private final Catalog catalog;
@@ -61,7 +59,7 @@ public final class ApiService {
         JsonNode node = JsonParams.parseObject(raw);
         if (!node.has("example")) throw RuleException.bad("无法按 JSON 解析");
         JsonNode example = node.get("example");
-        if (example.isTextual()) example = JsonParams.parseObject(example.asString());
+        if (example.isString()) example = JsonParams.parseObject(example.asString());
         var generated = JsonParams.fromExample(example);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);

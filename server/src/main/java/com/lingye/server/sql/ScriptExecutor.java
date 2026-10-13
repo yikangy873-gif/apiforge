@@ -120,12 +120,6 @@ public final class ScriptExecutor {
         return StatementExecutor.affected(stmt, result);
     }
 
-    private static void rejectNested(Object value) {
-        if (value instanceof Map || value instanceof List) {
-            throw RuleException.bad("嵌套对象或数组不能直接当作 SQL 片段执行");
-        }
-    }
-
     public record Limits(int timeoutSeconds, int maxRows, int maxAffectedRows) {
         public Limits {
             if (timeoutSeconds < 1 || timeoutSeconds > 3600) throw RuleException.bad("执行超时必须是 1 到 3600 秒");

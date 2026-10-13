@@ -5,6 +5,7 @@
  * 不在浏览器里的调用直接打 18080。不再把应用、接口、数据源、测试、发布落到 localStorage。
  * 密码只放在请求体里，不写日志，也不从响应里回显。
  */
+export type { PublishResult } from '../types'
 import type {
   App,
   ConnectionProof,
@@ -27,6 +28,7 @@ import type {
   ScriptTestResult,
   SqlAnalysis,
 } from '../types'
+import type { PublishedContract } from '../publishedContract'
 import { extractEndpointCalls } from '../open/call'
 
 function apiBase(): string {
@@ -390,22 +392,25 @@ export async function rememberTestResult(appId: string, endpointId: string, _res
   return getEndpoint(appId, endpointId)
 }
 
-export async function publishEndpoint(appId: string, endpointId: string): Promise<PublishResult> {
+export async function publishEndpoint(appId: string, endpointId: string, expectedRevisionId: string): Promise<PublishResult> {
   try {
-    const data = await request<PublishResult>('POST', `/api/apps/${appId}/endpoints/${endpointId}/publish`)
+    const data = await request<PublishResult>('POST', `/api/apps/${appId}/endpoints/${endpointId}/publish`, {
+      expectedRevisionId,
+    })
     return normalizePublishResult(data)
   } catch (error) {
     if (error instanceof ApiError) {
       const fromBody = normalizePublishResult(error.data)
       const reasons = fromBody.blockReasons ?? []
-      if (fromBody.blocked || reasons.length || error.code === 'PUBLISH_BLOCKED') {
+      if (fromBody.blocked || reasons.length || error.code === 'PUBLISH_BLOCKED' || error.code === 'PUBLISH_REVISION_CONFLICT' || error.status === 409) {
         return {
           ...fromBody,
           ok: false,
           blocked: true,
+          code: fromBody.code || error.code || (error.status === 409 ? 'PUBLISH_REVISION_CONFLICT' : undefined),
           message: fromBody.message || error.message,
           requestId: fromBody.requestId || error.requestId || undefined,
-          blockReasons: reasons.length ? reasons : error.blockReasons,
+          blockReasons: reasons.length ? reasons : (error.blockReasons.length ? error.blockReasons : (fromBody.code || error.code ? [{ code: fromBody.code || error.code || '', message: fromBody.message || error.message }] : [])),
         }
       }
     }
@@ -419,15 +424,30 @@ function normalizePublishResult(data: unknown): PublishResult {
   }
   const row = data as Record<string, unknown>
   const blockReasons = readBlockReasons(data)
+  const code = typeof row.code === 'string' ? row.code : (readCode(data) || undefined)
+  const field = typeof row.field === 'string' ? row.field : (readField(data) || undefined)
+  const expectedRevisionId = typeof row.expectedRevisionId === 'string' ? row.expectedRevisionId : undefined
+  const currentRevisionId = typeof row.currentRevisionId === 'string' ? row.currentRevisionId : undefined
+  const publishedAt = typeof row.publishedAt === 'string' ? row.publishedAt : undefined
+  const publishedContract = row.publishedContract && typeof row.publishedContract === 'object'
+    ? (row.publishedContract as PublishedContract)
+    : undefined
+
   return {
     ok: row.ok === true,
-    blocked: row.blocked === true || blockReasons.length > 0,
+    blocked: row.blocked === true || blockReasons.length > 0 || code === 'PUBLISH_REVISION_CONFLICT',
     message: typeof row.message === 'string' ? row.message : '',
+    code,
+    field,
+    expectedRevisionId,
+    currentRevisionId,
     callUrl: typeof row.callUrl === 'string' ? row.callUrl : undefined,
     method: typeof row.method === 'string' ? row.method : undefined,
     path: typeof row.path === 'string' ? row.path : undefined,
     revisionId: typeof row.revisionId === 'string' ? row.revisionId : undefined,
     publishedRevisionId: typeof row.publishedRevisionId === 'string' ? row.publishedRevisionId : undefined,
+    publishedAt,
+    publishedContract,
     releaseId: typeof row.releaseId === 'string' ? row.releaseId : undefined,
     requestId: readRequestId(data) || undefined,
     blockReasons,

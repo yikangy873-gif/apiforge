@@ -87,7 +87,7 @@ public final class JsonParams {
         try {
             return switch (param.type()) {
                 case "string" -> {
-                    if (!value.isTextual()) throw type(param);
+                    if (!value.isString()) throw type(param);
                     yield value.asString();
                 }
                 case "boolean" -> {

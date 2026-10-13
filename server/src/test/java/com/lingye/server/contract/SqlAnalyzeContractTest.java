@@ -1,6 +1,5 @@
 package com.lingye.server.contract;
 
-import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
 import java.net.URI;
 import java.net.http.HttpClient;

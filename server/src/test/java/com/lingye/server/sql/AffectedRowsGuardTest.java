@@ -67,12 +67,6 @@ public class AffectedRowsGuardTest {
 
     @Test
     void neverInferAffectedFromRowsSizeForUnreliable() {
-        ScriptExecutorTest.FakeSession session = new ScriptExecutorTest.FakeSession();
-        session.resultSet = true;
-        session.affected = -1;
-        session.columns = List.of("n");
-        session.rows = List.of(List.of(1));
-        String sql = "WITH u AS (UPDATE t SET a = 1 WHERE id = 1 RETURNING id) SELECT n FROM (SELECT 1 AS n) s";
         // 简化：直接测 resolveAffected
         ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(
                 "WITH u AS (UPDATE t SET a = 1 WHERE id IN (1,2,3) RETURNING id) SELECT count(*)::int AS n FROM u",

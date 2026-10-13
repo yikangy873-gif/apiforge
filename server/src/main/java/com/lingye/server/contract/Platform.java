@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -50,6 +51,7 @@ public final class Platform implements AutoCloseable {
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
     private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{N}_\\-]{1,40}");
     private static final Pattern PATH = Pattern.compile("/[A-Za-z0-9/_\\-]{0,120}");
+    private static final TypeReference<LinkedHashMap<String, Object>> OBJECT_MAP = new TypeReference<>() {};
 
     private final com.lingye.server.store.CatalogRepository repository;
     private com.lingye.server.store.CatalogRepository.Session catalogSession;
@@ -170,18 +172,6 @@ public final class Platform implements AutoCloseable {
         SqlSession open(Source source, SecretBox secrets, int timeoutSec);
     }
 
-    private static SqlSession openJdbc(Source source, SecretBox secrets, int timeoutSec) {
-        String password = secrets.decrypt(source.passwordCipher);
-        try {
-            PgConnections.requireSafe(source.host, source.port, source.database, source.schema, source.username);
-            return new JdbcSqlSession(PgConnections.open(source.host, source.port, source.database, source.username, password, parseOptions(source.options)), source.schema);
-        } catch (java.sql.SQLException e) {
-            String safe = PgConnections.redact(e.getMessage(), password);
-            throw RuleException.coded(503, "数据库连接失败" + (safe == null || safe.isBlank() ? "" : "：" + safe));
-        }
-    }
-
-
     private static int callLogMaxFromEnv() {
         String raw = System.getenv("LINGYE_CALL_LOG_MAX");
         if (raw == null || raw.isBlank()) return 1000;
@@ -200,8 +190,7 @@ public final class Platform implements AutoCloseable {
             if (!root.isArray()) return;
             for (JsonNode node : root) {
                 if (!node.isObject()) continue;
-                @SuppressWarnings("unchecked")
-                Map<String, Object> row = mapper.convertValue(node, Map.class);
+                Map<String, Object> row = mapper.convertValue(node, OBJECT_MAP);
                 openCalls.add(row);
             }
         } catch (Exception ignored) {
@@ -669,6 +658,8 @@ public final class Platform implements AutoCloseable {
             body.put("method", endpoint.method);
             body.put("path", endpoint.path);
             body.put("publishedRevisionId", endpoint.publishedRevisionId);
+            body.put("publishedAt", endpoint.publishedAt);
+            body.put("publishedContract", publishedContract(endpoint));
         }
         return body;
     }
@@ -691,7 +682,7 @@ public final class Platform implements AutoCloseable {
     /**
      * 回退到历史 revisionId：把该修订的不可变快照复制为「新草稿」（新 revisionId、未测），
      * 不改写历史快照，也不立刻切换线上；需再测再发。
-     * 未传 revisionId 时：兼容旧行为——当前已测草稿重新 publish。
+     * 必须传历史 revisionId（兼容 releaseId 别名）；不允许借回退入口隐式发布。
      */
     private synchronized Map<String, Object> rollbackLocal(String appId, String id, JsonNode body) {
         Endpoint endpoint = requireEndpoint(appId, id);
@@ -700,11 +691,7 @@ public final class Platform implements AutoCloseable {
             targetRev = body.path("releaseId").asString("").trim();
         }
         if (targetRev.isEmpty()) {
-            if (!"passed".equals(endpoint.testStatus) || endpoint.testedRevisionId == null || !endpoint.testedRevisionId.equals(endpoint.revisionId)) {
-                throw RuleException.conflict("当前修订未通过测试，不能回退/发布", Map.of(
-                        "blockReasons", List.of(Map.of("code", "TEST_REQUIRED", "message", "请先测试当前修订"))));
-            }
-            return publish(appId, id);
+            throw RuleException.bad("请选择要恢复的历史修订；发布请使用 publish 并提供 expectedRevisionId", "revisionId");
         }
         PublishedSnapshot snap = findRevisionSnapshot(endpoint, targetRev);
         if (snap == null) {
@@ -1803,7 +1790,7 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> endpointRecord(Endpoint endpoint) {
-        Map<String, Object> row = endpoint.extensions == null ? new LinkedHashMap<>() : mapper.convertValue(endpoint.extensions, Map.class);
+        Map<String, Object> row = endpoint.extensions == null ? new LinkedHashMap<>() : mapper.convertValue(endpoint.extensions, OBJECT_MAP);
         row.putAll(endpointView(endpoint));
         row.remove("testCurrent");
         row.remove("publishedContract");
@@ -1828,7 +1815,7 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> snapshotMap(PublishedSnapshot snap) {
-        Map<String, Object> row = snap.extensions == null ? new LinkedHashMap<>() : mapper.convertValue(snap.extensions, Map.class);
+        Map<String, Object> row = snap.extensions == null ? new LinkedHashMap<>() : mapper.convertValue(snap.extensions, OBJECT_MAP);
         if (snap.frozenSource != null) row.put("frozenSource", snap.frozenSource);
         row.put("revisionId", snap.revisionId);
         row.put("mode",snap.mode); row.put("workflow",snap.workflow); row.put("responseMapping",snap.responseMapping); row.put("frozenWorkflow",snap.frozenWorkflow);
@@ -1903,7 +1890,32 @@ public final class Platform implements AutoCloseable {
     public Map<String, Object> updateEndpoint(String appId, String id, JsonNode body) { return catalogOperation(() -> updateEndpointLocal(appId, id, body)); }
     public void deleteEndpoint(String appId, String id) { catalogOperation(() -> { deleteEndpointLocal(appId, id); return null; }); }
     public Map<String, Object> testEndpoint(String appId, String id, JsonNode body) { return executionOperation(request -> request.testEndpointLocal(appId, id, body)); }
+    /** Trusted in-process helper; HTTP callers must use the revision-guarded overload. */
     public Map<String, Object> publish(String appId, String id) { return catalogOperation(() -> publishLocal(appId, id)); }
+    public Map<String, Object> publish(String appId, String id, JsonNode request) {
+        JsonNode expected = request == null ? null : request.get("expectedRevisionId");
+        if (expected == null || !expected.isString() || expected.asString().isBlank()) {
+            throw RuleException.bad("发布必须提供已测试并确认的 expectedRevisionId", "expectedRevisionId");
+        }
+        String expectedRevisionId = expected.asString();
+        return catalogOperation(() -> {
+            synchronized (this) {
+                Endpoint current = requireEndpoint(appId, id);
+                if (!expectedRevisionId.equals(current.revisionId)) {
+                    RuleException error = new RuleException(409,
+                            "接口草稿已变化，本次未发布。请重新加载并确认测试版本。",
+                            "expectedRevisionId", null, null, null, "PUBLISH_REVISION_CONFLICT");
+                    error.details.put("expectedRevisionId", expectedRevisionId);
+                    error.details.put("currentRevisionId", current.revisionId);
+                    error.details.put("ok", false);
+                    error.details.put("blocked", true);
+                    error.details.put("blockReasons", List.of(Map.of("code", "PUBLISH_REVISION_CONFLICT", "message", error.getMessage())));
+                    throw error;
+                }
+                return publishLocal(appId, id);
+            }
+        });
+    }
     public Map<String, Object> offline(String appId, String id) { return catalogOperation(() -> offlineLocal(appId, id)); }
     public Map<String, Object> rollback(String appId, String id, JsonNode body) { return catalogOperation(() -> rollbackLocal(appId, id, body)); }
     public List<Map<String, Object>> listRevisions(String appId, String id) { return catalogOperation(() -> listRevisionsLocal(appId, id)); }
@@ -1935,7 +1947,7 @@ public final class Platform implements AutoCloseable {
     public Map<String,Object> testSqlAsset(String appId,String id,JsonNode body) {return executionOperation(p->{
         JsonNode a=SqlAssetLibrary.get(p.sqlAssets(),appId,id);JsonNode r=SqlAssetLibrary.resolve(p.sqlAssets(),appId,a.path("code").asString(),body.path("revision").asInt(a.path("latestRevision").asInt()));
         Source source=p.sourceSnapshot(r.path("datasourceId").asString());if(!"connected".equals(source.status))throw RuleException.bad("数据源还没连接成功");
-        return p.execute(source,r.path("sql").asString(),"POST",WorkflowEngine.parameters(r.path("params")),p.payload(body.path("payload")),5,1000,1000,new ResponseRenderer.Config("rows","","0000","成功","9999","失败","structured"));
+        return p.execute(source,r.path("sql").asString(),"POST",WorkflowEngine.parameters(r.path("params")),payload(body.path("payload")),5,1000,1000,new ResponseRenderer.Config("rows","","0000","成功","9999","失败","structured"));
     });}
     private static Map<String,Object> rawQuery(String query) {
         Map<String,Object> result=new LinkedHashMap<>();if(query==null||query.isBlank())return result;

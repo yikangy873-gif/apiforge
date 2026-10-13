@@ -1,6 +1,5 @@
 package com.lingye.server.contract;
 
-import com.lingye.server.sql.SqlTextTest;
 import com.lingye.server.support.IsolatedPostgres;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;

@@ -21,7 +21,6 @@ public class GlobalExceptionHandler {
         ApiError body = ApiError.of(code, safeMessage(ex), requestId, ex.field);
         if (ex.details != null && !ex.details.isEmpty()) {
             body = body.withDetails(ex.details);
-            @SuppressWarnings("unchecked")
             Object reasons = ex.details.get("blockReasons");
             if (reasons instanceof java.util.List<?> list) {
                 java.util.List<java.util.Map<String, String>> mapped = new java.util.ArrayList<>();

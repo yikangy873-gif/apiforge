@@ -1,10 +1,15 @@
-import type { Endpoint } from './types'
+import type { Endpoint, EndpointInput, PublishResult } from './types'
 import type { PublishedContract } from './publishedContract'
+import { endpointStamp, executionStamp } from './stamp'
+import { DEFAULT_RESULT_CODES, formatCallAddress, shortId } from './open/call'
+import { ApiError } from './api/client'
+
 /** Published configuration is an independent snapshot, never a projection of the draft. */
 export function publishedSnapshot(endpoint: Endpoint): PublishedContract | null {
   if (endpoint.published !== true || !endpoint.publishedContract) return null
   return JSON.parse(JSON.stringify(endpoint.publishedContract)) as PublishedContract
 }
+
 export function editorPrimaryAction(hasEndpoint: boolean, dirty: boolean, tested: boolean): 'save-test' | 'test' | 'publish' {
   if (!hasEndpoint || dirty) return 'save-test'
   return tested ? 'publish' : 'test'
@@ -34,4 +39,492 @@ export async function confirmInvocation(
   if (!await confirmation) return 'cancelled'
   const latest = current()
   return invocationIsCurrent(target, latest.session, latest.contract) ? 'confirmed' : 'changed'
+}
+
+export function configOf(ep: Endpoint): EndpointInput {
+  return {
+    mode: ep.mode ?? 'script',
+    workflow: ep.workflow ? JSON.parse(JSON.stringify(ep.workflow)) : undefined,
+    responseMapping: ep.responseMapping === undefined ? undefined : JSON.parse(JSON.stringify(ep.responseMapping)),
+    name: ep.name,
+    path: ep.path,
+    method: ep.method,
+    datasourceId: ep.datasourceId,
+    jsonExample: ep.jsonExample || '',
+    params: ep.params.map(p => ({ ...p })),
+    sql: ep.sql,
+    timeoutSec: ep.timeoutSec,
+    maxReturnRows: ep.maxReturnRows,
+    maxAffectedRows: ep.maxAffectedRows,
+    responseEncoding: ep.responseEncoding ?? 'legacy',
+    responseShape: ep.responseShape ?? 'rows',
+    responseTemplate: ep.responseTemplate ?? '',
+    successCode: ep.successCode ?? DEFAULT_RESULT_CODES.successCode,
+    successMessage: ep.successMessage ?? DEFAULT_RESULT_CODES.successMessage,
+    failureCode: ep.failureCode ?? DEFAULT_RESULT_CODES.failureCode,
+    failureMessage: ep.failureMessage ?? DEFAULT_RESULT_CODES.failureMessage,
+  }
+}
+
+export function applyPublishReceiptToState(endpoint: Endpoint, receipt: PublishResult): Endpoint {
+  if (!receipt.ok || receipt.blocked) return endpoint
+  const cloned: Endpoint = JSON.parse(JSON.stringify(endpoint))
+  cloned.published = true
+  cloned.publishedRevisionId = receipt.publishedRevisionId || receipt.revisionId || cloned.testedRevisionId || null
+  if (receipt.publishedAt) cloned.publishedAt = receipt.publishedAt
+  if (receipt.callUrl) cloned.callUrl = receipt.callUrl
+  if (receipt.publishedContract) {
+    cloned.publishedContract = JSON.parse(JSON.stringify(receipt.publishedContract))
+  }
+  return cloned
+}
+
+export type PublishReceiptKind =
+  | { type: 'success'; receipt: PublishResult }
+  | { type: 'conflict'; code: string; message: string; expectedRevisionId?: string; currentRevisionId?: string }
+  | { type: 'blocked'; message: string; reasons: string[] }
+  | { type: 'unconfirmed'; reason: string }
+
+export function classifyPublishReceipt(
+  receipt: Partial<PublishResult> & { ok?: boolean; blocked?: boolean },
+  expectedTargetRevisionId?: string,
+): PublishReceiptKind {
+  if (receipt.code === 'PUBLISH_REVISION_CONFLICT') {
+    return {
+      type: 'conflict',
+      code: receipt.code,
+      message: receipt.message || '接口草稿已变化，本次未发布。请重新加载并确认测试版本。',
+      expectedRevisionId: receipt.expectedRevisionId,
+      currentRevisionId: receipt.currentRevisionId,
+    }
+  }
+
+  if (receipt.blocked || (receipt.blockReasons && receipt.blockReasons.length > 0)) {
+    const reasons = receipt.blockReasons?.map(r => r.message).filter(Boolean) ?? []
+    return {
+      type: 'blocked',
+      message: receipt.message || '发布被拦截',
+      reasons: reasons.length ? reasons : [receipt.message || '发布被拦截'],
+    }
+  }
+
+  if (receipt.ok === true && !receipt.blocked) {
+    const pubRev = receipt.publishedRevisionId
+    const contract = receipt.publishedContract
+    const contractRev = contract?.revisionId
+    const callUrl = receipt.callUrl
+    const hasContract = !!contract && typeof contract === 'object'
+      && typeof contractRev === 'string' && contractRev.trim().length > 0
+      && (contract.method === 'GET' || contract.method === 'POST')
+      && typeof contract.path === 'string' && contract.path.trim().length > 0
+      && Array.isArray(contract.params)
+      && contract.params.every(p => p !== null && typeof p === 'object' && !Array.isArray(p) && typeof (p as any).name === 'string')
+    const hasCallUrl = typeof callUrl === 'string' && callUrl.trim().length > 0
+    const hasPubRev = typeof pubRev === 'string' && pubRev.trim().length > 0
+
+    if (hasContract && hasCallUrl && hasPubRev) {
+      if (!expectedTargetRevisionId || (pubRev === expectedTargetRevisionId && contractRev === expectedTargetRevisionId)) {
+        return { type: 'success', receipt: receipt as PublishResult }
+      }
+    }
+  }
+
+  return {
+    type: 'unconfirmed',
+    reason: receipt.message || '发布回执未包含有效快照或与目标修订不一致，线上结果暂未确认',
+  }
+}
+
+export interface DraftReconcileResult {
+  hasExternalDraftChange: boolean
+  conflictMessage?: string
+  newSavedStamp: string
+  newSavedExecutionStamp: string
+}
+
+export function reconcileDraftBaseline(
+  currentEndpoint: Endpoint,
+  freshEndpoint: Endpoint,
+  currentSavedStamp: string,
+  currentSavedExecutionStamp: string,
+): DraftReconcileResult {
+  const freshConfig = configOf(freshEndpoint)
+  const freshStamp = endpointStamp(freshConfig)
+  const freshExecution = executionStamp(freshConfig)
+
+  if (freshEndpoint.revisionId !== currentEndpoint.revisionId) {
+    return {
+      hasExternalDraftChange: true,
+      conflictMessage: `检测到服务端草稿已由其他操作更新（修订：${shortId(freshEndpoint.revisionId)}）。本地输入已保留为未保存修改，请重新加载确认，禁止直接发布。`,
+      newSavedStamp: freshStamp,
+      newSavedExecutionStamp: freshExecution,
+    }
+  }
+
+  return {
+    hasExternalDraftChange: false,
+    newSavedStamp: currentSavedStamp,
+    newSavedExecutionStamp: currentSavedExecutionStamp,
+  }
+}
+
+export interface OnlineSyncEvaluation {
+  syncWarning: string
+  notice?: string
+  isTargetConfirmedOnline: boolean
+}
+
+export function evaluateOnlineSyncStatus(options: {
+  targetRevisionId: string
+  freshEndpoint: Endpoint
+  isUnconfirmedQuery?: boolean
+}): OnlineSyncEvaluation {
+  const { targetRevisionId, freshEndpoint, isUnconfirmedQuery } = options
+
+  if (!freshEndpoint.published || !freshEndpoint.publishedContract) {
+    return {
+      syncWarning: isUnconfirmedQuery
+        ? `线上接口当前为下线状态，未检测到目标修订 ${shortId(targetRevisionId)} 上线。请核对后决定下一步。`
+        : `注意：线上接口当前已下线，本次已成功发布 ${shortId(targetRevisionId)}。`,
+      isTargetConfirmedOnline: false,
+    }
+  }
+
+  const runningRevisionId = freshEndpoint.publishedContract.revisionId || freshEndpoint.publishedRevisionId
+
+  if (runningRevisionId === targetRevisionId) {
+    return {
+      syncWarning: '',
+      notice: isUnconfirmedQuery ? `已确认目标修订 ${shortId(targetRevisionId)} 当前已上线` : undefined,
+      isTargetConfirmedOnline: true,
+    }
+  }
+
+  return {
+    syncWarning: isUnconfirmedQuery
+      ? `线上当前运行修订为 ${shortId(runningRevisionId || '')}，与待确认目标 ${shortId(targetRevisionId)} 不一致。请核对后决定下一步。`
+      : `注意：线上版本已随后变更（当前运行：${shortId(runningRevisionId)}），本次已成功发布 ${shortId(targetRevisionId)}。`,
+    isTargetConfirmedOnline: false,
+  }
+}
+
+export interface PublishReceiptRecord {
+  targetRevisionId: string
+  publishedAt?: string
+  callUrl?: string
+  publishedContract?: PublishedContract | null
+  requestId?: string
+  message: string
+}
+
+export interface PublishCoordinatorOptions {
+  getApp: () => { id: string; code: string } | null
+  getEndpoint: () => Endpoint | null
+  setEndpoint: (ep: Endpoint) => void
+  getForm: () => EndpointInput
+  getSavedStamp: () => string
+  setSavedStamp: (stamp: string) => void
+  getSavedExecutionStamp: () => string
+  setSavedExecutionStamp: (stamp: string) => void
+  isDirty: () => boolean
+  isTestedSaved: () => boolean
+  getSession: () => number
+  setBusy: (busy: '' | 'save' | 'test' | 'save-test' | 'publish' | 'rollback' | 'delete') => void
+  getBusy: () => string
+  setRefreshBusy: (busy: boolean) => void
+  getRefreshBusy: () => boolean
+  setPublishedContract: (contract: PublishedContract | null) => void
+  setPublishedAddress: (address: string) => void
+  setNotice: (msg: string) => void
+  setErrors: (errs: string[]) => void
+  setErrorModalOpen: (open: boolean) => void
+  setConflict: (conflict: boolean, type?: 'save' | 'publish') => void
+  setPublishSyncWarning: (msg: string) => void
+  setPublishUnconfirmed: (unconfirmed: boolean, targetRevisionId?: string) => void
+  setLastRequestId?: (id: string) => void
+  syncPublished?: (ep: Endpoint) => void
+  api: {
+    publishEndpoint: (appId: string, endpointId: string, expectedRevisionId: string) => Promise<PublishResult>
+    getEndpoint: (appId: string, endpointId: string) => Promise<Endpoint>
+  }
+}
+
+export class PublishCoordinator {
+  private operationSeq = 0
+  lastSuccessReceipt: PublishReceiptRecord | null = null
+  unconfirmedTargetRevisionId = ''
+
+  constructor(private options: PublishCoordinatorOptions) {}
+
+  resetSession(): void {
+    this.lastSuccessReceipt = null
+    this.unconfirmedTargetRevisionId = ''
+    this.options.setRefreshBusy(false)
+  }
+
+  private isStale(capturedSession: number, capturedSeq: number, capturedEndpointId: string): boolean {
+    return (
+      capturedSession !== this.options.getSession() ||
+      capturedSeq !== this.operationSeq ||
+      this.options.getEndpoint()?.id !== capturedEndpointId
+    )
+  }
+
+  async publish(): Promise<boolean> {
+    const ep = this.options.getEndpoint()
+    const app = this.options.getApp()
+    if (!ep || !app) return false
+    if (this.options.getBusy() || this.options.getRefreshBusy()) return false
+    if (this.options.isDirty()) return false
+
+    const targetRevisionId = ep.testedRevisionId || ep.revisionId
+    if (!targetRevisionId || !this.options.isTestedSaved() || ep.testedRevisionId !== ep.revisionId) {
+      this.options.setErrors(['当前草稿尚未通过测试或已变更，请在工作台测试通过后再发布。'])
+      this.options.setErrorModalOpen(true)
+      return false
+    }
+
+    const capturedSession = this.options.getSession()
+    const capturedEndpointId = ep.id
+    const targetAppId = app.id
+    const capturedSeq = ++this.operationSeq
+
+    this.options.setBusy('publish')
+    this.options.setErrors([])
+    this.options.setNotice('')
+    this.options.setPublishSyncWarning('')
+    this.options.setPublishUnconfirmed(false, '')
+
+    let published: PublishResult
+    try {
+      published = await this.options.api.publishEndpoint(targetAppId, capturedEndpointId, targetRevisionId)
+    } catch (e: any) {
+      if (this.isStale(capturedSession, capturedSeq, capturedEndpointId)) return false
+
+      if (e instanceof ApiError || (e && typeof e === 'object' && 'status' in e)) {
+        const status = e.status
+        const code = e.code
+        if (code === 'PUBLISH_REVISION_CONFLICT' || status === 409) {
+          this.options.setConflict(true, 'publish')
+          this.options.setErrors([e.message || '接口草稿已变化，本次未发布。请重新加载并确认测试版本。'])
+          this.options.setErrorModalOpen(true)
+        } else if (status === 400) {
+          this.options.setErrors([e.message || '发布请求无效'])
+          this.options.setErrorModalOpen(true)
+        } else {
+          this.unconfirmedTargetRevisionId = targetRevisionId
+          this.options.setPublishUnconfirmed(true, targetRevisionId)
+          this.options.setPublishSyncWarning(`发布结果暂未确认（HTTP ${status}）：${e.message || '未知错误'}。请点击「重新查询状态」核对线上版本，请勿重复发布。`)
+        }
+      } else {
+        this.unconfirmedTargetRevisionId = targetRevisionId
+        this.options.setPublishUnconfirmed(true, targetRevisionId)
+        const msg = e instanceof Error ? e.message : '网络异常或超时'
+        this.options.setPublishSyncWarning(`网络异常或超时，发布结果暂未确认：${msg}。请点击「重新查询状态」核对线上版本，请勿重复发布。`)
+      }
+      this.options.setBusy('')
+      return false
+    }
+
+    if (this.isStale(capturedSession, capturedSeq, capturedEndpointId)) return false
+    if (published.requestId && this.options.setLastRequestId) {
+      this.options.setLastRequestId(published.requestId)
+    }
+
+    const classification = classifyPublishReceipt(published, targetRevisionId)
+    if (classification.type === 'conflict') {
+      this.options.setConflict(true, 'publish')
+      this.options.setErrors([classification.message])
+      this.options.setErrorModalOpen(true)
+      this.options.setBusy('')
+      return false
+    }
+
+    if (classification.type === 'blocked') {
+      this.options.setErrors(classification.reasons)
+      this.options.setErrorModalOpen(true)
+      this.options.setBusy('')
+      return false
+    }
+
+    if (classification.type === 'unconfirmed') {
+      this.unconfirmedTargetRevisionId = targetRevisionId
+      this.options.setPublishUnconfirmed(true, targetRevisionId)
+      this.options.setPublishSyncWarning('服务端返回无法识别的回执，发布结果暂未确认。请点击「重新查询状态」核对线上版本，请勿重复发布。')
+      this.options.setBusy('')
+      return false
+    }
+
+    // 1. Success receipt immediately in effect
+    this.lastSuccessReceipt = {
+      targetRevisionId,
+      publishedAt: published.publishedAt,
+      callUrl: published.callUrl,
+      publishedContract: published.publishedContract,
+      requestId: published.requestId,
+      message: published.message || '发布成功',
+    }
+    const receiptAppliedEndpoint = applyPublishReceiptToState(this.options.getEndpoint()!, published)
+    this.options.setEndpoint(receiptAppliedEndpoint)
+
+    if (this.options.syncPublished) {
+      this.options.syncPublished(receiptAppliedEndpoint)
+    } else {
+      const contract = publishedSnapshot(receiptAppliedEndpoint)
+      this.options.setPublishedContract(contract)
+      if (contract) {
+        this.options.setPublishedAddress(formatCallAddress(receiptAppliedEndpoint.callUrl ?? null, app.code, contract.path, contract.method))
+      } else {
+        this.options.setPublishedAddress('')
+      }
+    }
+
+    this.options.setNotice(this.options.isDirty() ? '已发布测试通过的草稿，后续修改仍未保存。' : '发布成功')
+
+    // 2. Refresh endpoint details via GET independently
+    try {
+      const fresh = await this.options.api.getEndpoint(targetAppId, capturedEndpointId)
+      if (this.isStale(capturedSession, capturedSeq, capturedEndpointId)) return true
+
+      // Reconcile draft baseline
+      const draftReconcile = reconcileDraftBaseline(
+        this.options.getEndpoint()!,
+        fresh,
+        this.options.getSavedStamp(),
+        this.options.getSavedExecutionStamp(),
+      )
+
+      this.options.setSavedStamp(draftReconcile.newSavedStamp)
+      this.options.setSavedExecutionStamp(draftReconcile.newSavedExecutionStamp)
+
+      if (draftReconcile.hasExternalDraftChange) {
+        this.options.setConflict(true, 'publish')
+        this.options.setErrors([draftReconcile.conflictMessage!])
+        this.options.setErrorModalOpen(true)
+      }
+
+      // Update endpoint
+      this.options.setEndpoint(fresh)
+
+      if (this.options.syncPublished) {
+        this.options.syncPublished(fresh)
+      } else {
+        // Online snapshot and address based solely on fresh
+        const freshContract = publishedSnapshot(fresh)
+        this.options.setPublishedContract(freshContract)
+        if (freshContract && fresh.published) {
+          this.options.setPublishedAddress(formatCallAddress(fresh.callUrl ?? null, app.code, freshContract.path, freshContract.method))
+        } else {
+          this.options.setPublishedAddress('')
+        }
+      }
+
+      // Sync warning based on fresh
+      const syncEval = evaluateOnlineSyncStatus({ targetRevisionId, freshEndpoint: fresh })
+      this.options.setPublishSyncWarning(syncEval.syncWarning)
+    } catch (refreshErr: any) {
+      if (this.isStale(capturedSession, capturedSeq, capturedEndpointId)) return true
+      const msg = refreshErr instanceof Error ? refreshErr.message : '查询失败'
+      this.options.setPublishSyncWarning(`发布已成功（快照及调用地址已生效），但最新详情状态刷新失败：${msg}。`)
+    } finally {
+      if (!this.isStale(capturedSession, capturedSeq, capturedEndpointId)) {
+        this.options.setBusy('')
+      }
+    }
+
+    return true
+  }
+
+  async refreshOnlineState(): Promise<void> {
+    const ep = this.options.getEndpoint()
+    const app = this.options.getApp()
+    if (!ep || !app) return
+    if (this.options.getBusy() || this.options.getRefreshBusy()) return
+
+    const capturedSession = this.options.getSession()
+    const capturedEndpointId = ep.id
+    const targetAppId = app.id
+    const capturedSeq = ++this.operationSeq
+    const unconfirmedTarget = this.unconfirmedTargetRevisionId
+
+    this.options.setRefreshBusy(true)
+
+    try {
+      const fresh = await this.options.api.getEndpoint(targetAppId, capturedEndpointId)
+      if (this.isStale(capturedSession, capturedSeq, capturedEndpointId)) return
+
+      const prevPublishedRev = this.options.getEndpoint()?.publishedRevisionId
+
+      const draftReconcile = reconcileDraftBaseline(
+        this.options.getEndpoint()!,
+        fresh,
+        this.options.getSavedStamp(),
+        this.options.getSavedExecutionStamp(),
+      )
+
+      this.options.setSavedStamp(draftReconcile.newSavedStamp)
+      this.options.setSavedExecutionStamp(draftReconcile.newSavedExecutionStamp)
+
+      if (draftReconcile.hasExternalDraftChange) {
+        this.options.setConflict(true, 'publish')
+        this.options.setErrors([draftReconcile.conflictMessage!])
+        this.options.setErrorModalOpen(true)
+      }
+
+      this.options.setEndpoint(fresh)
+
+      if (this.options.syncPublished) {
+        this.options.syncPublished(fresh)
+      } else {
+        const freshContract = publishedSnapshot(fresh)
+        this.options.setPublishedContract(freshContract)
+        if (freshContract && fresh.published) {
+          this.options.setPublishedAddress(formatCallAddress(fresh.callUrl ?? null, app.code, freshContract.path, freshContract.method))
+        } else {
+          this.options.setPublishedAddress('')
+        }
+      }
+
+      if (unconfirmedTarget) {
+        const syncEval = evaluateOnlineSyncStatus({
+          targetRevisionId: unconfirmedTarget,
+          freshEndpoint: fresh,
+          isUnconfirmedQuery: true,
+        })
+        this.options.setPublishUnconfirmed(false, '')
+        this.unconfirmedTargetRevisionId = ''
+        if (syncEval.isTargetConfirmedOnline) {
+          this.options.setPublishSyncWarning('')
+          if (syncEval.notice) this.options.setNotice(syncEval.notice)
+        } else {
+          this.options.setPublishSyncWarning(syncEval.syncWarning)
+        }
+      } else if (this.lastSuccessReceipt) {
+        const syncEval = evaluateOnlineSyncStatus({
+          targetRevisionId: this.lastSuccessReceipt.targetRevisionId,
+          freshEndpoint: fresh,
+        })
+        this.options.setPublishSyncWarning(syncEval.syncWarning)
+      } else {
+        this.options.setPublishSyncWarning('')
+        if (prevPublishedRev && fresh.publishedRevisionId && prevPublishedRev !== fresh.publishedRevisionId) {
+          this.options.setNotice(`最新线上状态已更新：当前运行修订为 ${shortId(fresh.publishedRevisionId)}`)
+        } else {
+          this.options.setNotice('最新线上状态已更新')
+        }
+      }
+    } catch (e: any) {
+      if (this.isStale(capturedSession, capturedSeq, capturedEndpointId)) return
+      const msg = e instanceof Error ? e.message : '查询失败'
+      if (this.lastSuccessReceipt) {
+        this.options.setPublishSyncWarning(`发布已成功（快照及调用地址已生效），但重新查询状态失败：${msg}。`)
+      } else {
+        this.options.setPublishSyncWarning(`查询状态失败：${msg}。`)
+      }
+    } finally {
+      if (!this.isStale(capturedSession, capturedSeq, capturedEndpointId)) {
+        this.options.setRefreshBusy(false)
+      }
+    }
+  }
 }

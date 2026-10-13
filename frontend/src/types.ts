@@ -334,12 +334,18 @@ export interface PublishResult {
   ok: boolean
   blocked: boolean
   message: string
+  code?: string
+  field?: string
+  expectedRevisionId?: string
+  currentRevisionId?: string
   /** 发布成功时后端返回的正式调用地址，如 POST http://127.0.0.1:18080/api/open/... */
   callUrl?: string
   method?: string
   path?: string
   revisionId?: string
   publishedRevisionId?: string
+  publishedAt?: string
+  publishedContract?: PublishedContract | null
   releaseId?: string
   blockReasons: PublishBlockReason[]
   requestId?: string

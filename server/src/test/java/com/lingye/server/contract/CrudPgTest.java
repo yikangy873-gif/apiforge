@@ -136,6 +136,9 @@ class CrudPgTest {
     private JsonNode call(String method, String path, Object body) throws Exception { return call(method, path, body, 200); }
 
     private JsonNode call(String method, String path, Object body, int status) throws Exception {
+        if ("POST".equals(method) && path.endsWith("/publish") && body instanceof Map<?, ?> map && map.isEmpty()) {
+            body = Map.of("expectedRevisionId", call("GET", path.substring(0, path.length() - 8), null, 200).path("revisionId").asString());
+        }
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(15));
         if (body == null) request.method(method, HttpRequest.BodyPublishers.noBody());
         else request.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)));
