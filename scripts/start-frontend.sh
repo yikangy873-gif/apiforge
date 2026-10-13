@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 启动前端开发服务器（vite --host 127.0.0.1，端口 5173，/api 代理到 18080）。
+# 启动前端开发服务器（Vite 配置默认监听 0.0.0.0，端口 5173，/api 代理到 18080）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

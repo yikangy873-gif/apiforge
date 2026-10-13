@@ -1562,7 +1562,7 @@ onBeforeUnmount(() => {
                 <th style="width: 180px">状态标识</th>
                 <th style="width: 220px">请求定义</th>
                 <th>SQL 摘要</th>
-                <th style="width: 130px; text-align: right">操作</th>
+                <th style="width: 140px; text-align: right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -1580,17 +1580,17 @@ onBeforeUnmount(() => {
                 <td>
                   <code class="sql-preview-snippet" :title="r.sqlPreview || undefined">{{ r.sqlPreview || '（无预览）' }}</code>
                 </td>
-                <td style="text-align: right">
+                <td class="action-cell">
                   <span v-if="r.currentDraft" class="current-draft-label">当前草稿</span>
                   <button
                     v-else
                     type="button"
-                    class="btn line btn-xs"
+                    class="btn-rollback"
                     :disabled="!!busy"
                     @click="rollback(r.revisionId)"
                     title="将此版本复制为未测试的新草稿"
                   >
-                    <RotateCcw :size="11" /> 回退为新草稿
+                    <RotateCcw :size="12" /> 回退为新草稿
                   </button>
                 </td>
               </tr>
@@ -2565,6 +2565,17 @@ onBeforeUnmount(() => {
 
 .pane-header-actions {
   display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pane-header-actions .btn-sm,
+.pane-header-actions .btn {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  line-height: normal;
+  display: inline-flex;
+  align-items: center;
   gap: 4px;
 }
 
@@ -3403,9 +3414,51 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
+.action-cell {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.btn-rollback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #0052d9;
+  background: #f0f6ff;
+  border: 1px solid #cce0ff;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: normal;
+  transition: all 0.15s ease;
+}
+
+.btn-rollback:hover:not(:disabled) {
+  background: #0052d9;
+  color: #ffffff;
+  border-color: #0052d9;
+  box-shadow: 0 1px 4px rgba(0, 82, 217, 0.2);
+}
+
+.btn-rollback:active:not(:disabled) {
+  background: #003cab;
+  border-color: #003cab;
+}
+
+.btn-rollback:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .current-draft-label {
-  font-size: 11px;
+  font-size: 11.5px;
   color: #94a3b8;
+  display: inline-block;
+  padding: 3px 6px;
 }
 
 /* Docs View */
@@ -4218,8 +4271,7 @@ onBeforeUnmount(() => {
 .btn-update-params {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-weight: 500;
+  gap: 4px;
   transition: all 0.2s ease;
 }
 
@@ -4232,13 +4284,13 @@ onBeforeUnmount(() => {
 
 .param-count-badge {
   display: inline-block;
-  padding: 0 5px;
-  border-radius: 10px;
+  padding: 0 4px;
+  border-radius: 8px;
   background: #dbeafe;
   color: #1e40af;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  line-height: 15px;
+  line-height: 14px;
 }
 
 .auto-sync-toggle {
@@ -4249,11 +4301,13 @@ onBeforeUnmount(() => {
   color: #64748b;
   cursor: pointer;
   user-select: none;
-  padding: 2px 4px;
+  padding: 3px 6px;
+  line-height: normal;
 }
 
 .auto-sync-toggle input[type="checkbox"] {
   cursor: pointer;
+  margin: 0;
 }
 
 .auto-sync-toggle:hover {
@@ -4269,12 +4323,10 @@ onBeforeUnmount(() => {
   to { transform: rotate(360deg); }
 }
 
-
 .btn-check-sql {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-weight: 500;
+  gap: 4px;
 }
 
 .analysis-pill-btn {
