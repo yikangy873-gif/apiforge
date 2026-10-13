@@ -1,3 +1,4 @@
+import { format as formatSqlString } from 'sql-formatter'
 export type TextEdit = { text: string; start: number; end: number }
 
 export class EditorHistory {
@@ -156,4 +157,60 @@ export function statementStartLine(text: string, statementIndex: number): number
     }
   }
   return 1
+}
+
+export function formatJson(text: string): { formatted: string; changed: boolean; error?: string } {
+  const trimmed = text.trim()
+  if (!trimmed) return { formatted: '', changed: text !== '' }
+  try {
+    const parsed = JSON.parse(trimmed)
+    const formatted = JSON.stringify(parsed, null, 2)
+    return { formatted, changed: formatted !== text }
+  } catch (err) {
+    return {
+      formatted: text,
+      changed: false,
+      error: err instanceof Error ? err.message : 'JSON 格式错误，无法解析'
+    }
+  }
+}
+
+export function minifyJson(text: string): { formatted: string; changed: boolean; error?: string } {
+  const trimmed = text.trim()
+  if (!trimmed) return { formatted: '', changed: text !== '' }
+  try {
+    const parsed = JSON.parse(trimmed)
+    const formatted = JSON.stringify(parsed)
+    return { formatted, changed: formatted !== text }
+  } catch (err) {
+    return {
+      formatted: text,
+      changed: false,
+      error: err instanceof Error ? err.message : 'JSON 格式错误，无法解析'
+    }
+  }
+}
+
+export const compactJson = minifyJson
+
+export function formatSql(text: string): { formatted: string; changed: boolean; error?: string } {
+  const trimmed = text.trim()
+  if (!trimmed) return { formatted: '', changed: text !== '' }
+  try {
+    let formatted = formatSqlString(trimmed, {
+      language: 'postgresql',
+      tabWidth: 2,
+      keywordCase: 'upper',
+      linesBetweenQueries: 2,
+    })
+    formatted = formatted.replace(/([=><!]+):([a-zA-Z_]\w*)/g, '$1 :$2')
+    return { formatted, changed: formatted !== text }
+  } catch {
+    const fallback = tidySqlWhitespace(text)
+    return {
+      formatted: fallback,
+      changed: fallback !== text,
+      error: 'SQL 存在语法异常，已降级整理空白'
+    }
+  }
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { editIndent, EditorHistory, sqlParameterAt, findMatches, insertIndentedLine, lineSelection, tidySqlWhitespace, type TextEdit } from '../editorText'
+import { editIndent, EditorHistory, sqlParameterAt, findMatches, insertIndentedLine, lineSelection, tidySqlWhitespace, formatJson, minifyJson, formatSql, type TextEdit } from '../editorText'
 
 const props = withDefaults(defineProps<{
   modelValue: string
@@ -145,7 +145,67 @@ function beforeInput(event: InputEvent) {
     undo(event.inputType === 'historyRedo')
   } else history.record(snapshot())
 }
+function formatSqlAction() {
+  if (props.readonly) return
+  const value = snapshot()
+  const { formatted, changed, error } = formatSql(value.text)
+  if (error) {
+    status.value = error
+    if (changed) {
+      commit({ text: formatted, start: Math.min(value.start, formatted.length), end: Math.min(value.end, formatted.length) })
+    }
+    return
+  }
+  if (!changed) {
+    status.value = 'SQL 格式已规范'
+    return
+  }
+  commit({ text: formatted, start: Math.min(value.start, formatted.length), end: Math.min(value.end, formatted.length) })
+  status.value = '已格式化 SQL，可撤销 (⌘Z)'
+}
+
+function formatJsonAction() {
+  if (props.readonly) return
+  const value = snapshot()
+  const { formatted, changed, error } = formatJson(value.text)
+  if (error) {
+    status.value = `格式化失败：${error}`
+    return
+  }
+  if (!changed) {
+    status.value = 'JSON 格式已整齐'
+    return
+  }
+  commit({ text: formatted, start: Math.min(value.start, formatted.length), end: Math.min(value.end, formatted.length) })
+  status.value = '已格式化 JSON，可撤销 (⌘Z)'
+}
+
+function compactJsonAction() {
+  if (props.readonly) return
+  const value = snapshot()
+  const { formatted, changed, error } = minifyJson(value.text)
+  if (error) {
+    status.value = `压缩失败：${error}`
+    return
+  }
+  if (!changed) {
+    status.value = 'JSON 已经是单行紧凑格式'
+    return
+  }
+  commit({ text: formatted, start: Math.min(value.start, formatted.length), end: Math.min(value.end, formatted.length) })
+  status.value = '已压缩 JSON，可撤销 (⌘Z)'
+}
+
 function format() {
+  if (props.readonly) return
+  if (props.language === 'json') {
+    formatJsonAction()
+    return
+  }
+  formatSqlAction()
+}
+
+function formatWhitespace() {
   if (props.readonly) return
   const value = snapshot()
   const text = tidySqlWhitespace(value.text)
@@ -179,6 +239,12 @@ function keydown(event: KeyboardEvent) {
   const modifier = event.metaKey || event.ctrlKey
   if (modifier && event.key.toLowerCase() === 'f') { event.preventDefault(); void openFind(); return }
   if (modifier && event.key.toLowerCase() === 'g') { event.preventDefault(); lineInput.value?.focus(); lineInput.value?.select(); return }
+  if (event.shiftKey && event.altKey && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    if (props.language === 'json') formatJsonAction()
+    else formatSqlAction()
+    return
+  }
   if (modifier && (event.key.toLowerCase() === 'z' || event.key.toLowerCase() === 'y')) {
     event.preventDefault(); undo(event.shiftKey || event.key.toLowerCase() === 'y'); return
   }
@@ -192,7 +258,7 @@ function keydown(event: KeyboardEvent) {
   if (event.key === 'Tab') { event.preventDefault(); commit(editIndent(value.text, value.start, value.end, event.shiftKey)) }
   if (event.key === 'Enter') { event.preventDefault(); commit(insertIndentedLine(value.text, value.start, value.end)) }
 }
-defineExpose({ format, focus, jumpToLine, toggleFullscreen })
+defineExpose({ format, formatSql: formatSqlAction, formatJson: formatJsonAction, compactJson: compactJsonAction, focus, jumpToLine, toggleFullscreen })
 </script>
 
 <template>
@@ -201,7 +267,40 @@ defineExpose({ format, focus, jumpToLine, toggleFullscreen })
       <span class="language-label">{{ language === 'sql' ? 'SQL' : 'JSON' }}</span>
       <span class="editor-position">{{ cursorLine }}:{{ cursorColumn }}</span>
       <span class="editor-toolbar-spacer"></span>
-      <button v-if="!readonly && language === 'sql'" type="button" title="仅整理空白，保留字面量与注释" @click="format">整理空白</button>
+      <button
+        v-if="!readonly && language === 'sql'"
+        type="button"
+        class="btn-format"
+        title="格式化 SQL 语句（规范关键字与换行，Shift+Alt+F）"
+        @click="formatSqlAction"
+      >
+        格式化 SQL
+      </button>
+      <button
+        v-if="!readonly && language === 'sql'"
+        type="button"
+        title="仅整理空白，保留字面量与换行"
+        @click="formatWhitespace"
+      >
+        整理空白
+      </button>
+      <button
+        v-if="!readonly && language === 'json'"
+        type="button"
+        class="btn-format"
+        title="格式化 JSON（按 2 空格缩进排版，Shift+Alt+F）"
+        @click="formatJsonAction"
+      >
+        格式化 JSON
+      </button>
+      <button
+        v-if="!readonly && language === 'json'"
+        type="button"
+        title="压缩 JSON（单行紧凑排版）"
+        @click="compactJsonAction"
+      >
+        压缩
+      </button>
       <button type="button" title="查找（⌘/Ctrl F）" :aria-expanded="findOpen" @click="openFind">查找</button>
       <label class="jump-control">行 <input ref="lineInput" v-model.number="jumpLine" type="number" min="1" :max="lineCount" aria-label="跳转行号" @keydown.enter.prevent="jumpToLine(jumpLine)"></label>
       <button type="button" aria-label="跳转到行" @click="jumpToLine(jumpLine)">跳转</button>
@@ -244,11 +343,11 @@ defineExpose({ format, focus, jumpToLine, toggleFullscreen })
 .code-find > span { min-width: 55px; color: #9fb0c6; }
 .code-body { display: flex; min-height: 0; flex: 1; overflow: hidden; }
 .code-gutter { flex: 0 0 43px; padding-top: 13px; overflow: hidden; text-align: right; background: #ffffff03; color: #7d8a9c; }
-.code-gutter span { display: block; padding-right: 12px; font: 12px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.code-gutter span { display: block; padding-right: 12px; font: 12px/20px ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .code-gutter .error { color: #ff9299; background: #ff5b6725; box-shadow: inset 3px 0 #ed7279; }
 .code-gutter .warning { color: #edc276; background: #edc27618; box-shadow: inset 3px 0 #edc276; }
 .code-surface { flex: 1; position: relative; min-width: 0; overflow: hidden; }
-.code-highlight, textarea { box-sizing: border-box; margin: 0; padding: 13px 12px; border: 0; border-radius: 0; font: 12px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0; tab-size: 2; white-space: pre; text-align: left; }
+.code-highlight, textarea { box-sizing: border-box; margin: 0; padding: 13px 12px; border: 0; border-radius: 0; font: 12px/20px ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace; letter-spacing: 0; tab-size: 2; white-space: pre; text-align: left; }
 .code-highlight { position: absolute; top: 0; left: 0; min-width: 100%; pointer-events: none; }
 .code-highlight code { font: inherit; }
 .diagnostic-overlay { position: absolute; inset: 0; pointer-events: none; }
@@ -258,8 +357,12 @@ defineExpose({ format, focus, jumpToLine, toggleFullscreen })
 textarea { display: block; position: relative; width: 100%; height: 100%; resize: none; background: transparent; color: transparent; -webkit-text-fill-color: transparent; caret-color: #fff; outline: 0; overflow: auto; }
 textarea::placeholder { color: #8090a5; -webkit-text-fill-color: #8090a5; }
 textarea::selection { background: #498fff55; }
-.code-status { display: flex; flex: 0 0 auto; justify-content: space-between; gap: 12px; padding: 4px 11px; color: #8292a6; font-size: 10px; border-top: 1px solid #ffffff0d; }
+.code-status { display: flex; flex: 0 0 auto; justify-content: space-between; gap: 12px; padding: 4px 11px; color: #8292a6; font-size: 11px; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; border-top: 1px solid #ffffff0d; }
 .code-editor:focus-within { border-color: #387ffc; box-shadow: 0 0 0 2px #1677ff15; }
+.code-toolbar .btn-format { color: #63adff; font-weight: 550; }
+.code-toolbar .btn-format:hover { background: #387ffc26; color: #8ac0ff; }
+.json .code-toolbar .btn-format { color: #0052d9; font-weight: 550; }
+.json .code-toolbar .btn-format:hover { background: #e7eef8; color: #0043b3; }
 .keyword { color: #63adff; font-weight: 600; }
 .param { color: #d9e8fb; }
 .string, .number { color: #e7bd83; }

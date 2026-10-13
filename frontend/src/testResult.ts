@@ -15,6 +15,13 @@ export function statementStatusLabel(status: StatementRunStatus): string {
   return '未执行'
 }
 
+export function transactionStatusLabel(status: string | undefined): string {
+  if (status === 'rolled_back') return '已回滚'
+  if (status === 'committed') return '已提交'
+  if (status === 'active') return '执行中'
+  return status || '未知'
+}
+
 type FailureBannerInput = Pick<RealScriptTest, 'outcome' | 'statements'>
 
 /**

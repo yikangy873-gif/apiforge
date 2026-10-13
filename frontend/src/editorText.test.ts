@@ -81,3 +81,43 @@ it('nested block comments do not create navigation targets or change protected t
   expect(statementStartLine(sql, 2)).toBe(2)
   expect(tidySqlWhitespace(sql)).toBe(sql)
 })
+
+import { formatJson, minifyJson, compactJson, formatSql } from './editorText'
+
+describe('formatJson and formatSql', () => {
+  it('formats unformatted JSON with 2 space indentation', () => {
+    const raw = '{"staff_id":"6","staff_name":"周八","active":true}'
+    const result = formatJson(raw)
+    expect(result.error).toBeUndefined()
+    expect(result.changed).toBe(true)
+    expect(result.formatted).toBe('{\n  "staff_id": "6",\n  "staff_name": "周八",\n  "active": true\n}')
+  })
+
+  it('handles invalid JSON gracefully without throwing', () => {
+    const raw = '{"staff_id": '
+    const result = formatJson(raw)
+    expect(result.error).toBeDefined()
+    expect(result.changed).toBe(false)
+    expect(result.formatted).toBe(raw)
+  })
+
+  it('minifies formatted JSON into a single compact line', () => {
+    const pretty = '{\n  "staff_id": 6,\n  "staff_name": "周八"\n}'
+    const result = minifyJson(pretty)
+    expect(result.error).toBeUndefined()
+    expect(result.changed).toBe(true)
+    expect(result.formatted).toBe('{"staff_id":6,"staff_name":"周八"}')
+    expect(compactJson(pretty).formatted).toBe('{"staff_id":6,"staff_name":"周八"}')
+  })
+
+  it('formats SQL with uppercase keywords and indentation', () => {
+    const raw = 'select id, name from staff where id = :staffId;'
+    const result = formatSql(raw)
+    expect(result.error).toBeUndefined()
+    expect(result.changed).toBe(true)
+    expect(result.formatted).toContain('SELECT')
+    expect(result.formatted).toContain('FROM')
+    expect(result.formatted).toContain('WHERE')
+    expect(result.formatted).toContain(':staffId')
+  })
+})

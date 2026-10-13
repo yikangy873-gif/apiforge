@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   shouldShowTestFailureBanner,
   shouldShowTestRollbackHint,
+  transactionStatusLabel,
 } from './testResult'
 
 describe('测试结果失败红条', () => {
@@ -67,5 +68,15 @@ describe('测试结果失败红条', () => {
         rolledBack: true,
       }),
     ).toBe(false)
+  })
+})
+
+describe('事务状态文案转换', () => {
+  it('正确将后端事务状态代码转为中文标签', () => {
+    expect(transactionStatusLabel('rolled_back')).toBe('已回滚')
+    expect(transactionStatusLabel('committed')).toBe('已提交')
+    expect(transactionStatusLabel('active')).toBe('执行中')
+    expect(transactionStatusLabel(undefined)).toBe('未知')
+    expect(transactionStatusLabel('custom')).toBe('custom')
   })
 })
