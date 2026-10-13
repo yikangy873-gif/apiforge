@@ -1142,7 +1142,7 @@ onBeforeUnmount(() => {
                   <BookOpen :size="12" /> SQL 规范
                 </button>
                 <button type="button" class="btn ghost btn-sm" @click="limitsOpen = true" title="配置超时、返回行数、写入限制">
-                  <Sliders :size="12" /> 执行限制
+                  <Sliders :size="12" /> 执行限制 · 返回 ≤ {{ form.maxReturnRows }} 行
                 </button>
               </div>
             </div>
@@ -1753,6 +1753,7 @@ onBeforeUnmount(() => {
               </div>
               <ResultPanel
                 @focus-parameter="focusParamAndCloseModal($event)"
+                @configure-limits="testModalOpen = false; limitsOpen = true"
                 :value="result"
                 :expired="expired"
                 :unsaved-test="resultDraft"
@@ -1796,7 +1797,7 @@ onBeforeUnmount(() => {
               <input v-model.number="form.maxAffectedRows" type="number" min="1" />
             </label>
           </div>
-          <p class="sub">试运行测试自动回滚事务；正式调用如超出返回/写入行数上限将自动中止并回滚。</p>
+          <p class="sub">多行查询可使用 rows 或 array；返回外形不会自动分页。超出上限时整次查询失败，不会截取前几行。试运行测试自动回滚事务；正式调用如超出返回/写入行数上限将自动中止并回滚。</p>
         </div>
 
         <div class="dialog-footer">

@@ -32,8 +32,9 @@ public final class ScriptExecutor {
                     int affected = resolveAffected(stmt, result);
                     if (result.rows().size() > limits.maxRows()) {
                         boolean rolled = safeRollback(session);
-                        steps.add(new ExecutionReport.Step(stmt.index(), false, "超过返回条数上限", result.affected(), result.columns(), List.of()));
-                        return ExecutionReport.limit("返回条数", "超过返回条数上限", stmt.index(), rolled, steps, attempts);
+                        String reason = "返回条数超过当前上限 " + limits.maxRows() + " 行，请在执行限制中调整每句最多返回行数，或使用分页查询。";
+                        steps.add(new ExecutionReport.Step(stmt.index(), false, reason, result.affected(), result.columns(), List.of()));
+                        return ExecutionReport.limit("返回条数", reason, stmt.index(), rolled, steps, attempts);
                     }
                     if (stmt.write() && affected < 0) {
                         boolean rolled = safeRollback(session);

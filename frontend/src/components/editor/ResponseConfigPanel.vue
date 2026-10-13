@@ -3,12 +3,12 @@ import { computed, ref, watch } from 'vue'
 import { Sparkles, RotateCcw, Copy, Check, AlertCircle, CheckCircle2, Brackets, Sliders, Code2, Plus } from 'lucide-vue-next'
 import CodeEditor from '../CodeEditor.vue'
 import UiSelect from '../UiSelect.vue'
-import { responseTemplateError } from '../../open/call'
+import { extractPlaceholderName, readResultCodes, responseTemplateError } from '../../open/call'
 
 const shapeOptions = [
   { label: 'array · 对象数组（扁平 JSON 列表）', value: 'array' },
   { label: 'object · 单对象（仅提取首行记录）', value: 'object' },
-  { label: 'rows · 行列表（保留多列多行结构）', value: 'rows' },
+  { label: 'rows · 行列表（包在 rows 字段中）', value: 'rows' },
 ]
 
 const encodingOptions = [
@@ -47,28 +47,26 @@ const emit = defineEmits<{
   'update:responseTemplate': [value: string]
 }>()
 
-// Active configuration mode: 'standard' (default envelope) or 'custom' (template with {{data}})
-const envelopeMode = ref<'standard' | 'custom'>(props.responseTemplate?.trim() ? 'custom' : 'standard')
+// Empty templates keep the existing raw response contract.
+const standardTemplate = '{\n  "code": "0000",\n  "message": "成功",\n  "data": {{data}}\n}'
+const modeOf = (template: string) => !template.trim() ? 'raw' : template === standardTemplate ? 'standard' : 'custom'
+const envelopeMode = ref<'raw' | 'standard' | 'custom'>(modeOf(props.responseTemplate))
 
 watch(() => props.responseTemplate, (val) => {
-  if (val?.trim() && envelopeMode.value !== 'custom') {
-    envelopeMode.value = 'custom'
-  }
+  envelopeMode.value = modeOf(val || '')
 })
 
-function switchMode(mode: 'standard' | 'custom') {
+function switchMode(mode: 'raw' | 'standard' | 'custom') {
   envelopeMode.value = mode
-  if (mode === 'standard') {
-    emit('update:responseTemplate', '')
-  } else if (!props.responseTemplate?.trim()) {
-    applyStandardPreset()
-  }
+  if (mode === 'raw') emit('update:responseTemplate', '')
+  else if (mode === 'standard') emit('update:responseTemplate', standardTemplate)
+  else if (!props.responseTemplate?.trim()) applyRestPreset()
 }
 
 const templateErr = computed(() => responseTemplateError(props.responseTemplate || ''))
 
 function applyStandardPreset() {
-  emit('update:responseTemplate', '{\n  "code": 0,\n  "data": {{data}},\n  "msg": "success"\n}')
+  emit('update:responseTemplate', standardTemplate)
 }
 
 function applyRestPreset() {
@@ -82,34 +80,26 @@ function insertDataPlaceholder() {
   }
 }
 
-// Live preview calculation
+// Structural example only; follows the same shape/template rules as ResponseRenderer.
 const previewJson = computed(() => {
-  const sampleData = props.responseShape === 'object'
-    ? { id: 101, staffName: '张三', role: '系统管理员', dept: '技术部' }
-    : [
-        { id: 101, staffName: '张三', role: '系统管理员' },
-        { id: 102, staffName: '李四', role: '审计员' },
-      ]
-
-  if (envelopeMode.value === 'custom' && props.responseTemplate && props.responseTemplate.trim()) {
+  const rows = [{ '<列名>': '<示例值>' }, { '<列名>': '<示例值>' }]
+  let body: unknown = props.responseShape === 'object' ? rows[0]
+    : props.responseShape === 'array' ? rows : { rows }
+  const template = props.responseTemplate || ''
+  if (template.trim()) {
+    const name = extractPlaceholderName(template)
+    if (!name || templateErr.value) return '// ' + (templateErr.value || '外壳占位符无效')
     try {
-      const replaced = props.responseTemplate.replace('{{data}}', JSON.stringify(sampleData))
-      return JSON.stringify(JSON.parse(replaced), null, 2)
-    } catch {
-      return '// 响应外壳占位符或语法无效，请检查 {{data}} 占位符'
-    }
+      body = JSON.parse(template.replace(`{{${name}}}`, () => JSON.stringify(body)))
+      if (body && typeof body === 'object' && !Array.isArray(body)) {
+        const output = body as Record<string, unknown>
+        const codes = readResultCodes(props)
+        if (Object.hasOwn(output, 'code')) output.code = codes.successCode
+        if (Object.hasOwn(output, 'message')) output.message = codes.successMessage
+      }
+    } catch { return '// 响应外壳不是合法 JSON' }
   }
-
-  // Standard envelope preview
-  return JSON.stringify(
-    {
-      code: props.successCode || '0000',
-      message: props.successMessage || '成功',
-      data: sampleData,
-    },
-    null,
-    2
-  )
+  return JSON.stringify(body, null, 2)
 })
 
 const copied = ref(false)
@@ -131,6 +121,7 @@ async function copyPreview() {
       <div class="mode-header">
         <span class="mode-title">响应包装策略</span>
         <div class="mode-segmented">
+          <button type="button" :class="{ active: envelopeMode === 'raw' }" @click="switchMode('raw')">不包装</button>
           <button
             type="button"
             :class="{ active: envelopeMode === 'standard' }"
@@ -148,7 +139,8 @@ async function copyPreview() {
         </div>
       </div>
       <p class="mode-desc">
-        <span v-if="envelopeMode === 'standard'">使用标准的 { code, message, data } 格式返回结果，自动映射业务状态码。</span>
+        <span v-if="envelopeMode === 'raw'">按返回外形直接返回结果，不添加业务状态码外壳。</span>
+        <span v-else-if="envelopeMode === 'standard'">使用标准的 { code, message, data } 格式返回结果，自动映射业务状态码。</span>
         <span v-else>使用自定义 JSON 格式包装，通过 <code v-text="'{{data}}'"></code> 占位符指定 SQL 结果集注入点。</span>
       </p>
     </div>
@@ -291,8 +283,8 @@ async function copyPreview() {
       <div class="preview-header">
         <div class="preview-title-group">
           <CheckCircle2 :size="13" class="preview-ico" />
-          <strong>响应效果实时模拟</strong>
-          <span class="preview-badge">HTTP 200 OK</span>
+          <strong>响应结构示例</strong>
+          <span class="preview-badge">未执行 SQL</span>
         </div>
         <button type="button" class="btn ghost btn-xs copy-btn" @click="copyPreview" title="复制预览 JSON">
           <Check v-if="copied" :size="12" />
@@ -300,6 +292,7 @@ async function copyPreview() {
           <span>{{ copied ? '已复制' : '复制 JSON' }}</span>
         </button>
       </div>
+      <p class="field-hint">这里只展示示例结构；实际数据、返回行数限制和执行状态请查看测试工作台。</p>
       <div class="preview-viewport">
         <pre class="preview-code">{{ previewJson }}</pre>
       </div>

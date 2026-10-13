@@ -95,6 +95,15 @@ public class ContractFlowTest {
             assertTrue(limited.path("message").asString().contains("返回条数"));
             assertEquals("failed", limited.path("outcome").asString());
             assertEquals(true, limited.path("draft").asBoolean());
+            assertTrue(limited.path("message").asString().contains("1 行"), limited.toString());
+            assertTrue(limited.path("responsePreview").path("body").path("message").asString().contains("分页"), limited.toString());
+            var raisedBody = testBody("SELECT a FROM t", sourceId, Map.of(), 5, 2, 10);
+            raisedBody.put("responseShape", "rows");
+            JsonNode raised = send(port, "POST", "/api/apps/" + appId + "/endpoints/" + endpointId + "/test", raisedBody);
+            assertEquals("passed", raised.path("outcome").asString(), raised.toString());
+            assertEquals(2, raised.path("responsePreview").path("body").path("rows").size());
+            assertTrue(raised.path("rolledBack").asBoolean());
+
             JsonNode afterDraft = send(port, "GET", "/api/apps/" + appId + "/endpoints/" + endpointId, null);
             assertEquals(sql, afterDraft.path("sql").asString());
             assertEquals("failed", afterDraft.path("testStatus").asString());

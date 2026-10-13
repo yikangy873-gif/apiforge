@@ -845,7 +845,7 @@ public final class Platform implements AutoCloseable {
         if (report.limit() != null) {
             return switch (report.limit()) {
                 case "超时" -> RuleException.coded(504, "执行超时");
-                case "返回条数" -> RuleException.coded(400, "超过的是返回条数");
+                case "返回条数" -> RuleException.coded(400, report.error());
                 case "影响行数" -> RuleException.coded(400, "超过的是写入影响行数");
                 default -> RuleException.coded(500, report.error() == null || report.error().isBlank() ? "调用失败，已回滚" : sanitizeClientMessage(report.error()));
             };
@@ -1181,7 +1181,7 @@ public final class Platform implements AutoCloseable {
         String message = switch (outcome) {
             case "passed" -> "";
             case "unknown" -> "结果未知，没有自动重试。";
-            default -> limit == null ? (report.error() == null ? "语句执行失败，已回滚" : report.error()) : "超过的是" + switch (limit) {
+            default -> (limit == null || "maxReturnRows".equals(limit)) ? (report.error() == null ? "语句执行失败，已回滚" : report.error()) : "超过的是" + switch (limit) {
                 case "timeout" -> "执行超时";
                 case "maxReturnRows" -> "返回条数";
                 default -> "写入影响行数";

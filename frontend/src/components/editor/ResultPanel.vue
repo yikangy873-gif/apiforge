@@ -27,7 +27,7 @@ const props = defineProps<{
   historical: boolean
   testing: boolean
 }>()
-const emit = defineEmits<{ 'focus-parameter': [name: string] }>()
+const emit = defineEmits<{ 'focus-parameter': [name: string]; 'configure-limits': [] }>()
 const tab = ref<'response' | 'rows' | 'columns' | 'execution' | 'raw'>('response')
 const real = computed(() => (props.value && !props.value.unreachable ? props.value : null))
 const text = (v: unknown) => JSON.stringify(v, null, 2)
@@ -139,6 +139,7 @@ watch(
     <template v-else-if="real">
       <div v-if="real.message && real.outcome === 'failed'" class="result-alert badbox">
         <span>{{ real.message }}</span>
+        <button v-if="real.limitExceeded === 'maxReturnRows'" type="button" class="field-link" @click="emit('configure-limits')">调整返回行数上限</button>
         <button v-if="real.field" type="button" class="field-link" @click="emit('focus-parameter', real.field)">
           定位参数 :{{ real.field }}
         </button>
