@@ -317,4 +317,42 @@ describe('table context interactions', () => {
     await tick()
     expect(state.rows.value).toHaveLength(0)
   })
+  it('picker-filters provides visible 表名 and Schema labels, and strictly preserves separate search and schema parameters', async () => {
+    // 1. Verify template has accessible and visible labels for both fields
+    expect(descriptor.template?.content).toContain('class="filter-label">表名</label>')
+    expect(descriptor.template?.content).toContain('class="filter-label">Schema</label>')
+    expect(descriptor.template?.content).toContain('id="picker-table-search"')
+    expect(descriptor.template?.content).toContain('id="picker-schema-filter"')
+    expect(descriptor.template?.content).toContain('class="picker-filter-group search-group"')
+    expect(descriptor.template?.content).toContain('class="picker-filter-group schema-group"')
+
+    // 2. Verify search only queries search parameter without polluting schema
+    const { state } = mount({ datasourceId: 'ds-ids' }); await tick()
+    const api = clients.at(-1)
+    await state.openPicker()
+    state.catalogSearch.value = 'bfm'
+    state.catalogSchema.value = ''
+
+    void state.onSearchTrigger(false)
+    expect(api.listTables).toHaveBeenCalledWith('ds-ids', {
+      schema: '',
+      search: 'bfm',
+      offset: 0,
+      refresh: false
+    })
+    await tick()
+
+    // 3. Verify providing both schema and search preserves both accurately
+    api.listTables.mockClear()
+    state.catalogSearch.value = 'bfm_staff'
+    state.catalogSchema.value = 'ids_busi'
+
+    void state.onSearchTrigger(false)
+    expect(api.listTables).toHaveBeenCalledWith('ds-ids', {
+      schema: 'ids_busi',
+      search: 'bfm_staff',
+      offset: 0,
+      refresh: false
+    })
+  })
 })

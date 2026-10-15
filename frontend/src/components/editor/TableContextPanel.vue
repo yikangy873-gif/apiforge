@@ -532,42 +532,52 @@ onBeforeUnmount(() => {
       <div ref="pickerElement" class="table-picker" role="dialog" aria-modal="true" aria-labelledby="table-picker-title" @keydown="handlePickerKey">
         <div class="picker-header"><div><h2 id="table-picker-title"><Database :size="17" /> 选择数据表</h2><p>人工输入表名查询或直接添加，避免全量扫库</p></div><button type="button" class="context-icon-btn" aria-label="关闭选表" @click="closePicker"><X :size="17" /></button></div>
         <div class="picker-filters">
-          <label class="picker-search">
-            <Search :size="14" />
+          <div class="picker-filter-group search-group">
+            <label for="picker-table-search" class="filter-label">表名</label>
+            <div class="picker-search">
+              <Search :size="14" />
+              <input
+                id="picker-table-search"
+                ref="pickerSearchInput"
+                v-model="catalogSearch"
+                placeholder="输入表名或注释（如 bfm_staff）"
+                aria-label="输入表名或表注释"
+                @keydown.enter.prevent="onSearchTrigger(false)"
+              />
+            </div>
+          </div>
+          <div class="picker-filter-group schema-group">
+            <label for="picker-schema-filter" class="filter-label">Schema</label>
             <input
-              ref="pickerSearchInput"
-              v-model="catalogSearch"
-              placeholder="输入表名或注释（如 bfm_staff）"
-              aria-label="输入表名或表注释"
+              id="picker-schema-filter"
+              v-model="catalogSchema"
+              class="schema-filter"
+              placeholder="全部"
+              aria-label="按 Schema 筛选"
               @keydown.enter.prevent="onSearchTrigger(false)"
             />
-          </label>
-          <input
-            v-model="catalogSchema"
-            class="schema-filter"
-            placeholder="全部 Schema"
-            aria-label="按 Schema 筛选"
-            @keydown.enter.prevent="onSearchTrigger(false)"
-          />
-          <button
-            type="button"
-            class="context-button primary-action-btn"
-            :disabled="catalogBusy"
-            title="执行精确/模糊查询"
-            @click="onSearchTrigger(false)"
-          >
-            <Search :size="12" /> 查询
-          </button>
-          <button
-            type="button"
-            class="context-icon-btn"
-            :disabled="catalogBusy || isCatalogCoolingDown"
-            aria-label="刷新查询"
-            :title="isCatalogCoolingDown ? `${catalogCooldownRemaining}秒后可刷新（冷却中）` : '刷新'"
-            @click="onSearchTrigger(true)"
-          >
-            <RefreshCw :size="14" />
-          </button>
+          </div>
+          <div class="picker-filter-actions">
+            <button
+              type="button"
+              class="context-button primary-action-btn search-action-btn"
+              :disabled="catalogBusy"
+              title="执行精确/模糊查询"
+              @click="onSearchTrigger(false)"
+            >
+              <Search :size="12" /> 查询
+            </button>
+            <button
+              type="button"
+              class="context-icon-btn"
+              :disabled="catalogBusy || isCatalogCoolingDown"
+              aria-label="刷新查询"
+              :title="isCatalogCoolingDown ? `${catalogCooldownRemaining}秒后可刷新（冷却中）` : '刷新'"
+              @click="onSearchTrigger(true)"
+            >
+              <RefreshCw :size="14" />
+            </button>
+          </div>
         </div>
 
         <!-- Direct Table Identification & Quick Add Bar -->
@@ -727,11 +737,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid #5687f5; outline-
 .picker-header { display: flex; justify-content: space-between; align-items: flex-start; padding: 19px 20px 15px; border-bottom: 1px solid #edf1f7; gap: 12px; }
 .picker-header h2 { display: flex; align-items: center; gap: 7px; font-size: 15px; margin: 0 0 7px; color: #334b70; }
 .picker-header h2 svg { color: #3977f6; }
-.picker-header p { margin: 0; color: #94a3b8; font-size: 11px; }
-.picker-filters { display: flex; gap: 8px; align-items: center; padding: 14px 20px 10px; }
-.picker-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid #dae4f3; border-radius: 5px; color: #9babbe; }
-.picker-search input { width: 100%; min-width: 0; border: 0; background: transparent; font: inherit; color: #4b607e; outline: 0; font-size: 12px; }
-.schema-filter { width: 125px; min-width: 75px; font: inherit; color: #4b607e; padding: 6px 9px; border: 1px solid #dae4f3; border-radius: 5px; font-size: 12px; }
+.picker-filters { display: flex; gap: 10px; align-items: center; padding: 14px 20px 10px; }
+.picker-filter-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.filter-label { font-size: 11px; font-weight: 600; color: #475569; white-space: nowrap; flex-shrink: 0; }
+.search-group { flex: 1 1 auto; min-width: 160px; }
+.picker-search { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid #dae4f3; border-radius: 5px; color: #9babbe; background: #fff; box-sizing: border-box; }
+.picker-filters .picker-search input { width: 100%; min-width: 0; border: 0 !important; background: transparent; font: inherit; color: #4b607e; outline: 0; box-shadow: none !important; padding: 0; font-size: 12px; }
+.schema-group { flex: 0 0 145px; width: 145px; max-width: 160px; min-width: 100px; }
+.picker-filters input.schema-filter, .schema-group input.schema-filter { flex: 1 1 0; width: 100% !important; min-width: 0; font: inherit; color: #4b607e; padding: 6px 9px; border: 1px solid #dae4f3; border-radius: 5px; font-size: 12px; background: #fff; box-sizing: border-box; }
+.picker-filter-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .search-action-btn { padding: 6px 12px; background: #3977f6; color: #fff; border-color: #3977f6; font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
 .search-action-btn:hover:not(:disabled) { background: #2563eb; }
 
@@ -794,6 +808,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #5687f5; outline-
 .picker-footer .context-button { padding: 6px 16px; }
 .context-button.primary { color: #fff; background: #1b66ec; border-color: #1b66ec; }
 .context-button.primary:hover { background: #0052d9; }
-.context-button.secondary { color: #6d7c93; border-color: #dce3ef; }
-@media (max-width: 650px) { .schema-filter { width: 80px; } .picker-filters { gap: 5px; padding: 12px; } .picker-catalog { margin: 0 12px 12px; } .picker-header, .picker-footer { padding: 13px; } }
+@media (max-width: 650px) {
+  .picker-filters { flex-wrap: wrap; gap: 8px; padding: 12px; }
+  .search-group { flex: 1 1 100%; width: 100%; }
+  .schema-group { flex: 1 1 auto; width: auto; max-width: none; }
+  .picker-filter-actions { flex: 0 0 auto; }
+  .picker-catalog { margin: 0 12px 12px; }
+  .picker-header, .picker-footer { padding: 13px; }
+}
 </style>
