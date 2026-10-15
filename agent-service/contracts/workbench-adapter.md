@@ -2,10 +2,11 @@
 
 用户已选择本机单用户开发，部署前接统一登录。`LINGYE_SQL_AGENT_MODE=local-single-user` 显式启用，默认关闭。
 
-环境：`LINGYE_AGENT_URL`、`LINGYE_AGENT_CREDENTIAL`（仅后端）、`LINGYE_AGENT_TENANT=local`、`LINGYE_AGENT_CONSOLE_URL`、`LINGYE_SQL_AGENT_ORIGINS`（逗号分隔的精确工作台 Origin）。actor 固定 local-developer，resourceRef 绑定 appId/endpointId。仅允许 loopback remoteAddr 和 localhost/127.0.0.1/[::1] Host，不信任转发头；修改请求须 X-SQL-Agent-CSRF，出现的 Origin 必须匹配配置。生产必须替换身份解析器。
+环境：`LINGYE_AGENT_URL`、`LINGYE_AGENT_CREDENTIAL`（仅后端）、`LINGYE_AGENT_TENANT=local`、`LINGYE_AGENT_CONSOLE_URL`、`LINGYE_SQL_AGENT_ORIGINS`（逗号分隔的精确工作台 Origin）。actor 固定 local-developer，resourceRef 绑定应用及已保存接口或临时草稿作用域。仅允许 loopback remoteAddr 和 localhost/127.0.0.1/[::1] Host，不信任转发头；修改请求须 X-SQL-Agent-CSRF，出现的 Origin 必须匹配配置。生产必须替换身份解析器。
 
 - GET `/api/sql/agent/status` → `{enabled,mode,csrfToken?,consoleUrl?,message}`。使用原已保留的 `/api/sql/` 管理子树；不提供 `/api/sql-agent/status` 别名，该旧地址仍可作为正式自定义业务路由。
-- POST `/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks` → 202 公共任务。
+- POST `/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks` → 202 公共任务，用于已保存接口。
+- 未保存接口使用 `/api/apps/{appId}/sql-agent/drafts/{draftId}/tasks`，同样提供创建、查询、取消、validate 子路由；draftId 为编辑器会话 UUID，draft.rowVersion=0。SQL 可为空，但必须有手选真实表。生成和应用不创建目录接口，详见 [未保存草稿合同](../../docs/设计/2026-10-15-SQL-Agent未保存草稿合同.md)。
 - GET 同路径 `/{taskId}` → 公共任务，附 `contextTables:[{schema,name,columnCount}]`，不返回完整上下文。
 - POST 同路径 `/{taskId}/cancel` → 204。
 - POST 同路径 `/{taskId}/validate`，body=`{draft,tables}` → `{canApply:true,configPatch:{sql,params,jsonExample,responseShape,responseTemplate},outputFields,validation}`。
@@ -22,7 +23,7 @@
 }
 ```
 
-续轮可带 previousTaskId 和 answers:[{questionId,value}]；保留原始 draft/tables/requirements/relations/examples，回答不改 businessLogic，以免 contextDigest 改变。修改需求须新任务。前端提交手选表，后端合并成功识别的SQL表；最终1至20表。新接口先保存得到 endpointId/rowVersion。
+续轮可带 previousTaskId 和 answers:[{questionId,value}]；保留原始 draft/tables/requirements/relations/examples，回答不改 businessLogic，以免 contextDigest 改变。修改需求须新任务。前端提交手选表，后端合并成功识别的SQL表；最终1至20表。已保存接口核对 endpointId/rowVersion；新接口可用上述临时草稿路由，无须先保存。保存为真实接口或切换应用后必须切换任务作用域并丢弃旧结果。
 
 ## 对话输入扩展（2026-10-15）
 
@@ -36,13 +37,13 @@ refine 后的澄清续轮只带 `previousTaskId + answers`，不再发送 refine
 
 已确认对象示例返回列表后，后端在同一 responseJson 原文继续 refine 时，可从已验证的旧列表提案派生 `context.confirmedResponseShape`；该标记随上下文冻结，不接受浏览器同名字段，示例改变后不继承。遇到追问 `response_shape_array`，用户明确回答 `返回列表` 或 `confirm_array` 可确认多条结果，其他回答不会被猜测为确认。
 
-界面默认隐藏表结构，保留“管理数据表”入口；这不改变后端读取真实结构。右侧只展示 SQL 与校验诊断。“应用到草稿”仍经 validate 原子应用五字段；“前往测试工作台”仅导航，未应用提案须先应用，绝不隐式保存、执行或发布。
+界面默认隐藏表结构，当前通过“添加表”打开搜索弹窗，已选表按需查看结构；这不改变后端读取真实结构。右侧只展示 SQL 与校验诊断。“应用到草稿”仍经 validate 原子应用五字段；“前往测试工作台”仅导航，未应用提案须先应用，绝不隐式保存、执行或发布。
 
 结构只由后端调用现有 MetadataController 有界缓存服务读取；不能信任浏览器结构。去掉 fetchedAt 后摘要，sourceRevision绑定draft、选表、保存版本、数据源revision及结构摘要。任何表读取失败都不调模型。并发及准备总时限有界，不借业务执行池。
 
 validate 必须重新核对当前保存版本/数据源revision/结构和本地draft、明确选表，远端归属及ready状态；从远端proposal映射，不接收浏览器传入SQL提案。使用既有 Platform.analyzeSql、ParameterPolicy、ParamBinder 检查。首版无损映射 string/integer/number/boolean，其他参数类型/数组/非空envelope阻断。返回responseTemplate为空，随五字段补丁完整应用，必要的兼容性问题通过诊断说明。
 
-前端SQL工具栏「SQL Agent」与「数据表」并列；数据表仍默认关闭。助手默认两栏：左侧对话、请求／返回 JSON 和澄清卡片，右侧 SQL 与静态校验状态，包含取消／重试和模型管理入口。顶部按需打开数据表管理，关闭后不展示结构。关闭弹窗停止轮询；失败保留输入；不造假结果。
+前端SQL工具栏「SQL Agent」与「数据表」并列；数据表仍默认关闭。助手默认两栏：左侧对话、请求／返回 JSON 和澄清卡片，右侧 SQL 与静态校验状态，包含取消／重试和模型管理入口。顶部通过添加表/搜索弹窗管理选表，结构按需展示。关闭弹窗停止轮询；失败保留输入；不造假结果。
 
 应用前调用validate，并再次核对验证等待期间本地draft未改变，原子更新上述五字段；只改编辑器草稿，不保存、执行或发布。一次撤销仅在应用后未继续修改时可用，避免覆盖新编辑。沿用原保存、测试、发布。
 

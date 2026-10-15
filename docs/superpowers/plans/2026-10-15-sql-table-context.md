@@ -1,5 +1,7 @@
 # SQL Table Context Implementation Plan
 
+> 2026-10-15 状态核对：已实现并验收，后续表查询减负和选表弹窗继续升级。 证据与待办见 [计划索引](../../计划索引.md)，当前入口见 [项目现状](../../项目现状.md)。正文保留历史设计与检查项；旧暂停、禁止提交/重启等阶段限制按根 [AGENTS.md](../../../AGENTS.md) 的后续授权处理。
+
 > **For agentic workers:** Use the backend metadata, SQL analysis and frontend component tasks below in parallel; integrate and review before delivery. Do not commit existing or new work without the user's request.
 
 **Goal:** Add manual table selection, SQL table identification and real PostgreSQL schema expansion inside the SQL configuration area, with bounded metadata load and no changes to business SQL execution.

@@ -1,5 +1,7 @@
 # 自定义完整请求路径与成功 HTTP 状态码 Implementation Plan
 
+> 2026-10-15 状态核对：已实现、验收并更新本机服务，后收入 74cb9bc。 证据与待办见 [计划索引](../../计划索引.md)，当前入口见 [项目现状](../../项目现状.md)。正文保留历史设计与检查项；旧暂停、禁止提交/重启等阶段限制按根 [AGENTS.md](../../../AGENTS.md) 的后续授权处理。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking. 本聊天已经指定 Grok CLI 负责后端、Antigravity CLI 负责前端，Codex 独立验收，不再询问执行方式。
 
 **Goal:** 接口可选择直接使用自定义站点路径，成功响应可设置整数 200–299（排除 204、205，默认 200），保存、测试、发布、历史恢复和重启完整保留配置。

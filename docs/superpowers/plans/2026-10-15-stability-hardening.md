@@ -1,5 +1,7 @@
 # Stability hardening implementation plan
 
+> 2026-10-15 状态核对：已实现、验收并提交 70e9b96。 证据与待办见 [计划索引](../../计划索引.md)，当前入口见 [项目现状](../../项目现状.md)。正文保留历史设计与检查项；旧暂停、禁止提交/重启等阶段限制按根 [AGENTS.md](../../../AGENTS.md) 的后续授权处理。
+
 > **For agentic workers:** Use test-driven-development and dispatching-parallel-agents for the disjoint modules below. Root owns Platform integration and metadata access. Do not commit; preserve the current uncommitted feature baseline.
 
 **Goal:** Fix request blocking, metadata lock coupling, incomplete execution time budgets, and unreliable call-log persistence without changing authentication or existing publishing semantics.

@@ -1,5 +1,7 @@
 # 接口可读版本号 Implementation Plan
 
+> 2026-10-15 状态核对：已实现，A01–A15 验收及本机页面生效已有证据。 证据与待办见 [计划索引](../../计划索引.md)，当前入口见 [项目现状](../../项目现状.md)。正文保留历史设计与检查项；旧暂停、禁止提交/重启等阶段限制按根 [AGENTS.md](../../../AGENTS.md) 的后续授权处理。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking. 用户指定 Grok CLI 后端、Antigravity CLI 前端并行；按本文边界实施，不提交 Git，由 Codex 独立验收。
 
 **Goal:** 将接口修订的用户可见短 UUID 改成服务端持久化的 `v1`、`v2`，草稿、测试、线上、历史、文档及相关提示保持一致。

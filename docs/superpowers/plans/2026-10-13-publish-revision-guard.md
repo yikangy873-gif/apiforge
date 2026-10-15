@@ -1,5 +1,7 @@
 # 发布修订校验与发布回执 Implementation Plan
 
+> 2026-10-15 状态核对：已实现并集成，d596251 及后续前端发布协调器修复已有验收。 证据与待办见 [计划索引](../../计划索引.md)，当前入口见 [项目现状](../../项目现状.md)。正文保留历史设计与检查项；旧暂停、禁止提交/重启等阶段限制按根 [AGENTS.md](../../../AGENTS.md) 的后续授权处理。
+
 **Goal:** 发布严格对应用户已测试并确认的修订；发布成功回执不依赖详情刷新。
 
 **Architecture:** 两个 HTTP 入口统一要求 expectedRevisionId，在 catalogOperation 的同一事务内比较当前草稿并执行原测试门禁与发布。成功返回 publishedContract、publishedAt 和调用地址。空 rollback 不再隐式发布。前端由 Gemini 按独立对接文档实现。

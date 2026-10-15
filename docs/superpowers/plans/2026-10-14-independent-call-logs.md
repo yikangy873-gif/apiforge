@@ -1,5 +1,7 @@
 # 独立调用日志 Implementation Plan
 
+> 2026-10-15 状态核对：已实现；后续稳定性加固升级为持久 JSONL 日志与跨 JVM 文件锁，正文存储设计属于当时阶段。 证据与待办见 [计划索引](../../计划索引.md)，当前入口见 [项目现状](../../项目现状.md)。正文保留历史设计与检查项；旧暂停、禁止提交/重启等阶段限制按根 [AGENTS.md](../../../AGENTS.md) 的后续授权处理。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. 本聊天已授权直接分配和实现，不再请求实施确认；本轮不提交 Git。
 
 **Goal:** 将调用日志移至独立模块，只记录命中已发布调用地址的正式请求，支持全局筛选、分页和详情。

@@ -1,5 +1,7 @@
 # 灵页接口平台能力补齐与改造方案 Implementation Plan
 
+> 2026-10-15 状态核对：阶段 A/B 已交付，阶段 C 部分完成、D 尚未开始。正文缺口表是设计前快照；SQL 库、流程/映射、元库和连接池已落地，C3 限流/持久调用日志有后续实现；其余 C/D 待办保留。 证据与待办见 [计划索引](../../计划索引.md)，当前入口见 [项目现状](../../项目现状.md)。正文保留历史设计与检查项；旧暂停、禁止提交/重启等阶段限制按根 [AGENTS.md](../../../AGENTS.md) 的后续授权处理。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 参考 oss-service-interface 的配置执行机制，将灵页扩展为支持 SQL 复用、参数映射、同库步骤编排、批量执行和多结果返回的可视化接口平台。

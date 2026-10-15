@@ -2,7 +2,7 @@
 
 独立 Java 21 / Spring Boot 4 服务，代码包为 `com.sharedagent`；使用专属 PostgreSQL 数据库和独立主密钥。`agent-console/` 是配套 Vue 管理台，公共服务构建与启动不依赖业务系统的 `server/`、`frontend/` 或 `scripts/runtime.sh`。
 
-当前提供 `sql-interface` / `sql.generate.v1` 公共任务 API、模型连接管理、接入系统授权及按 client + tenant + agent 的配置。SQL 的 `ready` 表示通过选定结构快照的静态校验，始终 `runtimeVerified=false`；不连接业务数据库、不执行 SQL、不自动保存或发布接口。SQL 工作台适配器、独立管理台与对话框已完成本机单用户隔离验收，见 [一期集成验收](../docs/改造/2026-10-15-公共Agent一期集成验收.md)；尚未部署。Vue Agent 未接入。用户尚未配置真实模型，模拟模型测试不能证明真实供应商可用。
+当前提供 `sql-interface` / `sql.generate.v1` 公共任务 API、模型连接管理、接入系统授权及按 client + tenant + agent 的配置。SQL 的 `ready` 表示通过选定结构快照的静态校验，始终 `runtimeVerified=false`；不连接业务数据库、不执行 SQL、不自动保存或发布接口。SQL 工作台适配器、独立管理台、对话与未保存草稿已合入 main 并运行本机开发验收版，未部署生产。Vue Agent 未接入。[一期集成验收](../docs/改造/2026-10-15-公共Agent一期集成验收.md) 使用模拟模型；[后续工作记录](../docs/改造/2026-10-15-SQL-Agent对话改版工作记录.md) 已记录两轮真实配置模型生成、请求 string 类型保真与隔离 PostgreSQL 执行。复杂业务矩阵和目标部署仍待验证，见 [项目现状](../docs/项目现状.md) 与 [计划索引](../docs/计划索引.md)。
 
 首版仅支持一个公共服务实例连接一套专属数据库。内存执行队列、会话与并发配额不支持多副本；重启会使管理员会话失效，并把未完成任务标为 `interrupted`，不会自动重放模型调用。不要启动两个 Java 进程、扩副本，或对同一个数据库做新旧实例重叠的滚动升级。
 

@@ -1,5 +1,7 @@
 # SQL 配置界面 Implementation Plan
 
+> 2026-10-15 状态核对：已实现，原布局后经工作台与 Agent 界面迭代；下方未勾选和“无 Git”是历史状态。 证据与待办见 [计划索引](../../计划索引.md)，当前入口见 [项目现状](../../项目现状.md)。正文保留历史设计与检查项；旧暂停、禁止提交/重启等阶段限制按根 [AGENTS.md](../../../AGENTS.md) 的后续授权处理。
+
 > **For agentic workers:** Execute inline in this session. Preserve the existing service contract and all save, test, publish, rollback and invocation behavior.
 
 **Goal:** 按用户参考图调整 SQL 配置界面，形成左侧设计、右侧在线测试的浅蓝色工作台。
