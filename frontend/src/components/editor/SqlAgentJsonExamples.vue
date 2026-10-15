@@ -150,11 +150,13 @@ function handleCloseResponse() {
 .examples-container {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 0.75rem;
-  margin-bottom: 0.75rem;
-  padding: 0 1rem;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 0 16px;
   min-width: 0;
   max-width: 100%;
+  font-family: inherit;
+  font-size: 12px;
 }
 
 .examples-container.two-cards {
@@ -184,7 +186,7 @@ function handleCloseResponse() {
 }
 
 .card-header {
-  padding: 0.5rem 0.75rem;
+  padding: 7px 10px;
   background-color: #f1f5f9;
   border-bottom: 1px solid #e2e8f0;
   display: flex;
@@ -195,7 +197,7 @@ function handleCloseResponse() {
 .header-left {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 .card-icon {
@@ -203,7 +205,7 @@ function handleCloseResponse() {
 }
 
 .card-title {
-  font-size: 0.75rem;
+  font-size: 13px;
   font-weight: 600;
   color: #1e293b;
 }
@@ -211,9 +213,9 @@ function handleCloseResponse() {
 .status-badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  font-size: 0.6875rem;
-  padding: 0.125rem 0.375rem;
+  gap: 4px;
+  font-size: 11.5px;
+  padding: 2px 6px;
   border-radius: 4px;
 }
 
@@ -230,16 +232,17 @@ function handleCloseResponse() {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 6px;
 }
 
 .text-btn {
-  font-size: 0.6875rem;
+  font-size: 12px;
   color: #64748b;
   background: none;
   border: none;
   cursor: pointer;
-  padding: 0.125rem 0.25rem;
+  padding: 2px 4px;
+  font-family: inherit;
 }
 
 .text-btn:hover:not(:disabled) {
@@ -254,7 +257,7 @@ function handleCloseResponse() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0.125rem;
+  padding: 2px;
   border-radius: 4px;
 }
 
@@ -264,22 +267,22 @@ function handleCloseResponse() {
 }
 
 .card-body {
-  padding: 0.5rem 0.75rem;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 0.375rem;
+  gap: 6px;
 }
 
 .json-textarea {
   width: 100%;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.75rem;
-  line-height: 1.4;
+  font-size: 12px;
+  line-height: 1.55;
   color: #0f172a;
   background-color: #ffffff;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
-  padding: 0.375rem 0.5rem;
+  padding: 6px 8px;
   resize: vertical;
   outline: none;
   box-sizing: border-box;
@@ -293,9 +296,9 @@ function handleCloseResponse() {
 .error-msg {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  font-size: 0.6875rem;
+  gap: 6px;
+  font-size: 12px;
   color: #dc2626;
-  line-height: 1.3;
+  line-height: 1.4;
 }
 </style>

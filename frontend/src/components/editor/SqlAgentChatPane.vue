@@ -180,7 +180,7 @@ const statusText = computed(() => {
       </div>
 
       <!-- Messages list -->
-      <div v-for="msg in messages" :key="msg.id" class="message-wrapper" :class="msg.role">
+      <div v-for="msg in messages" :key="msg.id" class="message-wrapper" :class="`message-${msg.role}`">
         <!-- User Message -->
         <template v-if="msg.role === 'user'">
           <div class="avatar user-avatar">我</div>
@@ -413,32 +413,37 @@ const statusText = computed(() => {
   height: 100%;
   min-height: 0;
   background-color: #ffffff;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: #0f172a;
 }
 
 /* Requirements Summary Strip */
 .requirements-summary-bar {
   border-bottom: 1px solid #e2e8f0;
   background-color: #f8fafc;
-  padding: 0.5rem 0.75rem;
+  padding: 8px 12px;
 }
 
 .req-toggle-btn {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 6px;
   background: none;
   border: none;
-  font-size: 0.75rem;
+  font-size: 12px;
   color: #334155;
   cursor: pointer;
   padding: 0;
   width: 100%;
   text-align: left;
+  font-family: inherit;
 }
 
 .req-title {
   font-weight: 600;
   color: #0f172a;
+  font-size: 13px;
 }
 
 .req-preview-text {
@@ -453,19 +458,19 @@ const statusText = computed(() => {
 }
 
 .req-details-content {
-  margin-top: 0.5rem;
-  padding-top: 0.5rem;
+  margin-top: 8px;
+  padding-top: 8px;
   border-top: 1px dashed #cbd5e1;
   display: flex;
   flex-direction: column;
-  gap: 0.375rem;
-  font-size: 0.75rem;
+  gap: 6px;
+  font-size: 12px;
 }
 
 .req-item {
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 .req-label {
@@ -481,55 +486,55 @@ const statusText = computed(() => {
 .tag-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  gap: 4px;
 }
 
 .spec-tag {
   background-color: #e2e8f0;
   color: #334155;
-  padding: 0.125rem 0.375rem;
+  padding: 2px 6px;
   border-radius: 4px;
-  font-size: 0.6875rem;
+  font-size: 11px;
 }
 
 /* Chat Transcript */
 .chat-transcript {
   flex: 1;
   overflow-y: auto;
-  padding: 1rem;
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 14px;
 }
 
 .chat-empty-intro {
   margin: auto;
   text-align: center;
   max-width: 360px;
-  padding: 2rem 1rem;
+  padding: 28px 16px;
 }
 
 .empty-icon-wrap {
-  width: 52px;
-  height: 52px;
+  width: 48px;
+  height: 48px;
   border-radius: 12px;
   background: #eff6ff;
   color: #2563eb;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 0.75rem;
+  margin-bottom: 10px;
 }
 
 .empty-title {
-  font-size: 1rem;
+  font-size: 13px;
   font-weight: 600;
   color: #0f172a;
-  margin: 0 0 0.5rem 0;
+  margin: 0 0 6px 0;
 }
 
 .empty-desc {
-  font-size: 0.8125rem;
+  font-size: 12px;
   color: #64748b;
   line-height: 1.5;
   margin: 0;
@@ -538,27 +543,32 @@ const statusText = computed(() => {
 /* Messages */
 .message-wrapper {
   display: flex;
-  gap: 0.625rem;
+  gap: 10px;
   max-width: 88%;
 }
 
-.message-wrapper.user {
+.message-wrapper.message-user {
   align-self: flex-end;
   flex-direction: row-reverse;
 }
 
-.message-wrapper.assistant {
+.message-wrapper.message-assistant {
   align-self: flex-start;
 }
 
+.message-wrapper.message-system {
+  align-self: center;
+  max-width: 100%;
+}
+
 .avatar {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.75rem;
+  font-size: 11px;
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -574,10 +584,13 @@ const statusText = computed(() => {
 }
 
 .message-content {
-  padding: 0.625rem 0.875rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 12px;
   border-radius: 10px;
-  font-size: 0.8125rem;
+  font-size: 12.5px;
   line-height: 1.5;
+  box-sizing: border-box;
 }
 
 .user-bubble {
@@ -594,30 +607,68 @@ const statusText = computed(() => {
 
 .message-text {
   word-break: break-word;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
 .message-attachments {
-  margin-top: 0.375rem;
+  margin-top: 6px;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .attachment-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
-  font-size: 0.6875rem;
+  gap: 6px;
+  font-size: 11.5px;
   background-color: rgba(255, 255, 255, 0.2);
-  padding: 0.125rem 0.375rem;
+  padding: 2px 6px;
   border-radius: 4px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.attachment-chip span {
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  min-width: 0;
+}
+
+.attachment-chip :deep(svg),
+.attachment-chip svg {
+  flex-shrink: 0;
+}
+
+.system-message {
+  font-size: 12px;
+  color: #64748b;
+  background-color: #f1f5f9;
+  border-radius: 6px;
+  padding: 4px 10px;
+  text-align: center;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.system-message.warning {
+  background-color: #fffbeb;
+  color: #b45309;
+}
+
+.system-message.error {
+  background-color: #fef2f2;
+  color: #b91c1c;
 }
 
 /* Clarification Card */
 .clarification-card {
-  margin-top: 0.625rem;
-  padding: 0.625rem 0.75rem;
+  margin-top: 10px;
+  padding: 10px 12px;
   border: 1px solid #bfdbfe;
   border-radius: 6px;
   background-color: #ffffff;
@@ -626,29 +677,30 @@ const statusText = computed(() => {
 .clarification-header {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 6px;
   font-weight: 600;
   color: #1d4ed8;
-  font-size: 0.75rem;
-  margin-bottom: 0.5rem;
+  font-size: 12px;
+  margin-bottom: 8px;
 }
 
 .clarification-item {
-  margin-bottom: 0.5rem;
+  margin-bottom: 8px;
 }
 
 .q-label {
   display: block;
-  font-size: 0.75rem;
+  font-size: 12px;
   font-weight: 500;
   color: #334155;
-  margin-bottom: 0.25rem;
+  margin-bottom: 4px;
 }
 
 .clarification-input {
   width: 100%;
-  font-size: 0.75rem;
-  padding: 0.375rem 0.5rem;
+  font-size: 12.5px;
+  font-family: inherit;
+  padding: 6px 8px;
   border: 1px solid #cbd5e1;
   border-radius: 4px;
   box-sizing: border-box;
@@ -657,7 +709,7 @@ const statusText = computed(() => {
 .clarification-actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 0.5rem;
+  margin-top: 8px;
 }
 
 .btn-primary-sm {
@@ -665,12 +717,13 @@ const statusText = computed(() => {
   color: #ffffff;
   border: none;
   border-radius: 4px;
-  padding: 0.25rem 0.625rem;
-  font-size: 0.75rem;
+  padding: 4px 10px;
+  font-size: 12px;
   font-weight: 500;
+  font-family: inherit;
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
   cursor: pointer;
 }
 
@@ -680,18 +733,19 @@ const statusText = computed(() => {
 
 /* Suggested chips */
 .suggested-chips {
-  margin-top: 0.5rem;
+  margin-top: 8px;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.375rem;
+  gap: 6px;
 }
 
 .suggest-chip {
   background-color: #ffffff;
   border: 1px solid #cbd5e1;
   color: #2563eb;
-  font-size: 0.75rem;
-  padding: 0.25rem 0.5rem;
+  font-size: 12px;
+  font-family: inherit;
+  padding: 3px 8px;
   border-radius: 12px;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -706,12 +760,12 @@ const statusText = computed(() => {
 .generation-progress-box {
   display: flex;
   align-items: center;
-  gap: 0.625rem;
-  padding: 0.625rem 0.875rem;
+  gap: 10px;
+  padding: 8px 12px;
   background-color: #eff6ff;
   border: 1px solid #bfdbfe;
   border-radius: 8px;
-  font-size: 0.8125rem;
+  font-size: 12.5px;
   color: #1e40af;
 }
 
@@ -729,11 +783,12 @@ const statusText = computed(() => {
 }
 
 .btn-cancel-task {
-  font-size: 0.75rem;
+  font-size: 12px;
+  font-family: inherit;
   background: none;
   border: 1px solid #93c5fd;
   color: #1d4ed8;
-  padding: 0.25rem 0.5rem;
+  padding: 3px 8px;
   border-radius: 4px;
   cursor: pointer;
 }
@@ -746,12 +801,12 @@ const statusText = computed(() => {
 .task-error-box {
   display: flex;
   align-items: flex-start;
-  gap: 0.625rem;
-  padding: 0.625rem 0.875rem;
+  gap: 10px;
+  padding: 8px 12px;
   background-color: #fef2f2;
   border: 1px solid #fecaca;
   border-radius: 8px;
-  font-size: 0.8125rem;
+  font-size: 12.5px;
   color: #991b1b;
 }
 
@@ -764,22 +819,23 @@ const statusText = computed(() => {
 }
 
 .error-meta {
-  margin-top: 0.25rem;
-  font-size: 0.6875rem;
+  margin-top: 4px;
+  font-size: 11px;
   color: #b91c1c;
   display: flex;
-  gap: 0.625rem;
+  gap: 10px;
 }
 
 .btn-retry {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  font-size: 0.75rem;
+  gap: 4px;
+  font-size: 12px;
+  font-family: inherit;
   background-color: #ffffff;
   border: 1px solid #f87171;
   color: #b91c1c;
-  padding: 0.25rem 0.5rem;
+  padding: 3px 8px;
   border-radius: 4px;
   cursor: pointer;
 }
@@ -787,7 +843,7 @@ const statusText = computed(() => {
 /* Composer Container */
 .composer-container {
   border-top: 1px solid #e2e8f0;
-  padding: 0.625rem 0.75rem;
+  padding: 10px 12px;
   background-color: #ffffff;
 }
 
@@ -795,12 +851,12 @@ const statusText = computed(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 0.375rem;
+  margin-bottom: 6px;
 }
 
 .toolbar-left {
   display: flex;
-  gap: 0.375rem;
+  gap: 6px;
 }
 
 .chip-tool-btn {
@@ -808,8 +864,9 @@ const statusText = computed(() => {
   border: 1px solid #cbd5e1;
   border-radius: 4px;
   color: #475569;
-  font-size: 0.6875rem;
-  padding: 0.125rem 0.375rem;
+  font-size: 12px;
+  font-family: inherit;
+  padding: 2px 6px;
   cursor: pointer;
 }
 
@@ -823,12 +880,13 @@ const statusText = computed(() => {
   background: none;
   border: none;
   color: #64748b;
-  font-size: 0.6875rem;
+  font-size: 12px;
+  font-family: inherit;
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
   cursor: pointer;
-  padding: 0.125rem 0.25rem;
+  padding: 2px 4px;
 }
 
 .tool-text-btn:hover {
@@ -843,11 +901,12 @@ const statusText = computed(() => {
 
 .composer-textarea {
   width: 100%;
-  font-size: 0.8125rem;
+  font-size: 12.5px;
+  font-family: inherit;
   line-height: 1.5;
   color: #0f172a;
-  padding: 0.5rem 0.625rem;
-  padding-bottom: 2rem;
+  padding: 8px 10px;
+  padding-bottom: 30px;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   outline: none;
@@ -862,18 +921,18 @@ const statusText = computed(() => {
 
 .composer-actions {
   position: absolute;
-  bottom: 0.375rem;
-  right: 0.5rem;
+  bottom: 6px;
+  right: 8px;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 .shortcut-tip {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  font-size: 0.6875rem;
+  gap: 4px;
+  font-size: 11.5px;
   color: #94a3b8;
 }
 
@@ -882,12 +941,13 @@ const statusText = computed(() => {
   color: #ffffff;
   border: none;
   border-radius: 6px;
-  padding: 0.3125rem 0.75rem;
-  font-size: 0.75rem;
+  padding: 4px 12px;
+  font-size: 12px;
   font-weight: 500;
+  font-family: inherit;
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 6px;
   cursor: pointer;
   transition: background-color 0.15s ease;
 }

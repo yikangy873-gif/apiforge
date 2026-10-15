@@ -4,20 +4,21 @@ import { readFileSync } from 'node:fs'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { transformSync } from 'esbuild'
 import { createSqlAgentController } from '../../sqlAgent'
+import { generateDraftUuid } from '../../api/sqlAgent'
 
 const descriptor = parse(readFileSync(new URL('./SqlAgentDrawer.vue', import.meta.url), 'utf8')).descriptor
 const script = compileScript(descriptor, { id: 'sql-agent-drawer-behavior', genDefaultAs: 'component' })
 const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
 const makeComponent = new Function(
   'context',
-  `const { defineComponent, computed, ref, watch, onMounted, onUnmounted, nextTick, createSqlAgentController } = context;
+  `const { defineComponent, computed, ref, watch, onMounted, onUnmounted, nextTick, createSqlAgentController, generateDraftUuid } = context;
    const _defineComponent = defineComponent;
    const Sparkles={}, X={}, Database={}, CheckCircle2={}, AlertTriangle={}, AlertCircle={}, Copy={}, Check={}, ArrowRight={}, RefreshCw={}, Loader2={}, Send={}, Code2={}, Sliders={}, FileText={}, ChevronDown={}, ChevronUp={}, ArrowUpRight={}, SqlAgentChatPane={}, TableContextPanel={};
    ${code};
    return component;`
 )
 
-const component = makeComponent({ ...Vue, createSqlAgentController })
+const component = makeComponent({ ...Vue, createSqlAgentController, generateDraftUuid })
 const renderer = Vue.createRenderer<any, any>({
   createElement: () => ({}),
   createText: () => ({}),
@@ -363,5 +364,117 @@ describe('SqlAgentDrawer keyboard interactions and focus management', () => {
     // Conversation messages are preserved in memory
     expect(state.controller.conversation.messages.value.length).toBe(1)
     expect(state.controller.conversation.messages.value[0].content).toBe('按姓名查询员工')
+  })
+
+  describe('Unsaved Draft lifecycle and isolation in SqlAgentDrawer', () => {
+    it('generates a stable draft:UUID when endpoint is null, and retains it across close/reopen', async () => {
+      const { state, props } = mount({
+        open: true,
+        endpoint: null,
+        statusData: { enabled: true, csrfToken: 'valid-csrf-token' },
+        form: {
+          datasourceId: 'ds-1',
+          selectedTables: [{ schema: 'public', name: 'users' }],
+          agentContext: null
+        }
+      })
+      await tick()
+
+      // Initial unsaved draft ID
+      const initialEndpointId = state.resolvedEndpointId.value
+      expect(initialEndpointId).toMatch(/^draft:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/)
+
+      // Controller scope has the draft endpointId
+      expect(state.controller.currentScope.value.endpointId).toBe(initialEndpointId)
+
+      // Enter requirement
+      state.controller.businessLogic.value = '查询活跃用户'
+      expect(state.canGenerate.value).toBe(true)
+
+      // Close modal
+      props.open = false
+      await tick()
+
+      // Reopen modal: draft UUID MUST be preserved
+      props.open = true
+      await tick()
+
+      expect(state.resolvedEndpointId.value).toBe(initialEndpointId)
+      expect(state.controller.currentScope.value.endpointId).toBe(initialEndpointId)
+      expect(state.controller.businessLogic.value).toBe('查询活跃用户')
+    })
+
+    it('transitions to real endpoint id on save and resets controller state / invalidates proposal', async () => {
+      const { state, props } = mount({
+        open: true,
+        endpoint: null,
+        statusData: { enabled: true, csrfToken: 'valid-csrf-token' },
+        form: {
+          datasourceId: 'ds-1',
+          selectedTables: [],
+          agentContext: null
+        }
+      })
+      await tick()
+
+      const draftId = state.resolvedEndpointId.value
+      expect(draftId).toMatch(/^draft:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/)
+
+      // Simulate an active proposal on the draft
+      state.controller.activeProposal.value = {
+        sql: 'SELECT * FROM products',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: { shape: 'rows', fields: [], envelope: null },
+        outputFields: ['id'],
+        usedTables: [],
+        changeSummary: []
+      }
+      state.controller.currentTaskId.value = 'task-draft-old'
+      await tick()
+
+      // User saves endpoint in workbench -> props.endpoint acquired real id
+      props.endpoint = { id: 'ep-saved-real', rowVersion: 1 } as any
+      await tick()
+
+      // resolvedEndpointId switches to real id
+      expect(state.resolvedEndpointId.value).toBe('ep-saved-real')
+      expect(state.controller.currentScope.value.endpointId).toBe('ep-saved-real')
+
+      // Proposal and task are cleared / invalidated
+      expect(state.controller.activeProposal.value).toBeNull()
+      expect(state.controller.currentTaskId.value).toBe('')
+    })
+
+    it('generates a new isolated draft UUID when switching to another new endpoint form', async () => {
+      const form1 = {
+        datasourceId: 'ds-1',
+        selectedTables: [],
+        agentContext: null
+      }
+      const { state, props } = mount({
+        open: true,
+        endpoint: null,
+        form: form1
+      })
+      await tick()
+
+      const firstDraftId = state.resolvedEndpointId.value
+      expect(firstDraftId).toMatch(/^draft:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/)
+
+      // User switches to a different new endpoint (form reference changes)
+      const form2 = {
+        datasourceId: 'ds-2',
+        selectedTables: [],
+        agentContext: null
+      }
+      props.form = form2 as any
+      await tick()
+
+      const secondDraftId = state.resolvedEndpointId.value
+      expect(secondDraftId).toMatch(/^draft:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/)
+      expect(secondDraftId).not.toBe(firstDraftId)
+      expect(state.controller.currentScope.value.endpointId).toBe(secondDraftId)
+    })
   })
 })

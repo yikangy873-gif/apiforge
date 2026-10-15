@@ -175,14 +175,48 @@ export function getSqlAgentCsrfToken(): string {
   return activeCsrfToken
 }
 
+export function generateDraftUuid(): string {
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16)
+      crypto.getRandomValues(bytes)
+      bytes[6] = (bytes[6] & 0x0f) | 0x40 // Version 4
+      bytes[8] = (bytes[8] & 0x3f) | 0x80 // Variant RFC 4122
+      const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+    }
+  }
+  throw new Error('Web Crypto API 不可用，无法生成符合 RFC 4122 的标准草稿 UUID')
+}
+
+export function isDraftEndpointId(id: string): boolean {
+  return typeof id === 'string' && id.startsWith('draft:')
+}
+
+export function parseDraftId(id: string): string {
+  return id.startsWith('draft:') ? id.slice('draft:'.length) : id
+}
+
+export function buildSqlAgentTaskBasePath(appId: string, endpointId: string): string {
+  const encApp = encodeURIComponent(appId)
+  if (isDraftEndpointId(endpointId)) {
+    const draftId = parseDraftId(endpointId)
+    return `${apiBase()}/api/apps/${encApp}/sql-agent/drafts/${encodeURIComponent(draftId)}/tasks`
+  }
+  return `${apiBase()}/api/apps/${encApp}/endpoints/${encodeURIComponent(endpointId)}/sql-agent/tasks`
+}
+
 /** Extract strictly permitted draft fields per contract */
-export function extractDraftSubset(form: EndpointInput, endpoint: Endpoint): SqlAgentDraftSubset {
+export function extractDraftSubset(form: EndpointInput, endpoint?: Endpoint | null): SqlAgentDraftSubset {
   return {
     mode: 'script',
     method: form.method,
     datasourceId: form.datasourceId,
-    rowVersion: endpoint.rowVersion ?? 0,
-    sql: form.sql,
+    rowVersion: endpoint?.rowVersion ?? 0,
+    sql: form.sql || '',
     params: (form.params || []).map(p => ({ ...p })),
     jsonExample: form.jsonExample || '',
     responseShape: form.responseShape ?? 'rows',
@@ -313,7 +347,7 @@ export async function createSqlAgentTask(
     headers['X-SQL-Agent-CSRF'] = activeCsrfToken
   }
   return fetchJsonText<SqlAgentTask>(
-    `${apiBase()}/api/apps/${encodeURIComponent(appId)}/endpoints/${encodeURIComponent(endpointId)}/sql-agent/tasks`,
+    buildSqlAgentTaskBasePath(appId, endpointId),
     {
       method: 'POST',
       headers,
@@ -332,7 +366,7 @@ export async function getSqlAgentTask(
   options?: SqlAgentRequestOptions
 ): Promise<SqlAgentTask> {
   return fetchJsonText<SqlAgentTask>(
-    `${apiBase()}/api/apps/${encodeURIComponent(appId)}/endpoints/${encodeURIComponent(endpointId)}/sql-agent/tasks/${encodeURIComponent(taskId)}`,
+    `${buildSqlAgentTaskBasePath(appId, endpointId)}/${encodeURIComponent(taskId)}`,
     { method: 'GET' },
     10_000,
     options,
@@ -351,7 +385,7 @@ export async function cancelSqlAgentTask(
     headers['X-SQL-Agent-CSRF'] = activeCsrfToken
   }
   await fetchJsonText<void>(
-    `${apiBase()}/api/apps/${encodeURIComponent(appId)}/endpoints/${encodeURIComponent(endpointId)}/sql-agent/tasks/${encodeURIComponent(taskId)}/cancel`,
+    `${buildSqlAgentTaskBasePath(appId, endpointId)}/${encodeURIComponent(taskId)}/cancel`,
     {
       method: 'POST',
       headers
@@ -376,7 +410,7 @@ export async function validateSqlAgentTask(
     headers['X-SQL-Agent-CSRF'] = activeCsrfToken
   }
   return fetchJsonText<SqlAgentValidateResult>(
-    `${apiBase()}/api/apps/${encodeURIComponent(appId)}/endpoints/${encodeURIComponent(endpointId)}/sql-agent/tasks/${encodeURIComponent(taskId)}/validate`,
+    `${buildSqlAgentTaskBasePath(appId, endpointId)}/${encodeURIComponent(taskId)}/validate`,
     {
       method: 'POST',
       headers,

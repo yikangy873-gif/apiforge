@@ -6,7 +6,11 @@ import {
 } from 'lucide-vue-next'
 import type { Endpoint, EndpointInput, AgentContext } from '../../types'
 import type { TableSelection } from '../../tableContext'
-import type { SqlAgentStatus, SqlAgentValidateResult } from '../../api/sqlAgent'
+import {
+  type SqlAgentStatus,
+  type SqlAgentValidateResult,
+  generateDraftUuid
+} from '../../api/sqlAgent'
 import { createSqlAgentController } from '../../sqlAgent'
 import { formatSql } from '../../editorText'
 import SqlAgentChatPane from './SqlAgentChatPane.vue'
@@ -108,9 +112,60 @@ function handleDialogKeydown(e: KeyboardEvent) {
   }
 }
 
+// Draft UUID management for unsaved endpoints
+const activeDraftId = ref<string>('')
+let lastFormRef: EndpointInput | null = null
+
+function getStableDraftId(form: EndpointInput): string {
+  try {
+    if (lastFormRef && lastFormRef !== form) {
+      activeDraftId.value = generateDraftUuid()
+    } else if (!activeDraftId.value) {
+      activeDraftId.value = generateDraftUuid()
+    }
+  } catch {
+    activeDraftId.value = ''
+  }
+  lastFormRef = form
+  return activeDraftId.value
+}
+
+// Watch endpoint changes: when saved (endpoint has id), clear activeDraftId
+watch(
+  () => props.endpoint?.id,
+  (newId) => {
+    if (newId) {
+      activeDraftId.value = ''
+    }
+  }
+)
+
+// Watch form reference changes for unsaved drafts: if form reference changes, assign new isolated draft UUID
+watch(
+  () => props.form,
+  (newForm, oldForm) => {
+    if (!props.endpoint?.id && oldForm && newForm !== oldForm) {
+      try {
+        activeDraftId.value = generateDraftUuid()
+      } catch {
+        activeDraftId.value = ''
+      }
+      lastFormRef = newForm
+    }
+  }
+)
+
+const resolvedEndpointId = computed(() => {
+  if (props.endpoint?.id) {
+    return props.endpoint.id
+  }
+  const draftId = getStableDraftId(props.form)
+  return draftId ? `draft:${draftId}` : ''
+})
+
 // Scope synchronization
 watch(
-  () => [props.appId, props.endpoint?.id || '', props.form.datasourceId] as const,
+  () => [props.appId, resolvedEndpointId.value, props.form.datasourceId] as const,
   ([appId, endpointId, datasourceId]) => {
     controller.switchScope(
       { appId, endpointId, datasourceId },
@@ -425,12 +480,12 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
         </div>
       </div>
 
-      <div v-if="!endpoint?.id || endpoint?.rowVersion === undefined" class="alert-banner info">
-        <AlertCircle :size="16" />
+      <div v-if="!endpoint?.id || endpoint?.rowVersion === undefined" class="alert-banner info draft-hint">
+        <Sparkles :size="16" />
         <div class="alert-content">
-          <div class="alert-title">接口草稿尚未保存</div>
+          <div class="alert-title">无需先保存，可直接生成 SQL</div>
           <div class="alert-desc">
-            必须先在工作台手动保存接口草稿以取得服务端 ID 与版本号，然后方可由 SQL Agent 进行安全生成。
+            生成后可预览并应用到当前草稿，确认无误后再保存。
           </div>
         </div>
       </div>
@@ -624,7 +679,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  padding: 1.5rem;
+  padding: 24px;
 }
 
 .sql-agent-modal {
@@ -639,11 +694,14 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   flex-direction: column;
   overflow: hidden;
   outline: none;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: #0f172a;
 }
 
 /* Header */
 .modal-header {
-  padding: 0.875rem 1.25rem;
+  padding: 12px 20px;
   border-bottom: 1px solid #e2e8f0;
   display: flex;
   justify-content: space-between;
@@ -655,12 +713,12 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 .header-brand {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 12px;
 }
 
 .brand-icon {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
   background: linear-gradient(135deg, #2563eb, #3b82f6);
   display: flex;
@@ -670,43 +728,45 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 }
 
 .header-title {
-  font-size: 1.125rem;
+  font-size: 16px;
   font-weight: 700;
   color: #0f172a;
   margin: 0;
+  line-height: 1.25;
 }
 
 .header-subtitle {
-  font-size: 0.75rem;
+  font-size: 12px;
   color: #64748b;
-  margin: 0.125rem 0 0;
+  margin: 2px 0 0;
 }
 
 .header-controls {
   display: flex;
   align-items: center;
-  gap: 0.625rem;
+  gap: 10px;
 }
 
 .model-tag {
-  font-size: 0.75rem;
+  font-size: 12px;
   color: #2563eb;
   background-color: #eff6ff;
   border: 1px solid #bfdbfe;
-  padding: 0.25rem 0.5rem;
+  padding: 3px 8px;
   border-radius: 6px;
 }
 
 .console-btn-link {
-  font-size: 0.75rem;
+  font-size: 12px;
   color: #475569;
   border: 1px solid #cbd5e1;
-  padding: 0.25rem 0.5rem;
+  padding: 3px 8px;
   border-radius: 6px;
   text-decoration: none;
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
+  font-family: inherit;
 }
 
 .console-btn-link:hover {
@@ -719,7 +779,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   border: none;
   color: #64748b;
   cursor: pointer;
-  padding: 0.25rem;
+  padding: 4px;
   border-radius: 6px;
   display: flex;
   align-items: center;
@@ -733,20 +793,20 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 
 /* Context Strip */
 .context-strip {
-  padding: 0.5rem 1.25rem;
+  padding: 8px 20px;
   background-color: #f8fafc;
   border-bottom: 1px solid #e2e8f0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.75rem;
+  font-size: 12px;
   flex-shrink: 0;
 }
 
 .strip-left {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 .strip-icon {
@@ -760,42 +820,43 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 
 .table-pills {
   display: flex;
-  gap: 0.375rem;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .table-pill {
   background-color: #e0e7ff;
   color: #3730a3;
-  padding: 0.125rem 0.375rem;
+  padding: 2px 6px;
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.6875rem;
+  font-size: 11.5px;
 }
 
 .strip-right {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 12px;
 }
 
 .muted-hint {
   color: #94a3b8;
-  font-size: 0.6875rem;
+  font-size: 11.5px;
 }
 
 .btn-manage-tables {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
   background-color: #ffffff;
   border: 1px solid #cbd5e1;
   color: #334155;
-  padding: 0.25rem 0.5rem;
+  padding: 3px 8px;
   border-radius: 6px;
-  font-size: 0.75rem;
+  font-size: 12px;
   cursor: pointer;
   font-weight: 500;
+  font-family: inherit;
 }
 
 .btn-manage-tables:hover {
@@ -809,7 +870,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   border-bottom: 2px solid #e2e8f0;
   max-height: 260px;
   overflow-y: auto;
-  padding: 0.75rem 1.25rem;
+  padding: 10px 20px;
   flex-shrink: 0;
 }
 
@@ -817,11 +878,11 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 0.5rem;
+  margin-bottom: 8px;
 }
 
 .pane-action-title {
-  font-size: 0.8125rem;
+  font-size: 13px;
   font-weight: 600;
   color: #1e293b;
 }
@@ -830,17 +891,18 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   background: none;
   border: none;
   color: #2563eb;
-  font-size: 0.75rem;
+  font-size: 12px;
   cursor: pointer;
+  font-family: inherit;
 }
 
 /* Alert banners */
 .alert-banner {
   display: flex;
   align-items: flex-start;
-  gap: 0.625rem;
-  padding: 0.5rem 1.25rem;
-  font-size: 0.75rem;
+  gap: 10px;
+  padding: 8px 20px;
+  font-size: 12px;
   flex-shrink: 0;
 }
 
@@ -861,13 +923,13 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 }
 
 .alert-desc {
-  margin-top: 0.125rem;
+  margin-top: 2px;
 }
 
 .console-link {
   color: #2563eb;
   text-decoration: underline;
-  margin-left: 0.25rem;
+  margin-left: 4px;
 }
 
 /* Mobile Tabs */
@@ -879,13 +941,14 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 
 .mobile-tab {
   flex: 1;
-  padding: 0.5rem;
+  padding: 8px;
   border: none;
   background: none;
-  font-size: 0.8125rem;
+  font-size: 12px;
   font-weight: 500;
   color: #64748b;
   cursor: pointer;
+  font-family: inherit;
 }
 
 .mobile-tab.active {
@@ -926,7 +989,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 
 /* SQL Preview Column */
 .preview-header {
-  padding: 0.75rem 1.25rem;
+  padding: 10px 20px;
   background-color: #ffffff;
   border-bottom: 1px solid #e2e8f0;
   flex-shrink: 0;
@@ -939,7 +1002,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 }
 
 .preview-title {
-  font-size: 0.875rem;
+  font-size: 13px;
   font-weight: 700;
   color: #0f172a;
 }
@@ -947,51 +1010,51 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 .preview-status-badges {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 .badge-status {
-  font-size: 0.75rem;
+  font-size: 12px;
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 6px;
 }
 
 .badge-status.ready {
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 6px;
 }
 
 .badge-status.applied {
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 6px;
 }
 
 .pill-green {
   background-color: #ecfdf5;
   color: #059669;
   border: 1px solid #a7f3d0;
-  padding: 0.125rem 0.375rem;
+  padding: 2px 6px;
   border-radius: 4px;
   font-weight: 600;
-  font-size: 0.6875rem;
+  font-size: 11px;
 }
 
 .pill-blue {
   background-color: #eff6ff;
   color: #2563eb;
   border: 1px solid #bfdbfe;
-  padding: 0.125rem 0.375rem;
+  padding: 2px 6px;
   border-radius: 4px;
   font-weight: 600;
-  font-size: 0.6875rem;
+  font-size: 11px;
 }
 
 .muted-note {
   color: #64748b;
-  font-size: 0.6875rem;
+  font-size: 11px;
 }
 
 .badge-status.warning {
@@ -1003,7 +1066,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 }
 
 .badge-status-empty {
-  font-size: 0.75rem;
+  font-size: 12px;
   color: #94a3b8;
   background: transparent;
   border: none;
@@ -1022,7 +1085,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   min-width: 0;
   width: 100%;
   max-width: 100%;
-  padding: 0.75rem 1.25rem;
+  padding: 10px 16px;
   overflow: hidden;
 }
 
@@ -1030,7 +1093,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.375rem 0.75rem;
+  padding: 6px 12px;
   background-color: #0f172a;
   border-top-left-radius: 8px;
   border-top-right-radius: 8px;
@@ -1041,7 +1104,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 }
 
 .code-lang {
-  font-size: 0.6875rem;
+  font-size: 11px;
   font-weight: 600;
   color: #94a3b8;
   letter-spacing: 0.05em;
@@ -1051,14 +1114,15 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 .btn-copy {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
   background-color: #1e293b;
   border: 1px solid #475569;
   color: #f1f5f9;
-  font-size: 0.6875rem;
-  padding: 0.125rem 0.375rem;
+  font-size: 11.5px;
+  padding: 2px 6px;
   border-radius: 4px;
   cursor: pointer;
+  font-family: inherit;
 }
 
 .btn-copy:hover {
@@ -1073,14 +1137,14 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   overflow: auto;
   min-width: 0;
   max-width: 100%;
-  padding: 0.75rem 1rem;
+  padding: 10px 14px;
 }
 
 .code-block {
   margin: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.8125rem;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.55;
   color: #e2e8f0;
   white-space: pre;
   min-width: 0;
@@ -1095,68 +1159,69 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   background-color: #ffffff;
   border: 1px dashed #cbd5e1;
   border-radius: 8px;
-  padding: 2rem;
+  padding: 28px;
   text-align: center;
 }
 
 .empty-icon {
   color: #94a3b8;
-  margin-bottom: 0.75rem;
+  margin-bottom: 10px;
 }
 
 .empty-title {
-  font-size: 0.875rem;
+  font-size: 13px;
   font-weight: 600;
   color: #334155;
-  margin-bottom: 0.25rem;
+  margin-bottom: 4px;
 }
 
 .empty-subtitle {
-  font-size: 0.75rem;
+  font-size: 12px;
   color: #94a3b8;
 }
 
 /* Footer Section of Right Column */
 .preview-footer-section {
-  padding: 0.75rem 1.25rem;
+  padding: 10px 16px;
   background-color: #ffffff;
   border-top: 1px solid #e2e8f0;
   display: flex;
   flex-direction: column;
-  gap: 0.625rem;
+  gap: 8px;
   flex-shrink: 0;
 }
 
 .helper-line {
-  font-size: 0.75rem;
+  font-size: 12px;
   color: #64748b;
 }
 
 .apply-err-box {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  font-size: 0.75rem;
+  gap: 6px;
+  font-size: 12px;
   color: #dc2626;
   background-color: #fef2f2;
-  padding: 0.375rem 0.5rem;
+  padding: 6px 8px;
   border-radius: 4px;
 }
 
 .action-buttons-group {
   display: flex;
-  gap: 0.75rem;
+  gap: 10px;
 }
 
 .btn {
-  padding: 0.5rem 1rem;
+  padding: 7px 14px;
   border-radius: 6px;
-  font-size: 0.8125rem;
+  font-size: 12px;
   font-weight: 500;
+  font-family: inherit;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.375rem;
+  gap: 6px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -1198,7 +1263,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 
 /* Modal Footer */
 .modal-footer {
-  padding: 0.75rem 1.25rem;
+  padding: 10px 20px;
   background-color: #ffffff;
   border-top: 1px solid #e2e8f0;
   display: flex;
@@ -1208,7 +1273,7 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
 }
 
 .footer-tip {
-  font-size: 0.75rem;
+  font-size: 12px;
   color: #64748b;
 }
 
@@ -1224,9 +1289,10 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   background-color: #f1f5f9;
   border: 1px solid #cbd5e1;
   color: #475569;
-  padding: 0.375rem 0.875rem;
+  padding: 5px 12px;
   border-radius: 6px;
-  font-size: 0.75rem;
+  font-size: 12px;
+  font-family: inherit;
   cursor: pointer;
 }
 

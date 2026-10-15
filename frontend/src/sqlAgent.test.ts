@@ -8,6 +8,10 @@ import {
   extractDraftSubset,
   setSqlAgentCsrfToken,
   getSqlAgentCsrfToken,
+  isDraftEndpointId,
+  parseDraftId,
+  buildSqlAgentTaskBasePath,
+  generateDraftUuid,
   type SqlAgentDraftSubset,
   type SqlAgentTask,
   type SqlAgentStatus
@@ -1739,6 +1743,437 @@ describe('SQL Agent API & Controller Key Regression Tests', () => {
       // Subsequent modification to requirements or form expires the applied baseline
       controller.businessLogic.value = '新商品需求'
       expect(controller.captureInputsBaseline()).not.toBe(controller.appliedBaselineSnapshot.value)
+    })
+  })
+
+  describe('12. Unsaved Draft SQL Agent: draft:UUID routes, rowVersion=0, null endpoint, handpicked tables, invalidation and isolation', () => {
+    it('generateDraftUuid uses randomUUID, falls back to getRandomValues RFC 4122 v4, and throws if crypto is unavailable', () => {
+      const rfc4122Regex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+      // Case 1: Standard randomUUID
+      const uuid1 = generateDraftUuid()
+      expect(uuid1).toMatch(rfc4122Regex)
+
+      // Case 2: Fallback when crypto.randomUUID is undefined, using crypto.getRandomValues
+      const originalRandomUUID = crypto.randomUUID
+      try {
+        ;(crypto as any).randomUUID = undefined
+        const uuidFallback = generateDraftUuid()
+        expect(uuidFallback).toMatch(rfc4122Regex)
+      } finally {
+        ;(crypto as any).randomUUID = originalRandomUUID
+      }
+
+      // Case 3: When crypto lacks both randomUUID and getRandomValues -> throws explicit error, never returns malformed path
+      const originalGetRandomValues = crypto.getRandomValues
+      try {
+        ;(crypto as any).randomUUID = undefined
+        ;(crypto as any).getRandomValues = undefined
+        expect(() => generateDraftUuid()).toThrowError(/Web Crypto API 不可用/)
+      } finally {
+        ;(crypto as any).randomUUID = originalRandomUUID
+        ;(crypto as any).getRandomValues = originalGetRandomValues
+      }
+    })
+
+    it('isDraftEndpointId, parseDraftId, and buildSqlAgentTaskBasePath resolve draft routes vs saved routes correctly', async () => {
+      expect(isDraftEndpointId('draft:550e8400-e29b-41d4-a716-446655440000')).toBe(true)
+      expect(isDraftEndpointId('ep-1')).toBe(false)
+      expect(isDraftEndpointId('')).toBe(false)
+
+      expect(parseDraftId('draft:550e8400-e29b-41d4-a716-446655440000')).toBe('550e8400-e29b-41d4-a716-446655440000')
+      expect(parseDraftId('ep-1')).toBe('ep-1')
+
+      const draftPath = buildSqlAgentTaskBasePath('app-test', 'draft:550e8400-e29b-41d4-a716-446655440000')
+      expect(draftPath).toContain('/api/apps/app-test/sql-agent/drafts/550e8400-e29b-41d4-a716-446655440000/tasks')
+
+      const savedPath = buildSqlAgentTaskBasePath('app-test', 'ep-1')
+      expect(savedPath).toContain('/api/apps/app-test/endpoints/ep-1/sql-agent/tasks')
+    })
+
+    it('all task API methods hit /sql-agent/drafts/{draftId}/tasks when endpointId starts with draft:', async () => {
+      setSqlAgentCsrfToken('active-csrf')
+      const draftId = 'd-1234'
+      const scopeEndpointId = `draft:${draftId}`
+
+      // 1. createSqlAgentTask
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ id: 'task-draft-1', status: 'ready' })
+      } as unknown as Response)
+
+      await createSqlAgentTask('app-1', scopeEndpointId, {
+        idempotencyKey: 'k-1',
+        draft: extractDraftSubset(mockForm(), null),
+        tables: [{ schema: 'public', name: 'items' }],
+        requirements: { businessLogic: 'Query items', inputs: [], outputs: [] },
+        relations: []
+      })
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringMatching(new RegExp(`/api/apps/app-1/sql-agent/drafts/${draftId}/tasks$`)),
+        expect.objectContaining({ method: 'POST' })
+      )
+
+      // 2. getSqlAgentTask
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ id: 'task-draft-1', status: 'ready' })
+      } as unknown as Response)
+
+      await getSqlAgentTask('app-1', scopeEndpointId, 'task-draft-1')
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringMatching(new RegExp(`/api/apps/app-1/sql-agent/drafts/${draftId}/tasks/task-draft-1$`)),
+        expect.objectContaining({ method: 'GET' })
+      )
+
+      // 3. cancelSqlAgentTask
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({})
+      } as unknown as Response)
+
+      await cancelSqlAgentTask('app-1', scopeEndpointId, 'task-draft-1')
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringMatching(new RegExp(`/api/apps/app-1/sql-agent/drafts/${draftId}/tasks/task-draft-1/cancel$`)),
+        expect.objectContaining({ method: 'POST' })
+      )
+
+      // 4. validateSqlAgentTask
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ canApply: true, configPatch: {} })
+      } as unknown as Response)
+
+      await validateSqlAgentTask('app-1', scopeEndpointId, 'task-draft-1', {
+        draft: extractDraftSubset(mockForm(), null),
+        tables: []
+      })
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringMatching(new RegExp(`/api/apps/app-1/sql-agent/drafts/${draftId}/tasks/task-draft-1/validate$`)),
+        expect.objectContaining({ method: 'POST' })
+      )
+    })
+
+    it('extractDraftSubset adapts to null and undefined endpoint by setting rowVersion=0 and fallback empty sql', () => {
+      const form = mockForm({ sql: '' })
+      const subsetNull = extractDraftSubset(form, null)
+      expect(subsetNull.rowVersion).toBe(0)
+      expect(subsetNull.sql).toBe('')
+      expect(subsetNull.datasourceId).toBe('ds-1')
+
+      const subsetUndefined = extractDraftSubset(form, undefined)
+      expect(subsetUndefined.rowVersion).toBe(0)
+
+      const subsetSaved = extractDraftSubset(form, mockEndpoint({ rowVersion: 7 }))
+      expect(subsetSaved.rowVersion).toBe(7)
+    })
+
+    it('canGenerate allows draft endpoint with null endpoint when datasource, csrf, and requirements exist', () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      controller.switchScope({ appId: 'app-1', endpointId: 'draft:uuid-101', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, null)
+
+      // Missing businessLogic & composerText -> false
+      controller.businessLogic.value = ''
+      expect(controller.canGenerate(mockStatus)).toBe(false)
+
+      // With businessLogic -> true
+      controller.businessLogic.value = '生成用户列表'
+      expect(controller.canGenerate(mockStatus)).toBe(true)
+
+      // Without csrf or disabled -> false
+      expect(controller.canGenerate({ enabled: false })).toBe(false)
+      expect(controller.canGenerate({ enabled: true, csrfToken: '' })).toBe(false)
+
+      // Without datasourceId -> false
+      const formNoDs = mockForm({ datasourceId: null })
+      controller.setOpen(true, formNoDs, null)
+      expect(controller.canGenerate(mockStatus)).toBe(false)
+    })
+
+    it('generates task when form has no SQL but user hand-picks tables', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm({
+        sql: '',
+        selectedTables: [
+          { schema: 'public', name: 'users' },
+          { schema: 'public', name: 'orders' }
+        ]
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'draft:uuid-202', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, null)
+      controller.businessLogic.value = '查询每个用户的订单总数'
+
+      let capturedBody: any = null
+      global.fetch = vi.fn().mockImplementation(async (url: string, init: any) => {
+        if (init?.method === 'POST') {
+          capturedBody = JSON.parse(init.body)
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () =>
+              JSON.stringify({
+                id: 'task-no-sql-1',
+                status: 'ready',
+                result: {
+                  status: 'proposed',
+                  proposal: {
+                    sql: 'SELECT u.id, count(o.id) FROM users u LEFT JOIN orders o ON u.id = o.user_id GROUP BY u.id',
+                    parameters: [],
+                    requestExample: { json: '{}' },
+                    responseContract: { shape: 'rows', fields: [], envelope: null },
+                    outputFields: ['id', 'count'],
+                    usedTables: [{ schema: 'public', name: 'users' }, { schema: 'public', name: 'orders' }],
+                    changeSummary: ['按用户统计订单数']
+                  }
+                }
+              })
+          } as Response
+        }
+        return { ok: false, status: 404, headers: new Headers(), text: async () => '{}' } as Response
+      })
+
+      await controller.generateTask(mockStatus, false)
+
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringMatching(/\/api\/apps\/app-1\/sql-agent\/drafts\/uuid-202\/tasks$/),
+        expect.anything()
+      )
+      expect(capturedBody).toBeDefined()
+      expect(capturedBody.draft.sql).toBe('')
+      expect(capturedBody.draft.rowVersion).toBe(0)
+      expect(capturedBody.tables).toEqual([
+        { schema: 'public', name: 'users' },
+        { schema: 'public', name: 'orders' }
+      ])
+      expect(controller.activeProposal.value).not.toBeNull()
+      expect(controller.activeProposal.value?.sql).toContain('GROUP BY u.id')
+    })
+
+    it('modifying current draft in memory causes proposal to expire and prevents apply', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm({ sql: '' })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'draft:uuid-303', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, null)
+      controller.businessLogic.value = '查询订单'
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () =>
+          JSON.stringify({
+            id: 'task-prop-1',
+            status: 'ready',
+            result: {
+              status: 'proposed',
+              proposal: {
+                sql: 'SELECT * FROM orders',
+                parameters: [],
+                requestExample: { json: '{}' },
+                responseContract: { shape: 'rows', fields: [], envelope: null },
+                outputFields: ['id'],
+                usedTables: [{ schema: 'public', name: 'orders' }],
+                changeSummary: ['查询全部订单']
+              }
+            }
+          })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+      expect(controller.activeProposal.value).not.toBeNull()
+      expect(controller.isProposalExpired()).toBe(false)
+
+      // User edits draft in workbench (e.g. types SQL or changes params)
+      form.sql = 'SELECT 1;'
+      expect(controller.isProposalExpired()).toBe(true)
+
+      // Attempting to apply proposal is rejected immediately
+      const applyResult = await controller.applyProposal(form, null)
+      expect(applyResult).toBe(false)
+    })
+
+    it('saving endpoint switches scope to real ID and invalidates old draft proposal', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm({ sql: '' })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'draft:uuid-404', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, null)
+      controller.businessLogic.value = '查询产品'
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () =>
+          JSON.stringify({
+            id: 'task-draft-prop',
+            status: 'ready',
+            result: {
+              status: 'proposed',
+              proposal: {
+                sql: 'SELECT * FROM products',
+                parameters: [],
+                requestExample: { json: '{}' },
+                responseContract: { shape: 'rows', fields: [], envelope: null },
+                outputFields: ['id'],
+                usedTables: [{ schema: 'public', name: 'products' }],
+                changeSummary: []
+              }
+            }
+          })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+      expect(controller.activeProposal.value).not.toBeNull()
+
+      // Endpoint is saved to server: acquired real id 'ep-saved-404' and rowVersion: 1
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-saved-404', datasourceId: 'ds-1' })
+
+      // Old proposal is cleared and invalidated
+      expect(controller.activeProposal.value).toBeNull()
+      expect(controller.currentTaskId.value).toBe('')
+
+      // Calling apply returns false
+      const applied = await controller.applyProposal(form, mockEndpoint({ id: 'ep-saved-404', rowVersion: 1 }))
+      expect(applied).toBe(false)
+    })
+
+    it('applies proposal to in-memory draft without calling any auto-save endpoint', async () => {
+      let appliedPatch: any = null
+      const controller = createSqlAgentController({
+        onApplySuccess: (patch) => {
+          appliedPatch = patch
+        }
+      })
+      const form = mockForm({ sql: '' })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'draft:uuid-505', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, null)
+      controller.businessLogic.value = '查询全部数据'
+
+      // Mock generateTask
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () =>
+          JSON.stringify({
+            id: 'task-draft-505',
+            status: 'ready',
+            result: {
+              status: 'proposed',
+              proposal: {
+                sql: 'SELECT id, name FROM items',
+                parameters: [],
+                requestExample: { json: '{}' },
+                responseContract: { shape: 'rows', fields: [], envelope: null },
+                outputFields: ['id', 'name'],
+                usedTables: [{ schema: 'public', name: 'items' }],
+                changeSummary: ['查询全部数据']
+              }
+            }
+          })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+
+      // Mock validate
+      let validateUrl = ''
+      global.fetch = vi.fn().mockImplementation(async (url: string) => {
+        validateUrl = url
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              canApply: true,
+              configPatch: {
+                sql: 'SELECT id, name FROM items',
+                params: [],
+                jsonExample: '{}',
+                responseShape: 'rows',
+                responseTemplate: ''
+              }
+            })
+        } as Response
+      })
+
+      const applyRes = await controller.applyProposal(form, null)
+      expect(applyRes).toBe(true)
+      expect(validateUrl).toContain('/api/apps/app-1/sql-agent/drafts/uuid-505/tasks/task-draft-505/validate')
+      expect(appliedPatch).toBeDefined()
+      expect(appliedPatch.sql).toBe('SELECT id, name FROM items')
+      expect(controller.conversation.isApplied.value).toBe(true)
+
+      // Ensure no endpoint PUT / POST / endpoints/{id} save was called
+      expect(fetch).not.toHaveBeenCalledWith(
+        expect.stringMatching(/\/api\/apps\/app-1\/endpoints(\/|$)/),
+        expect.anything()
+      )
+    })
+
+    it('isolates two unsaved draft editors completely', async () => {
+      const controller1 = createSqlAgentController()
+      const controller2 = createSqlAgentController()
+      const form1 = mockForm({ sql: '', datasourceId: 'ds-1' })
+      const form2 = mockForm({ sql: '', datasourceId: 'ds-1' })
+
+      controller1.switchScope({ appId: 'app-1', endpointId: 'draft:uuid-editor-A', datasourceId: 'ds-1' })
+      controller2.switchScope({ appId: 'app-1', endpointId: 'draft:uuid-editor-B', datasourceId: 'ds-1' })
+
+      controller1.setOpen(true, form1, null)
+      controller2.setOpen(true, form2, null)
+
+      controller1.businessLogic.value = '需求 A'
+      controller2.businessLogic.value = '需求 B'
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () =>
+          JSON.stringify({
+            id: 'task-A',
+            status: 'ready',
+            result: {
+              status: 'proposed',
+              proposal: {
+                sql: 'SELECT 1 AS a',
+                parameters: [],
+                requestExample: { json: '{}' },
+                responseContract: { shape: 'rows', fields: [], envelope: null },
+                outputFields: ['a'],
+                usedTables: [],
+                changeSummary: []
+              }
+            }
+          })
+      } as unknown as Response)
+
+      await controller1.generateTask(mockStatus, false)
+
+      // Controller 1 has proposal, task ID
+      expect(controller1.activeProposal.value?.sql).toBe('SELECT 1 AS a')
+      expect(controller1.currentTaskId.value).toBe('task-A')
+
+      // Controller 2 is completely isolated: no task, no proposal
+      expect(controller2.activeProposal.value).toBeNull()
+      expect(controller2.currentTaskId.value).toBe('')
+      expect(controller2.businessLogic.value).toBe('需求 B')
     })
   })
 })

@@ -12,7 +12,8 @@ import {
   getSqlAgentTask,
   cancelSqlAgentTask,
   validateSqlAgentTask,
-  extractDraftSubset
+  extractDraftSubset,
+  isDraftEndpointId
 } from './api/sqlAgent'
 import { ApiError } from './api/client'
 import { createSqlAgentConversation, formatExamplesPayload } from './sqlAgentConversation'
@@ -159,9 +160,9 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     const ep = getEndpoint()
     return buildSourceSnapshotFromDraftAndTables(
       f.datasourceId,
-      ep?.rowVersion,
+      ep?.rowVersion ?? 0,
       f.selectedTables,
-      ep ? extractDraftSubset(f, ep) : null
+      extractDraftSubset(f, ep)
     )
   }
 
@@ -203,7 +204,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
   function captureInputsBaseline(): string {
     const f = getForm()
     const ep = getEndpoint()
-    const draftSub = ep ? extractDraftSubset(f, ep) : null
+    const draftSub = extractDraftSubset(f, ep)
     const examples = formatExamplesPayload(conversation.requestJson.value, conversation.responseJson.value)
     return JSON.stringify({
       datasourceId: f.datasourceId,
@@ -224,7 +225,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     const examples = formatExamplesPayload(conversation.requestJson.value, conversation.responseJson.value)
     return JSON.stringify({
       scope: currentScope.value,
-      rowVersion: ep?.rowVersion,
+      rowVersion: ep?.rowVersion ?? 0,
       form: f,
       businessLogic: businessLogic.value.trim(),
       inputs: inputsList.value,
@@ -433,7 +434,10 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     try {
       const ep = getEndpoint()
       const f = getForm()
-      if (!ep?.id || ep.rowVersion === undefined) return false
+      const effectiveEndpointId = currentScope.value.endpointId || ep?.id
+      if (!effectiveEndpointId) return false
+      // If endpoint is a saved endpoint with an ID, require valid rowVersion
+      if (ep?.id && !isDraftEndpointId(effectiveEndpointId) && ep.rowVersion === undefined) return false
       if (!f.datasourceId) return false
       if (!businessLogic.value.trim() && !conversation.composerText.value.trim()) return false
     } catch {
@@ -584,7 +588,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     const ep = getEndpoint()
     const taskSourceSnapshot = sourceSnapshotOverride || buildSourceSnapshotFromDraftAndTables(
       targetScope.datasourceId,
-      ep?.rowVersion,
+      ep?.rowVersion ?? 0,
       payload.tables,
       payload.draft
     )
@@ -732,7 +736,12 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     }
 
     if (!canGenerate(statusData)) return
-    if (!ep?.id || !currentScope.value.appId) return
+    const effectiveEndpointId = currentScope.value.endpointId || ep?.id
+    if (!effectiveEndpointId || !currentScope.value.appId) return
+
+    if (!currentScope.value.endpointId && ep?.id) {
+      currentScope.value.endpointId = ep.id
+    }
 
     // If composerText is set and businessLogic is empty, sync from composerText
     if (!businessLogic.value.trim() && conversation.composerText.value.trim()) {
@@ -929,9 +938,14 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
 
     const ep = getEndpoint()
     const form = getForm()
-    if (!activeProposal.value || !ep?.id || !currentScope.value.appId) return false
+    const effectiveEndpointId = currentScope.value.endpointId || ep?.id
+    if (!activeProposal.value || !effectiveEndpointId || !currentScope.value.appId) return false
     if (isProposalExpired() || applying.value || isBusy.value || cancelling.value) {
       return false
+    }
+
+    if (!currentScope.value.endpointId && ep?.id) {
+      currentScope.value.endpointId = ep.id
     }
 
     applyError.value = null

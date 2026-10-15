@@ -207,4 +207,81 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
     expect(emitted.filter(e => e.event === 'retryPending')).toHaveLength(0)
     expect(emitted.filter(e => e.event === 'retryPolling')).toHaveLength(0)
   })
+
+  it('isolates role classes to message-user/message-assistant to avoid colliding with global .user', () => {
+    // 1. Template isolation: ensure :class="`message-${msg.role}`" is used, NOT :class="msg.role"
+    expect(descriptor.template?.content).toContain(':class="`message-${msg.role}`"')
+    expect(descriptor.template?.content).not.toMatch(/class="message-wrapper"\s+:class="msg\.role"/)
+
+    // 2. Scoped styles isolation: ensure updated selectors exist and legacy conflicting selectors are gone
+    const styleContent = descriptor.styles.map(s => s.content).join('\n')
+    expect(styleContent).toContain('.message-wrapper.message-user')
+    expect(styleContent).toContain('.message-wrapper.message-assistant')
+    expect(styleContent).toContain('.message-wrapper.message-system')
+    expect(styleContent).not.toMatch(/\.message-wrapper\.user\b/)
+    expect(styleContent).not.toMatch(/\.message-wrapper\.assistant\b/)
+
+    // 3. Ensure self-adaptation and wrapping styles are defined
+    expect(styleContent).toContain('min-width: 0;')
+    expect(styleContent).toContain('overflow-wrap: anywhere;')
+  })
+
+  it('renders messages with isolated classes and preserves message order and conversation behavior', async () => {
+    const { renderToString } = await import('@vue/server-renderer')
+    const { default: SqlAgentChatPane } = await import('./SqlAgentChatPane.vue')
+
+    const html = await renderToString(
+      Vue.createSSRApp(SqlAgentChatPane, {
+        messages: [
+          { id: 'msg-1', role: 'user', content: '查询近30天订单总金额', timestamp: 1000 },
+          { id: 'msg-2', role: 'assistant', content: '已为你生成 SQL 配置草稿', timestamp: 2000 },
+          { id: 'msg-3', role: 'system', content: '已自动对齐表结构', timestamp: 3000 }
+        ],
+        businessLogic: '',
+        inputsList: [],
+        outputsList: [],
+        relationsList: [],
+        requestJson: '',
+        responseJson: '',
+        isBusy: false,
+        isCreating: false,
+        cancelling: false,
+        taskError: null,
+        taskErrorCode: null,
+        taskRequestId: null,
+        clarificationAnswers: {},
+        canSend: true,
+        composerText: ''
+      })
+    )
+
+    // Extract class lists of all message-wrapper elements
+    const wrapperClasses = [...html.matchAll(/class="([^"]*message-wrapper[^"]*)"/g)].map(m => m[1].split(/\s+/))
+    expect(wrapperClasses).toHaveLength(3)
+
+    // First message is user: has message-wrapper and message-user, but NOT standalone "user" class
+    expect(wrapperClasses[0]).toContain('message-wrapper')
+    expect(wrapperClasses[0]).toContain('message-user')
+    expect(wrapperClasses[0]).not.toContain('user')
+    expect(html).toContain('查询近30天订单总金额')
+
+    // Second message is assistant: has message-wrapper and message-assistant, but NOT standalone "assistant" class
+    expect(wrapperClasses[1]).toContain('message-wrapper')
+    expect(wrapperClasses[1]).toContain('message-assistant')
+    expect(wrapperClasses[1]).not.toContain('assistant')
+    expect(html).toContain('已为你生成 SQL 配置草稿')
+
+    // Third message is system: has message-wrapper and message-system
+    expect(wrapperClasses[2]).toContain('message-wrapper')
+    expect(wrapperClasses[2]).toContain('message-system')
+    expect(html).toContain('已自动对齐表结构')
+
+    // Message order is preserved: msg-1 then msg-2 then msg-3
+    const userIndex = html.indexOf('查询近30天订单总金额')
+    const assistantIndex = html.indexOf('已为你生成 SQL 配置草稿')
+    const systemIndex = html.indexOf('已自动对齐表结构')
+    expect(userIndex).toBeGreaterThan(-1)
+    expect(assistantIndex).toBeGreaterThan(userIndex)
+    expect(systemIndex).toBeGreaterThan(assistantIndex)
+  })
 })
