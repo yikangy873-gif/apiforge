@@ -152,6 +152,7 @@ final class SqlAstValidator {
         if (!(e instanceof EqualsTo equals)) return false;
         Expression left=equals.getLeftExpression(), right=equals.getRightExpression();
         if (!(left instanceof Column) && right instanceof Column) { Expression temp=left; left=right; right=temp; }
+        if (right instanceof CastExpression cast && cast.getLeftExpression() instanceof JdbcNamedParameter) right=cast.getLeftExpression();
         if (!(left instanceof Column col) || !(right instanceof JdbcNamedParameter || right instanceof LongValue || right instanceof StringValue || right instanceof DoubleValue || right instanceof BooleanValue)) return false;
         Source source = scope.sources.values().iterator().next();
         return source.uniqueColumns.contains(identifier(col.getColumnName())) && scope.resolve(col).startsWith(source.id + ":");
@@ -200,6 +201,18 @@ final class SqlAstValidator {
             guard(parameter, "name", "parameterCharacter");
             require(":".equals(parameter.getParameterCharacter()) && NAME.matcher(parameter.getName()).matches(), "PARAMETERS", "仅支持 :name 命名参数");
             parameters.add(parameter.getName()); return Expr.empty();
+        }
+        if (expression instanceof CastExpression cast) {
+            guard(cast, "keyword", "leftExpression", "colDataType", "isImplicitCast");
+            require(cast.keyword == null || "CAST".equalsIgnoreCase(cast.keyword), "UNVERIFIED_CAST", "仅支持 CAST 或 :: 参数转换");
+            require(cast.getLeftExpression() instanceof JdbcNamedParameter, "UNVERIFIED_CAST", "类型转换仅允许命名标量参数");
+            var type=cast.getColDataType();
+            require(type != null, "UNVERIFIED_CAST", "转换必须指定内置类型");
+            guard(type, "dataType");
+            String target=type.getDataType().toLowerCase(Locale.ROOT);
+            require(Set.of("pg_catalog.int8","pg_catalog.int4","pg_catalog.int2","pg_catalog.numeric","pg_catalog.text","pg_catalog.varchar","pg_catalog.bool","pg_catalog.date","pg_catalog.timestamp","pg_catalog.uuid").contains(target),
+                    "UNVERIFIED_CAST", "仅支持明确允许的 PostgreSQL 内置标量类型，禁止自定义类型、数组和类型修饰");
+            return expression(cast.getLeftExpression(), scope, depth + 1);
         }
         if (expression instanceof JdbcParameter) throw fail("PARAMETERS", "禁止位置参数，请使用 :name");
         if (expression instanceof LongValue || expression instanceof DoubleValue || expression instanceof StringValue || expression instanceof BooleanValue || expression instanceof NullValue) {

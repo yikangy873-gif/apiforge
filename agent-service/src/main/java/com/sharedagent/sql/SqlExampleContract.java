@@ -80,7 +80,10 @@ public final class SqlExampleContract {
                 JsonNode value = paths.get(path);
                 require(value != null, "EXAMPLE_PARAMETER_PATH", "生成参数路径 " + path + " 不存在于用户请求示例；请保留原始路径或追问");
                 require(value.isNull() ? parameter.path("nullable").asBoolean() : matchesType(value, parameter.path("valueType").asString()),
-                    "EXAMPLE_PARAMETER_TYPE", "生成参数路径 " + path + " 的类型或空值规则与用户请求示例不一致");
+                    "EXAMPLE_PARAMETER_TYPE", "参数路径 " + path + "：用户请求示例 JSON 类型=" + exampleType(value)
+                        + "，生成 valueType=" + parameter.path("valueType").asString()
+                        + "，nullable=" + parameter.path("nullable").asBoolean()
+                        + "。保留请求示例的原始类型；数字字符串仍为 string，不得按数据库列或响应示例改成 integer/number。null 要求 nullable=true。同步修正 parameters 和 requestExample.json；根据列类型在 SQL 中使用允许的参数 CAST 适配，禁止修改用户输入类型；出参有歧义时再澄清。");
             }
         }
         if (examples.response() != null) {
@@ -97,6 +100,16 @@ public final class SqlExampleContract {
             require(examples.response().isObject() ? object || confirmed : !object,
                 "EXAMPLE_RESPONSE_SHAPE", "不能静默改变响应示例的对象/列表形状；对象改为列表须先提出 response_shape_array 问题并取得明确确认");
         }
+    }
+
+    private static String exampleType(JsonNode value) {
+        if(value.isNull())return "null";
+        if(value.isString())return "string";
+        if(value.isBoolean())return "boolean";
+        if(value.isIntegralNumber())return "integer";
+        if(value.isNumber())return "number";
+        if(value.isArray())return "array";
+        return "object";
     }
 
     private static JsonNode parseJson(JsonNode value, String label) {

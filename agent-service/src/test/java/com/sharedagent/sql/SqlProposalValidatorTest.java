@@ -268,6 +268,35 @@ class SqlProposalValidatorTest {
         assertEquals(List.of(),validator.validate(c,p));
     }
 
+    @Test void stringRequestCanCastParameterWithoutChangingContractOrObjectShape() {
+        for (String value : List.of("CAST(:id AS pg_catalog.int8)", ":id::pg_catalog.int8")) {
+            var c=(ObjectNode)context();c.putObject("examples").put("requestJson","{\"id\":\"73316\"}").put("responseJson","{\"id\":73316}");
+            var p=proposal("SELECT id FROM public.orders WHERE id="+value,"id");parameter(p,"id","id");
+            ((ObjectNode)p.path("proposal").path("parameters").get(0)).put("valueType","string");
+            p.withObject("proposal").withObject("requestExample").put("json","{\"id\":\"73316\"}");
+            p.withObject("proposal").withObject("responseContract").put("shape","object");
+            assertEquals(List.of(),validator.validate(c,p),value);
+        }
+    }
+
+    @Test void castsCannotHideUnknownTypesOrExpressions() {
+        for (String value : List.of("CAST(:id AS int8)", "CAST(:id AS uuid)", "CAST(:id AS pg_catalog.bigint)", "CAST(:id AS pg_catalog.integer)", "CAST(:id AS pg_catalog.boolean)", "CAST(:id AS public.custom_type)", "CAST(:id AS regclass)", "CAST(:id AS pg_catalog.int8[])", "CAST(:id AS pg_catalog.numeric(10,2))", "CAST(pg_catalog.pg_sleep(1) AS pg_catalog.int8)")) {
+            var p=proposal("SELECT id FROM public.orders WHERE id="+value,"id");parameter(p,"id","id");
+            assertRejected(p);
+        }
+    }
+
+    @Test void numericStringTypeMismatchExplainsRepairWithoutLeakingValue() {
+        var c=(ObjectNode)context();c.putObject("examples").put("requestJson","{\"id\":\"73316\"}");
+        var p=proposal("SELECT id FROM public.orders WHERE id=:id","id");parameter(p,"id","id");
+        p.withObject("proposal").withObject("requestExample").put("json","{\"id\":73316}");
+        var errors=validator.validate(c,p);
+        assertEquals("EXAMPLE_PARAMETER_TYPE",errors.get(0).code());
+        assertTrue(errors.get(0).message().contains("string"));
+        assertTrue(errors.get(0).message().contains("integer"));
+        assertFalse(errors.get(0).message().contains("73316"));
+    }
+
     @Test void responseExampleNamesMustMatchSqlAliasesRegardlessOfJsonKeyOrder() {
         var c=(ObjectNode)context(); c.putObject("examples").put("responseJson", "[{\"identifier\":1}]");
         assertFalse(validator.validate(c,proposal("SELECT id FROM public.orders", "id")).isEmpty());
