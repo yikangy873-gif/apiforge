@@ -81,6 +81,18 @@ class SqlAgentRouteTest {
                 assertEquals(204, cancelled.statusCode()); assertEquals("", cancelled.body());
                 var other = client.send(HttpRequest.newBuilder(URI.create(path.replace(endpoint, "other") + "/" + task)).GET().build(), HttpResponse.BodyHandlers.ofString());
                 assertEquals(404, other.statusCode());
+                int countBefore = platform.listEndpoints(app).size();
+                ObjectNode unsaved = create.deepCopy(); ((ObjectNode)unsaved.path("draft")).put("rowVersion", 0);
+                String draftPath = base + "/api/apps/" + app + "/sql-agent/drafts/11111111-1111-4111-8111-111111111111/tasks";
+                var draftResponse = client.send(HttpRequest.newBuilder(URI.create(draftPath)).header("X-SQL-Agent-CSRF", csrf)
+                        .POST(HttpRequest.BodyPublishers.ofString(unsaved.toString())).build(), HttpResponse.BodyHandlers.ofString());
+                assertEquals(202, draftResponse.statusCode(), draftResponse.body());
+                String draftTask = json.readTree(draftResponse.body()).path("id").asString();
+                var draftValidation = client.send(HttpRequest.newBuilder(URI.create(draftPath + "/" + draftTask + "/validate")).header("X-SQL-Agent-CSRF", csrf)
+                        .POST(HttpRequest.BodyPublishers.ofString(SqlAgentServiceTest.validationBody(unsaved).toString())).build(), HttpResponse.BodyHandlers.ofString());
+                assertEquals(200, draftValidation.statusCode(), draftValidation.body());
+                assertEquals(countBefore, platform.listEndpoints(app).size(), "unsaved Agent must never create a catalog endpoint");
+
             }
         }
     }

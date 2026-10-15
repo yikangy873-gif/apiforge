@@ -19,7 +19,7 @@ public final class SqlAgentController {
         service = new SqlAgentService(SqlAgentSettings.configured(), SqlAgentService.platformAccess(platform, metadata::tableStructure));
         http = new SqlAgentHttp(service);
     }
-    @RequestMapping({"/api/sql/agent/status", "/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks", "/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks/{taskId}", "/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks/{taskId}/{operation}"})
+    @RequestMapping({"/api/apps/{appId}/sql-agent/drafts/{draftId}/tasks", "/api/apps/{appId}/sql-agent/drafts/{draftId}/tasks/{taskId}", "/api/apps/{appId}/sql-agent/drafts/{draftId}/tasks/{taskId}/{operation}", "/api/sql/agent/status", "/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks", "/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks/{taskId}", "/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks/{taskId}/{operation}"})
     public ResponseEntity<?> handle(HttpServletRequest request) throws IOException {
         LocalRequest local = new LocalRequest(request.getRemoteAddr(), single(request, "Host"), single(request, "Origin"), single(request, "X-SQL-Agent-CSRF"));
         var result = http.handle(request.getMethod(), request.getRequestURI(), local, request.getInputStream());

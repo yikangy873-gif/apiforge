@@ -22,6 +22,46 @@ class SqlAgentServiceTest {
     static final String ORIGIN = "http://localhost:15173";
     static final String ACTOR = "local-developer";
 
+    @Test void unsavedDraftRouteGeneratesAndValidatesWithoutReadingOrSavingEndpoint() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode body = draft(); ((ObjectNode)body.path("draft")).put("rowVersion", 0);
+            String path = "/api/apps/app/sql-agent/drafts/11111111-1111-4111-8111-111111111111/tasks";
+            SqlAgentHttp http = new SqlAgentHttp(f.service);
+            assertTrue(SqlAgentHttp.matches(path));
+            var created = http.handle("POST", path, f.auth(), new java.io.ByteArrayInputStream(body.toString().getBytes(StandardCharsets.UTF_8)));
+            assertEquals(202, created.status());
+            String id = created.body().path("id").asString();
+            assertEquals(200, http.handle("GET", path + "/" + id, f.request(null), java.io.InputStream.nullInputStream()).status());
+            var valid = http.handle("POST", path + "/" + id + "/validate", f.auth(), new java.io.ByteArrayInputStream(validationBody(body).toString().getBytes(StandardCharsets.UTF_8)));
+            assertTrue(valid.body().path("canApply").asBoolean());
+            assertEquals(0, f.access.endpointReads.get());
+            assertStatus(404, () -> http.handle("GET", path.replace("11111111-1111", "22222222-2222") + "/" + id, f.request(null), java.io.InputStream.nullInputStream()));
+            ObjectNode changed = validationBody(body); ((ObjectNode)changed.path("draft")).put("sql", "select 1");
+            assertStatus(409, () -> http.handle("POST", path + "/" + id + "/validate", f.auth(), new java.io.ByteArrayInputStream(changed.toString().getBytes(StandardCharsets.UTF_8))));
+            f.access.sourceRevision++;
+            assertStatus(409, () -> http.handle("POST", path + "/" + id + "/validate", f.auth(), new java.io.ByteArrayInputStream(validationBody(body).toString().getBytes(StandardCharsets.UTF_8))));
+        }
+    }
+
+    @Test void draftSessionsKeepAppBoundaryVersionAndExpiryGuards() throws Exception {
+        MutableClock clock = new MutableClock();
+        try (Fixture f = new Fixture(Duration.ofSeconds(15), 100, clock)) {
+            ObjectNode body = draft();
+            String session = "~draft-11111111-1111-4111-8111-111111111111";
+            assertStatus(409, () -> f.service.create(f.auth(), "app", session, body));
+            ((ObjectNode)body.path("draft")).put("rowVersion", 0);
+            assertStatus(404, () -> f.service.create(f.auth(), "missing-app", session, body));
+            assertEquals(0, f.creates.get());
+            var task = f.service.create(f.auth(), "app", session, body);
+            assertStatus(404, () -> f.service.get(f.request(null), "app", "endpoint", task.path("id").asString()));
+            ObjectNode changed = body.deepCopy(); ((ObjectNode)changed.path("requirements")).put("businessLogic", "changed");
+            assertStatus(409, () -> f.service.create(f.auth(), "app", session, changed));
+            clock.millis += Duration.ofMinutes(31).toMillis();
+            assertStatus(404, () -> f.service.get(f.request(null), "app", session, task.path("id").asString()));
+            assertEquals(0, f.access.endpointReads.get());
+        }
+    }
+
     @Test void localBoundaryRequiresLiteralLoopbackHostExactOriginAndCsrf() throws Exception {
         try (Fixture f = new Fixture()) {
             var status = f.service.status(f.request(null));
@@ -505,8 +545,10 @@ class SqlAgentServiceTest {
         volatile String columnType = "int8", fetchedAt = "now", comment = "", savedRevision = "saved-revision";
         volatile Runnable onAnalyze = () -> {};
         volatile boolean fail;
+        final AtomicInteger endpointReads = new AtomicInteger();
         final AtomicInteger analyses = new AtomicInteger(); final List<Boolean> refreshes = new CopyOnWriteArrayList<>();
-        public JsonNode endpoint(String app, String endpoint) { return JSON.createObjectNode().put("id", endpoint).put("appId", app).put("rowVersion", rowVersion).put("revisionId", savedRevision).put("datasourceId", "source"); }
+        public void app(String app) { if (!"app".equals(app)) throw RuleException.notFound("app missing"); }
+        public JsonNode endpoint(String app, String endpoint) { endpointReads.incrementAndGet(); return JSON.createObjectNode().put("id", endpoint).put("appId", app).put("rowVersion", rowVersion).put("revisionId", savedRevision).put("datasourceId", "source"); }
         public SqlAgentService.Source source(String id) { return new SqlAgentService.Source(sourceRevision, "public"); }
         public MetadataService.TableStructure table(String id, String schema, String name, boolean refresh) {
             refreshes.add(refresh);

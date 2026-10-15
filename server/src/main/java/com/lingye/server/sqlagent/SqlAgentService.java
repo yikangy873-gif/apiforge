@@ -20,6 +20,7 @@ public final class SqlAgentService implements AutoCloseable {
     public record Source(long revision, String schema) {}
     public interface Access {
         JsonNode endpoint(String appId, String endpointId);
+        void app(String appId);
         Source source(String sourceId);
         MetadataService.TableStructure table(String sourceId, String schema, String name, boolean refresh);
         SqlAnalysis.Analysis analyze(JsonNode body);
@@ -29,6 +30,7 @@ public final class SqlAgentService implements AutoCloseable {
     }
     public static Access platformAccess(Platform platform, Tables tables) {
         return new Access() {
+            public void app(String appId) { platform.getApp(appId); }
             public JsonNode endpoint(String appId, String endpointId) { return JSON.valueToTree(platform.getEndpoint(appId, endpointId)); }
             public Source source(String sourceId) { var source = platform.metadataSource(sourceId); return new Source(source.revision(), source.schema()); }
             public MetadataService.TableStructure table(String sourceId, String schema, String name, boolean refresh) { return tables.get(sourceId, schema, name, refresh); }
@@ -98,7 +100,7 @@ public final class SqlAgentService implements AutoCloseable {
             if (current.cancelled) throw RuleException.conflict("任务已取消，请使用新请求重新生成");
             // Freeze this prepared body before the first POST. An unknown remote outcome must reuse it byte for byte.
             if (current.prepared == null) current.prepared = bounded(() -> prepare(current, false));
-            else access.endpoint(app, endpoint);
+            else resolveSaved(app, endpoint);
             JsonNode created;
             try { created = gateway.create(key, current.prepared.request); }
             catch (RuleException error) {
@@ -119,11 +121,11 @@ public final class SqlAgentService implements AutoCloseable {
         } finally { current.creating.set(false); }
     }
     public ObjectNode get(LocalRequest local, String app, String endpoint, String taskId) {
-        authorize(local, false); Snapshot snapshot = owned(app, endpoint, taskId); access.endpoint(app, endpoint);
+        authorize(local, false); Snapshot snapshot = owned(app, endpoint, taskId); resolveSaved(app, endpoint);
         return visible(ownedRemote(gateway.get(taskId, resource(app, endpoint)), snapshot, taskId), snapshot);
     }
     public void cancel(LocalRequest local, String app, String endpoint, String taskId) {
-        authorize(local, true); Snapshot snapshot = owned(app, endpoint, taskId); access.endpoint(app, endpoint);
+        authorize(local, true); Snapshot snapshot = owned(app, endpoint, taskId); resolveSaved(app, endpoint);
         snapshot.cancelled = true;
         gateway.cancel(taskId, resource(app, endpoint));
     }
@@ -143,7 +145,7 @@ public final class SqlAgentService implements AutoCloseable {
                 throw RuleException.conflict("保存版本、数据源或表结构已变化，请重新生成");
             ObjectNode result = AgentProposalMapper.validate(remote, body.path("draft"), access);
             // Catch edits made while final static checks ran; no execution or catalog writes occur here.
-            if (!refreshed.savedVersion.equals(savedStamp(access.endpoint(app, endpoint))))
+            if (!refreshed.savedVersion.equals(savedStamp(resolveSaved(app, endpoint))))
                 throw RuleException.conflict("校验期间接口保存版本已变化，请重新生成");
             if (snapshot.cancelled || closed) throw RuleException.conflict("任务已取消或服务已关闭");
             if (access.source(body.path("draft").path("datasourceId").asString()).revision() != refreshed.request.path("context").path("datasourceRevision").asLong())
@@ -181,7 +183,7 @@ public final class SqlAgentService implements AutoCloseable {
                 copyPriorContext(parent.prepared.request.path("context"), priorContext);
             }
         }
-        JsonNode saved = access.endpoint(snapshot.app, snapshot.endpoint); checkSaved(draft, saved);
+        JsonNode saved = resolveSaved(snapshot.app, snapshot.endpoint); checkSaved(draft, saved);
         String sourceId = text(draft, "datasourceId", 128);
         Source source = access.source(sourceId);
         LinkedHashMap<String, JsonNode> tables = new LinkedHashMap<>();
@@ -228,7 +230,7 @@ public final class SqlAgentService implements AutoCloseable {
         if (body.has("previousTaskId")) {
             request.set("previousTaskId", body.path("previousTaskId")); request.set("answers", body.path("answers"));
         }
-        if (!savedStamp(saved).equals(savedStamp(access.endpoint(snapshot.app, snapshot.endpoint))) || source.revision() != access.source(sourceId).revision())
+        if (!savedStamp(saved).equals(savedStamp(resolveSaved(snapshot.app, snapshot.endpoint))) || source.revision() != access.source(sourceId).revision())
             throw RuleException.conflict("准备期间保存版本或数据源已改变，请重新生成");
         require(bytes(request) <= REQUEST_LIMIT, "任务请求不能超过 144 KiB");
         return new Prepared(request, summaries, savedStamp(saved));
@@ -334,7 +336,15 @@ public final class SqlAgentService implements AutoCloseable {
                 || (mutate && (request.csrfToken() == null || !MessageDigest.isEqual(csrfToken.getBytes(java.nio.charset.StandardCharsets.UTF_8), request.csrfToken().getBytes(java.nio.charset.StandardCharsets.UTF_8)))))
             throw new RuleException(403, "SQL Agent 仅允许本机受信任工作台请求", null, null, null, null, "SQL_AGENT_LOCAL_ONLY");
     }
-    private static void identifiers(String app, String endpoint) { require(app != null && endpoint != null && app.matches("[A-Za-z0-9_-]{1,128}") && endpoint.matches("[A-Za-z0-9_-]{1,128}"), "接口标识不合法"); }
+    // Draft sessions are ephemeral and live only in the bounded snapshot store. No catalog write.
+    private JsonNode resolveSaved(String app, String endpoint) {
+        if (endpoint.startsWith("~draft-")) {
+            access.app(app);
+            return object().put("rowVersion", 0);
+        }
+        return access.endpoint(app, endpoint);
+    }
+    private static void identifiers(String app, String endpoint) { require(app != null && endpoint != null && app.matches("[A-Za-z0-9_-]{1,128}") && (endpoint.matches("[A-Za-z0-9_-]{1,128}") || endpoint.matches("~draft-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")), "接口标识不合法"); }
     private static String resource(String app, String endpoint) { return "lingye:" + hash(app + "\0" + endpoint); }
     private <T> T bounded(Callable<T> work) {
         Future<T> future;
