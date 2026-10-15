@@ -1,0 +1,75 @@
+生成方式：内置 image_gen；以用户当前工作台截图为参考编辑。
+参考截图：/var/folders/66/ctdl8v215ybbrfzn77z4p3b80000gn/T/codex-clipboard-b9ee7126-46f0-440e-8f75-299b4c094ab6.png
+说明：设计示意，不表示已读取真实 bfm_user 结构或完成业务生成。实现时保留现有工作台外层布局。
+
+Use case: ui-mockup.
+Create one polished, high-resolution, pixel-sharp Chinese enterprise web app UI design image, a faithful redesign of the supplied screenshot, landscape approximately 2560 by 1600. This is a conversational SQL Agent modal design for the SAME currently running 灵页 · 接口工厂 workbench. Input image 1 is the edit target and visual style reference. Keep its dimmed existing workbench background, navy application chrome, white rounded modal, blue primary buttons, typography scale and thin gray dividers. Change only the SQL Agent modal interior and enlarge the modal enough for three practical columns. Do not invent another application, marketing landing page, decorative art, devices, or unrelated navigation.
+
+Primary requirement: User chooses database tables inside this modal, which loads the schema; then chats about business logic and pastes request/response JSON examples. Agent generates SQL and request/response configuration. User reviews and explicitly fills the existing workbench, clicks test, and publishes only after a successful test. Show a convincing filled-in conversation and useful generated preview, not another multi-input static form. Chinese text must be clean and legible, no gibberish.
+
+LAYOUT:
+Large centered white dialog taking about 94% width and 90% height, 16px corners, restrained shadow on gray translucent scrim. Clear header with same blue sparkles icon and title “SQL Agent”, subtitle “选好数据表，用对话生成 SQL 与接口配置”. Header right small green dot “已连接”, “模型管理 ↗”, close X.
+Under header a narrow workflow strip: “① 选择数据表  →  ② 对话生成  →  ③ 回填配置  →  ④ 测试  →  ⑤ 发布”. First two stages blue, rest neutral, no fake test pass or publication.
+Main body split in three columns: LEFT 22% table context; CENTER 43% actual chat; RIGHT 35% generated configuration. Borders and generous but efficient spacing.
+
+LEFT pane:
+Title “数据表” plus small outline “＋ 选择表”.
+Datasource dropdown “本机演示库”, schema dropdown “public”.
+Search field contains “bfm_user”, with magnifying glass. A selected table row with checked blue checkbox, small table icon, text “bfm_user”, pill “已选”.
+Below: light green status “表结构已读取 · 9 个字段”, and subtle “刷新结构”.
+Expanded table detail uses readable two-column rows, compact, no many checkbox controls: staff_id / bigint, staff_name / varchar, staff_code / varchar, email / varchar, phone / varchar, address / varchar, created_date / timestamp, state / varchar, state_date / timestamp. Tiny header “字段 / 类型”. Display these as illustrative schema fields for this mockup, not a claim that actual database introspection took place. Bottom muted “已选表会作为本次对话的上下文”.
+Add a compact collapsed secondary row “SQL 自动识别” with a small count 1; selected and SQL-referenced tables are not duplicate records. The main clearly discoverable table selection stays INSIDE the modal.
+
+CENTER pane:
+Title “与 Agent 对话”, small action “新对话”.
+Scrollable conversation, readable chat avatar markers, assistant bubbles light gray and user messages light pale blue.
+First short assistant message: “已读取 public.bfm_user 的表结构。告诉我查询逻辑，也可以直接粘贴请求和返回报文。”
+Next user message: “按 staffName 精确查询员工，返回字段按下面的示例。”
+Inside this user message render two compact code attachment cards with captions “请求报文” and “期望返回报文”; display the full JSON in monospace with subtle syntax colors.
+Request exact:
+{"staffName":"XX"}
+Response exact:
+{
+  "staff_id": 230247,
+  "staff_name": "翟小龙",
+  "staff_code": "AGLXS11276",
+  "email": "18953551788@189.cn",
+  "phone": "18953551788",
+  "address": "nil",
+  "created_date": "2025-05-12 16:24:52.0",
+  "state": "X",
+  "state_date": "2025-05-12 16:24:52.0"
+}
+Next assistant compact message: “staffName 将绑定 staff_name。姓名可能重复：返回列表，还是补充唯一条件后返回单个对象？”
+Show a small subsequent user answer, explicitly making this sample's cardinality decision: “同名时返回列表，每条记录保持这个结构。”
+Then concise assistant success response with icon: “已生成 SQL、1 个入参和 9 个返回字段。请在右侧确认配置。”
+At the bottom of chat, a pinned composer outlined in light blue with placeholder “继续描述逻辑，或粘贴请求 / 返回报文…”. Under composer optional understated chips “＋ 请求报文”, “＋ 返回报文”, “＋ 关联关系”; one blue send button labeled “发送” with arrow. This is the MAIN interaction, no old '业务需求描述 / 输入参数说明 / 输出字段说明' static form.
+
+RIGHT pane:
+Header “配置预览”, status pill “待回填”.
+Tabs “SQL” (selected blue underline), “入参 (1)”, “返回配置”, “变更对比”.
+A dark navy SQL code card with small “PostgreSQL” label, copy icon and clean syntax highlighting. Render coherent SQL:
+SELECT
+  staff_id,
+  staff_name,
+  staff_code,
+  email,
+  phone,
+  address,
+  created_date,
+  state,
+  state_date
+FROM public.bfm_user
+WHERE staff_name = :staffName;
+No LIMIT 1; never silently choose an arbitrary first person.
+Below code a compact “参数绑定” table with columns “参数 / 类型 / 请求路径” and one row “staffName / 文本 / staffName”. Small text “必填 · 从请求报文读取”.
+Below that a clean “返回配置” summary with “返回形态  列表” and “9 个字段，与报文示例对应”, and a few subtle field chips for the nine response keys.
+Then a restrained “将回填的内容” row/checklist: “SQL · 请求参数 · 请求示例 · 返回配置”.
+Preview must be actionable and readable, no giant blank area.
+
+BOTTOM full-width footer:
+left muted caption “回填后，在工作台点击测试；测试通过后发布。”
+right neutral “关闭”, prominent blue “回填到工作台 →”.
+Do not show automatic execution or automatic publication. Do not show fake test success. Do not place 数据表 as a tab alongside 请求参数/响应外壳/测试工作台 in the background.
+
+Keep the same professional blue/white enterprise design as the reference, existing background recognizable, no phone mockup, no decorative gradients, no floating annotations outside the interface. Text and SQL should be crisp. One coherent complete screenshot, not a collage.

@@ -461,11 +461,44 @@ defineExpose({ format, formatSql: formatSqlAction, formatJson: formatJsonAction,
 .code-toolbar button:hover, .code-find button:hover { background: #ffffff14; }
 .code-toolbar button:focus-visible, .code-find button:focus-visible, .code-toolbar input:focus-visible, .code-find input:focus-visible { outline: 2px solid #63adff; outline-offset: 1px; }
 .code-find button:disabled { opacity: .35; cursor: default; }
-.jump-control { display: flex; align-items: center; gap: 4px; color: #96a6bb; }
-.code-toolbar input, .code-find input { min-width: 0; border: 1px solid #ffffff24; border-radius: 4px; background: #00000018; color: inherit; font: inherit; padding: 3px 5px; }
-.jump-control input { width: 44px; appearance: textfield; }
-.jump-control input::-webkit-inner-spin-button { appearance: none; }
-.code-find input { width: min(260px, 55%); }
+.jump-control { display: inline-flex; align-items: center; gap: 3px; color: #96a6bb; font-size: 11px; }
+.code-toolbar input,
+.code-find input,
+.jump-control input {
+  min-width: 0;
+  width: auto;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  border-radius: 4px !important;
+  background: rgba(15, 23, 42, 0.6) !important;
+  color: #f0f3f7 !important;
+  font: inherit;
+  font-size: 11px !important;
+  padding: 1px 5px !important;
+  height: 22px !important;
+  line-height: 18px !important;
+  box-shadow: none !important;
+  outline: none !important;
+  box-sizing: border-box !important;
+}
+.jump-control input {
+  width: 38px !important;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.jump-control input::-webkit-inner-spin-button,
+.jump-control input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.code-toolbar input:focus,
+.code-find input:focus,
+.jump-control input:focus {
+  border-color: #3b82f6 !important;
+  background: rgba(15, 23, 42, 0.9) !important;
+  box-shadow: 0 0 0 1px #3b82f6 !important;
+}
+.code-find input { width: min(260px, 55%) !important; }
 .code-find > span { min-width: 55px; color: #9fb0c6; }
 .code-body { display: flex; min-height: 0; flex: 1; overflow: hidden; }
 .code-gutter { flex: 0 0 43px; padding-top: 13px; overflow: hidden; text-align: right; background: #ffffff03; color: #7d8a9c; }
@@ -524,7 +557,19 @@ textarea::selection {
 .json .string { color: #d43b45; }
 .json .keyword, .json .number { color: #2869ca; }
 .json .code-toolbar, .json .code-find, .json .code-status { border-color: #e4edf9; }
-.json .code-toolbar input, .json .code-find input { background: white; border-color: #d8e2ed; }
+.json .code-toolbar input,
+.json .code-find input,
+.json .jump-control input {
+  background: #ffffff !important;
+  border-color: #cbd5e1 !important;
+  color: #1e293b !important;
+}
+.json .code-toolbar input:focus,
+.json .code-find input:focus,
+.json .jump-control input:focus {
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 1px #2563eb !important;
+}
 .json .language-label, .json .jump-control { color: #61758f; }
 .json .code-toolbar button:hover, .json .code-find button:hover { background: #e7eef8; }
 .read-only { height: var(--editor-height, 258px); }
