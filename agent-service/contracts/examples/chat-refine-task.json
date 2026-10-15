@@ -1,0 +1,20 @@
+{
+  "idempotencyKey": "conversation-refine-synthetic-001",
+  "draft": {
+    "mode": "script", "method": "POST", "datasourceId": "synthetic-source",
+    "rowVersion": 1, "sql": "SELECT staff_id, staff_name FROM public.bfm_user",
+    "params": [], "jsonExample": "{}", "responseShape": "array",
+    "responseTemplate": "", "responseEncoding": "legacy"
+  },
+  "tables": [{"schema": "public", "name": "bfm_user"}],
+  "requirements": {
+    "businessLogic": "姓名改成包含匹配，其他规则保持。返回全部匹配员工列表。",
+    "inputs": [], "outputs": []
+  },
+  "relations": [],
+  "examples": {
+    "requestJson": "{\"staffName\":\"示例\"}",
+    "responseJson": "[{\"staff_id\":1,\"staff_name\":\"示例员工\"}]"
+  },
+  "refineTaskId": "owned-ready-task-id"
+}

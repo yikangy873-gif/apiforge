@@ -18,6 +18,8 @@ import static com.sharedagent.core.Json.*;
 /** Single-instance bounded scheduler. Persistent state and idempotency; network calls hold no database lock. */
 @Service
 public class AgentTasks {
+    private static final int RESULT_RESERVE_BYTES = 64 * 1024;
+    private static final int STATE_METADATA_RESERVE_BYTES = 8 * 1024;
     private static final Set<String> ACTIVE=Set.of("queued","preparing_context","understanding","generating","validating");
     private final DocumentStore store;private final Catalog catalog;private final AgentRegistry registry;private final ModelPermits permits;
     private final ConcurrentMap<String,Thread> running=new ConcurrentHashMap<>();
@@ -67,18 +69,25 @@ public class AgentTasks {
             if(!strings(client,"modelProfileIds",100).contains(modelId))throw new ApiException(403,"MODEL_FORBIDDEN","该接入系统未获模型授权");
             var profile=store.need("profiles",modelId);
             if(!profile.path("enabled").asBoolean()||!catalog.tested(profile))throw new ApiException(409,"MODEL_DISABLED","模型未启用或未通过测试");
-            int round=0;JsonNode previousOutput=null;
+            int round=0;JsonNode previousOutput=null;var clarifications=MAPPER.createArrayNode();
             if(request.has("previousTaskId")){
                 var previous=owned(client,tenant,actor,resource,text(request,"previousTaskId",128),agent);
                 require("needs_clarification".equals(previous.path("status").asString()),"只能回复仍待澄清的任务");
                 require(digest.equals(previous.path("contextDigest").asString())&&revision.equals(previous.path("sourceRevision").asString()),"原始上下文或源版本已变化，请重新发起任务");
                 round=previous.path("round").asInt()+1;require(round<=5,"澄清轮次已达上限，请整理需求后重新发起任务");
                 previousOutput=previous.path("result");validateAnswers(request.path("answers"),previousOutput.path("questions"));
+                // Preserve bounded, service-paired evidence outside the frozen context and its digest.
+                if(previous.path("clarifications").isArray())previous.path("clarifications").forEach(clarifications::add);
+                Map<String,JsonNode> answers=new HashMap<>();request.path("answers").forEach(a->answers.put(a.path("questionId").asString(),a.path("value")));
+                for(JsonNode question:previousOutput.path("questions")){
+                    var pair=clarifications.addObject();pair.set("question",question);pair.set("answer",answers.get(question.path("id").asString()));
+                }
+                require(clarifications.size()<=100,"澄清证据超过五轮上限，请整理需求后重新发起任务");
             }else require(!request.has("answers"),"answers 需要 previousTaskId");
             var tasks=store.all("tasks");long waiting=tasks.stream().filter(t->t.path("status").asString().equals("queued")).count();
             if(tasks.stream().filter(AgentTasks::active).anyMatch(t->clientId.equals(t.path("clientId").asString())&&tenant.equals(t.path("tenantId").asString())&&actor.equals(t.path("actorId").asString())&&agent.equals(t.path("agentId").asString())&&resource.equals(t.path("resourceRef").asString())))throw new ApiException(409,"RESOURCE_BUSY","该资源已有生成任务，请等待完成或先取消");
             long ownActive=tasks.stream().filter(AgentTasks::active).filter(t->clientId.equals(t.path("clientId").asString())).count();
-            if(waiting>=8||ownActive>=3||tasks.size()>=100||store.bytes("tasks")+bytes(request)*3L>32L*1024*1024||store.count("idempotency")>=10000||store.countClient("idempotency",clientId)>=1000)throw new ApiException(429,"TASK_CAPACITY","任务或幂等记录容量已满，请稍后重试");
+            if(waiting>=8||ownActive>=3||tasks.size()>=100||store.bytes("tasks")+(bytes(request)+(long)bytes(clarifications))*3L>32L*1024*1024||store.count("idempotency")>=10000||store.countClient("idempotency",clientId)>=1000)throw new ApiException(429,"TASK_CAPACITY","任务或幂等记录容量已满，请稍后重试");
             String id=UUID.randomUUID().toString(),now=Instant.now().toString();
             var t=object().put("id",id).put("clientId",clientId).put("tenantId",tenant).put("actorId",actor).put("resourceRef",resource)
                 .put("agentId",agent).put("contractVersion",capability.contractVersion()).put("artifactType",capability.artifactType()).put("status","queued")
@@ -86,6 +95,11 @@ public class AgentTasks {
                 .put("modelProfileId",modelId).put("modelVersion",profile.path("version").asLong()).put("clientVersion",client.path("version").asLong()).put("settingVersion",setting.path("version").asLong())
                 .put("sourceRevision",revision).put("contextDigest",digest).put("round",round).putNull("errorCode").putNull("errorMessage");
             t.set("context",request.path("context"));if(previousOutput!=null){t.set("previousResult",previousOutput);t.set("answers",request.path("answers"));}
+            if(!clarifications.isEmpty())t.set("clarifications",clarifications);
+            // A clarification retains this entire snapshot and adds its validated result.
+            // Admit only when both fit, including validation/error/status metadata, before a model call or task/idempotency writes.
+            if((long)bytes(t)+RESULT_RESERVE_BYTES+STATE_METADATA_RESERVE_BYTES>DocumentStore.MAX_PAYLOAD_BYTES)
+                throw new ApiException(413,"CLARIFICATION_HISTORY_LIMIT","澄清历史和任务上下文过大，无法保留本轮结果；请缩短本轮回答或整理需求后新建任务。上一轮仍可查看，回答不会被截断。");
             store.put("tasks",id,t);
             store.put("idempotency",idem,object().put("id",idem).put("clientId",clientId).put("taskId",id).put("requestHash",requestHash).put("expiresAt",Instant.now().plusSeconds(86400).toString()));
             catalog.audit("task.created",id);return visible(t);
@@ -111,7 +125,7 @@ public class AgentTasks {
     public void adminCancel(String id){store.locked(()->{var t=store.need("tasks",id);if(active(t)||"needs_clarification".equals(t.path("status").asString()))terminal(t,"cancelled","CANCELLED","管理员已取消",null);return null;});interrupt(id);}
     private void interrupt(String id){var thread=running.get(id);if(thread!=null)thread.interrupt();}
     public List<ObjectNode> summaries(){return store.all("tasks").stream().map(t->{var r=object();for(String key:List.of("id","clientId","tenantId","actorId","agentId","status","createdAt","updatedAt","errorCode"))r.set(key,t.path(key));return r;}).toList();}
-    private ObjectNode visible(ObjectNode t){var r=t.deepCopy();r.remove(List.of("context","previousResult","answers","clientVersion","settingVersion"));return r;}
+    private ObjectNode visible(ObjectNode t){var r=t.deepCopy();r.remove(List.of("context","previousResult","answers","clarifications","clientVersion","settingVersion"));return r;}
     private ObjectNode authorizedProfile(ObjectNode t){
         var c=store.get("clients",t.path("clientId").asString()).orElse(null);
         var p=store.get("profiles",t.path("modelProfileId").asString()).orElse(null);
@@ -163,11 +177,12 @@ public class AgentTasks {
         try{
             var t=checkpoint(id,"understanding");var capability=registry.get(t.path("agentId").asString());
             var prompt=object();prompt.set("context",t.path("context"));if(t.has("previousResult")){prompt.set("previousResult",t.path("previousResult"));prompt.set("answers",t.path("answers"));}
+            if(t.has("clarifications"))prompt.set("clarifications",t.path("clarifications"));
             JsonNode output=null;List<AgentCapability.Diagnostic> diagnostics=List.of();
             for(int attempt=0;attempt<3;attempt++){
                 t=checkpoint(id,"generating");var profile=authorizedProfile(t);
                 output=catalog.model().generate(catalog.endpoint(profile),capability.systemPrompt(),prompt.toString(),capability.outputSchema(),time(t,"deadline"));
-                t=checkpoint(id,"validating");diagnostics=capability.validate(t.path("context"),output);
+                t=checkpoint(id,"validating");diagnostics=capability.validate(t.path("context"),output,t.path("clarifications"));
                 if(diagnostics.isEmpty())break;
                 prompt.set("previousInvalidOutput",output);prompt.set("validationErrors",MAPPER.valueToTree(diagnostics));
                 prompt.put("repairInstruction","根据静态校验错误修复草稿；业务歧义请追问。不得扩大表范围、执行 SQL 或更改合同。");
@@ -193,7 +208,7 @@ public class AgentTasks {
         if(message==null)t.putNull("errorMessage");else t.put("errorMessage",message);
         if(result!=null)t.set("result",result);else t.remove("result");
         // Keep the bounded context only for a clarification continuation. All other terminal tasks retain no input snapshot.
-        if(!status.equals("needs_clarification"))t.remove(List.of("context","previousResult","answers"));
+        if(!status.equals("needs_clarification"))t.remove(List.of("context","previousResult","answers","clarifications"));
         store.put("tasks",t.path("id").asString(),t);catalog.audit("task."+status,t.path("id").asString());
     }
     private void cleanup(){

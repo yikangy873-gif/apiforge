@@ -89,6 +89,7 @@ class SqlAgentServiceTest {
             assertStatus(404, () -> f.service.get(f.auth(), "app", "other", id));
             assertStatus(404, () -> f.service.cancel(f.auth(), "app", "other", id));
             assertStatus(404, () -> f.service.validate(f.auth(), "app", "other", id, validationBody(first)));
+            f.task.put("status", "needs_clarification");
             f.access.fetchedAt = "later";
             ObjectNode next = first.deepCopy().put("idempotencyKey", "next-round-123").put("previousTaskId", id);
             next.putArray("answers").addObject().put("questionId", "q1").put("value", "yes");
@@ -244,6 +245,190 @@ class SqlAgentServiceTest {
         try (var service = new SqlAgentService(implicit, new Access())) { assertFalse(service.status(new LocalRequest("127.0.0.1", "localhost", null, null)).path("enabled").asBoolean()); }
     }
 
+
+    @Test void readyRefinementUsesCurrentExamplesAndOnlyFrozenServerProposal() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first = draft();
+            first.putObject("examples").put("requestJson", "{\"id\":9007199254740993}").put("responseJson", "[{\"id\":1}]");
+            String id = f.create(first).path("id").asString();
+            ((ObjectNode)f.task.path("result")).put("assistant", "untrusted extra result field").putObject("previousProposal").put("history", "not forwarded");
+            ObjectNode refine = refinement(first, id);
+            ((ObjectNode)refine.path("examples")).put("requestJson", "{\"id\":9007199254740995}");
+            f.create(refine);
+            JsonNode submitted = f.requests.getLast(), context = submitted.path("context");
+            assertEquals(refine.path("examples"), context.path("examples"));
+            assertEquals(Set.of("requirements", "assumptions", "proposal"), context.path("previousProposal").propertyNames());
+            assertEquals("select id from public.orders where id=:id", context.path("previousProposal").path("proposal").path("sql").asString());
+            assertFalse(context.path("previousProposal").has("previousProposal"));
+            assertFalse(submitted.has("refineTaskId"));
+            assertFalse(context.has("confirmedResponseShape"), "array examples do not need an object-shape confirmation marker");
+            assertNotEquals(f.requests.getFirst().path("contextDigest"), submitted.path("contextDigest"));
+            assertEquals(f.requests.getFirst().path("sourceRevision"), submitted.path("sourceRevision"));
+            assertEquals(Boolean.TRUE, f.access.refreshes.getLast(), "refinement must re-read real metadata");
+        }
+    }
+
+
+    @Test void refinementShapeConfirmationComesOnlyFromUnchangedExampleAndReadyServerProposal() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first = draft(); first.putObject("examples").put("responseJson", "{\"id\":1}");
+            String root = f.create(first).path("id").asString();
+            ObjectNode next = refinement(first, root);
+            f.create(next);
+            assertEquals("rows", f.requests.getLast().path("context").path("confirmedResponseShape").asString());
+            next = refinement(first, root).put("idempotencyKey", "changed-example-123");
+            ((ObjectNode)next.path("examples")).put("responseJson", "{\"id\":2}");
+            f.create(next);
+            assertFalse(f.requests.getLast().path("context").has("confirmedResponseShape"));
+            ObjectNode injected = draft().put("confirmedResponseShape", "rows");
+            assertStatus(400, () -> f.create(injected));
+        }
+    }
+
+    @Test void refinementRejectsNonReadyCancelledCrossResourceAndUnverifiedTasks() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first = draft(); String id = f.create(first).path("id").asString();
+            ObjectNode refine = refinement(first, id);
+            for (String status : List.of("queued", "generating", "needs_clarification", "failed", "cancelled", "timed_out")) {
+                f.task.put("status", status);
+                assertStatus(409, () -> f.create(refine));
+            }
+            f.task.put("status", "ready");
+            ((ObjectNode)f.task.path("validation")).put("staticChecksPassed", false);
+            assertStatus(409, () -> f.create(refine));
+            ((ObjectNode)f.task.path("validation")).put("staticChecksPassed", true);
+            assertStatus(404, () -> f.service.create(f.auth(), "app", "other", refine));
+            f.task.put("actorId", "wrong-actor");
+            assertStatus(404, () -> f.create(refine));
+            f.task.put("actorId", ACTOR);
+            f.service.cancel(f.auth(), "app", "endpoint", id);
+            assertStatus(409, () -> f.create(refine));
+            assertEquals(1, f.creates.get());
+        }
+    }
+
+    @Test void refinementRejectsChangedDraftSelectedTablesSavedSourceOrStructure() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first = draft(); String id = f.create(first).path("id").asString();
+            ObjectNode refine = refinement(first, id);
+            ObjectNode changedDraft = refine.deepCopy(); ((ObjectNode)changedDraft.path("draft")).put("sql", "select id from public.orders");
+            assertStatus(409, () -> f.create(changedDraft));
+            ObjectNode changedTables = refine.deepCopy(); changedTables.putArray("tables").addObject().put("schema", "public").put("name", "other");
+            assertStatus(409, () -> f.create(changedTables));
+            f.access.rowVersion++;
+            assertStatus(409, () -> f.create(refine));
+            f.access.rowVersion--; f.access.savedRevision = "another-saved-revision";
+            assertStatus(409, () -> f.create(refine));
+            f.access.savedRevision = "saved-revision"; f.access.sourceRevision++;
+            assertStatus(409, () -> f.create(refine));
+            f.access.sourceRevision--; f.access.columnType = "text";
+            assertStatus(409, () -> f.create(refine));
+            assertEquals(1, f.creates.get());
+        }
+    }
+
+    @Test void clarificationRequiresClarificationTaskAndUnchangedExplicitOriginalInputs() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first = draft(); first.putObject("examples").put("requestJson", "{\"id\":1}");
+            String id = f.create(first).path("id").asString();
+            ObjectNode next = continuation(first, id);
+            assertStatus(409, () -> f.create(next));
+            f.task.put("status", "needs_clarification");
+            for (String name : List.of("requirements", "relations", "examples", "draft", "tables")) {
+                ObjectNode changed = next.deepCopy();
+                if (name.equals("examples")) ((ObjectNode)changed.path(name)).put("requestJson", "{\"id\":2}");
+                if (name.equals("requirements")) ((ObjectNode)changed.path(name)).put("businessLogic", "different requirement");
+                if (name.equals("relations")) changed.putArray(name).add("different relation");
+                if (name.equals("draft")) ((ObjectNode)changed.path(name)).put("sql", "select id from public.orders");
+                if (name.equals("tables")) changed.putArray(name).addObject().put("schema", "public").put("name", "other");
+                assertStatus(409, () -> f.create(changed));
+            }
+            ObjectNode removedExamples = next.deepCopy(); removedExamples.remove("examples");
+            assertStatus(409, () -> f.create(removedExamples));
+            f.create(next);
+            assertEquals(f.requests.getFirst().path("contextDigest"), f.requests.getLast().path("contextDigest"));
+        }
+    }
+
+    @Test void refinedClarificationRetainsProjectionAndValidatesAfterAncestorsExpire() throws Exception {
+        MutableClock clock = new MutableClock();
+        try (Fixture f = new Fixture(Duration.ofSeconds(15), 100, clock)) {
+            ObjectNode first = draft(); first.putObject("examples").put("requestJson", "{\"id\":9007199254740993}").put("responseJson", "{\"id\":1}");
+            String root = f.create(first).path("id").asString();
+            clock.millis += Duration.ofMinutes(10).toMillis();
+            ObjectNode refine = refinement(first, root);
+            String refining = f.create(refine).path("id").asString();
+            JsonNode frozen = f.requests.getLast().path("context").path("previousProposal").deepCopy();
+            assertEquals("rows", f.requests.getLast().path("context").path("confirmedResponseShape").asString());
+            f.task.put("status", "needs_clarification");
+            clock.millis += Duration.ofMinutes(10).toMillis();
+            ObjectNode next = continuation(refine, refining);
+            String finalId = f.create(next).path("id").asString();
+            assertEquals(frozen, f.requests.getLast().path("context").path("previousProposal"));
+            assertEquals("rows", f.requests.getLast().path("context").path("confirmedResponseShape").asString());
+            assertEquals(f.requests.get(1).path("contextDigest"), f.requests.getLast().path("contextDigest"));
+            clock.millis += Duration.ofMinutes(21).toMillis();
+            assertStatus(404, () -> f.service.get(f.auth(), "app", "endpoint", root));
+            assertStatus(404, () -> f.service.get(f.auth(), "app", "endpoint", refining));
+            f.getIds.clear();
+            var result = f.service.validate(f.auth(), "app", "endpoint", finalId, validationBody(next));
+            assertTrue(result.path("canApply").asBoolean());
+            assertEquals(Set.of("sql", "params", "jsonExample", "responseShape", "responseTemplate"), result.path("configPatch").propertyNames());
+            assertEquals(List.of(finalId), f.getIds, "validation must not look up expired ancestors");
+        }
+    }
+
+    @Test void unknownRefinementCreationRetriesIdenticalRequestWithoutReadingAncestorAgain() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first = draft(); String id = f.create(first).path("id").asString();
+            ObjectNode refine = refinement(first, id);
+            f.failCreateOnce = true;
+            assertStatus(503, () -> f.create(refine));
+            assertEquals(2, f.requests.size());
+            int gets = f.getIds.size();
+            f.tasks.remove(id);
+            f.access.columnType = "text";
+            f.create(refine);
+            assertEquals(gets, f.getIds.size());
+            assertEquals(f.requests.get(1), f.requests.get(2));
+            assertEquals(f.keys.get(1), f.keys.get(2));
+        }
+    }
+
+    @Test void conversationInputsAndCombinedContextRemainBounded() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode invalid = draft(); invalid.putNull("examples");
+            assertStatus(400, () -> f.create(invalid));
+            ObjectNode badExample = draft(); badExample.putObject("examples").put("requestJson", "{\"id\":1} {}"); assertStatus(400, () -> f.create(badExample));
+            ObjectNode both = continuation(draft(), "other-task").put("refineTaskId", "ready-task");
+            assertStatus(400, () -> f.create(both));
+            for (String name : List.of("assistant", "system", "previousProposal")) {
+                ObjectNode injected = draft(); injected.putObject(name).put("sql", "select 1");
+                assertStatus(400, () -> f.create(injected));
+            }
+            ObjectNode overBody = draft(); ((ObjectNode)overBody.path("draft")).put("jsonExample", "x".repeat(144 * 1024));
+            assertStatus(400, () -> f.create(overBody));
+            f.access.comment = "x".repeat(75000);
+            ObjectNode first = draft(); String root = f.create(first).path("id").asString();
+            ((ObjectNode)f.task.path("result").path("requirements")).put("businessLogic", "x".repeat(60000));
+            assertStatus(400, () -> f.create(refinement(first, root)));
+            assertEquals(1, f.creates.get());
+        }
+    }
+
+    static ObjectNode refinement(ObjectNode first, String id) {
+        ObjectNode next = first.deepCopy().put("idempotencyKey", "refine-round-123").put("refineTaskId", id);
+        next.remove("previousTaskId"); next.remove("answers");
+        ((ObjectNode)next.path("requirements")).put("businessLogic", "Use fuzzy matching instead");
+        return next;
+    }
+    static ObjectNode continuation(ObjectNode first, String id) {
+        ObjectNode next = first.deepCopy().put("idempotencyKey", "answer-round-123").put("previousTaskId", id);
+        next.remove("refineTaskId");
+        next.putArray("answers").addObject().put("questionId", "q1").put("value", "yes");
+        return next;
+    }
+
     static final class MutableClock extends Clock {
         long millis = 100000;
         public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
@@ -281,6 +466,7 @@ class SqlAgentServiceTest {
     static final class Fixture implements AutoCloseable {
         final HttpServer remote; final ExecutorService executor = Executors.newCachedThreadPool(); final Access access = new Access(); final SqlAgentService service;
         final List<JsonNode> requests = new CopyOnWriteArrayList<>(); final List<String> keys = new CopyOnWriteArrayList<>();
+        final Map<String, ObjectNode> tasks = new ConcurrentHashMap<>(); final List<String> getIds = new CopyOnWriteArrayList<>();
         final AtomicInteger creates = new AtomicInteger(), cancels = new AtomicInteger(); final String remoteUrl;
         volatile ObjectNode task; volatile boolean failCreateOnce, oversize; volatile int responseCode = 200; volatile long delayMillis;
         volatile String authorization, resourceHeader;
@@ -295,12 +481,19 @@ class SqlAgentServiceTest {
                     if (exchange.getRequestURI().getPath().endsWith("/cancel")) { cancels.incrementAndGet(); exchange.sendResponseHeaders(204, -1); return; }
                     if (exchange.getRequestMethod().equals("POST")) {
                         creates.incrementAndGet(); JsonNode request = JSON.readTree(exchange.getRequestBody().readAllBytes()); requests.add(request); keys.add(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
-                        task = ready(request, "task-" + creates.get());
+                        task = ready(request, "task-" + creates.get()); tasks.put(task.path("id").asString(), task);
                     }
                     if (delayMillis > 0) Thread.sleep(delayMillis);
-                    int status = failCreateOnce ? 503 : responseCode; failCreateOnce = false;
+                    boolean create = exchange.getRequestMethod().equals("POST");
+                    int status = create && failCreateOnce ? 503 : responseCode; if (create) failCreateOnce = false;
+                    ObjectNode responseTask = task;
+                    if (!create) {
+                        String taskId = exchange.getRequestURI().getPath().substring("/v1/agents/sql-interface/tasks/".length());
+                        getIds.add(taskId); responseTask = tasks.get(taskId);
+                        if (responseTask == null) { exchange.sendResponseHeaders(404, -1); return; }
+                    }
                     if (status == 302) exchange.getResponseHeaders().set("Location", remoteUrl + "/secret-target");
-                    byte[] bytes = (oversize ? "x".repeat(200000) : task.toString()).getBytes(StandardCharsets.UTF_8);
+                    byte[] bytes = (oversize ? "x".repeat(200000) : responseTask.toString()).getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(status, bytes.length); exchange.getResponseBody().write(bytes);
                 } catch (InterruptedException error) { Thread.currentThread().interrupt(); }
                 finally { exchange.close(); }
@@ -319,7 +512,7 @@ class SqlAgentServiceTest {
         for (String name : List.of("actorId", "tenantId", "resourceRef", "contextDigest", "sourceRevision")) task.set(name, request.path(name));
         task.putObject("validation").put("staticChecksPassed", true).put("runtimeVerified", false);
         task.set("result", JSON.readTree("""
-          {"status":"proposed","questions":[],"assumptions":[],"proposal":{"sql":"select id from public.orders where id=:id", "parameters":[{"name":"id","valueType":"integer","required":true,"nullable":false,"requestPath":"data.id","itemType":null,"defaultValue":null}],"requestExample":{"json":"{}"},"responseContract":{"shape":"rows","fields":[{"name":"id","valueType":"integer"}],"envelope":null},"outputFields":["id"],"usedTables":[{"schema":"public","name":"orders"}],"changeSummary":[]}}
+          {"status":"proposed","questions":[],"requirements":{"businessLogic":"Find orders","relations":[],"inputs":[],"outputs":[]},"assumptions":[],"proposal":{"sql":"select id from public.orders where id=:id", "parameters":[{"name":"id","valueType":"integer","required":true,"nullable":false,"requestPath":"data.id","itemType":null,"defaultValue":null}],"requestExample":{"json":"{}"},"responseContract":{"shape":"rows","fields":[{"name":"id","valueType":"integer"}],"envelope":null},"outputFields":["id"],"usedTables":[{"schema":"public","name":"orders"}],"changeSummary":[]}}
           """));
         ((ObjectNode) task.path("result").path("proposal").path("requestExample")).put("json", "{\"data\":{\"id\":1}}");
         return task;

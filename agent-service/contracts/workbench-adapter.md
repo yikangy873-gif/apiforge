@@ -22,7 +22,19 @@
 }
 ```
 
-续轮可带 previousTaskId 和 answers:[{questionId,value}]；保留原始 draft/tables/requirements/relations，回答不改 businessLogic，以免 contextDigest 改变。修改需求须新任务。前端提交手选表，后端合并成功识别的SQL表；最终1至20表。新接口先保存得到 endpointId/rowVersion。
+续轮可带 previousTaskId 和 answers:[{questionId,value}]；保留原始 draft/tables/requirements/relations/examples，回答不改 businessLogic，以免 contextDigest 改变。修改需求须新任务。前端提交手选表，后端合并成功识别的SQL表；最终1至20表。新接口先保存得到 endpointId/rowVersion。
+
+## 对话输入扩展（2026-10-15）
+
+创建请求兼容新增 `examples?: {requestJson?: string, responseJson?: string}` 和 `refineTaskId?: string`。示例传 JSON 原文，缺失表示未提供；不传 null 或空串。每份最多 16 KiB UTF-8、嵌套最多 16 层，拒绝重复键、尾随 JSON、危险路径键。请求须对象，允许嵌套对象的点分标量路径；响应须对象或非空同形对象数组，首版不支持嵌套响应字段、数组参数。保留大整数及十进制精度。
+
+`refineTaskId` 用于对已生成提案继续修改，与 `previousTaskId` 互斥。后端核对旧任务同接口、未取消、ready、静态校验通过和相同源版本，从服务端旧结果投影 requirements/assumptions/proposal 到本轮 `context.previousProposal`，不接收浏览器聊天历史作为可信旧提案。新轮采用新幂等键；未知创建结果重试复用原 payload/键和冻结上下文。
+
+refine 后的澄清续轮只带 `previousTaskId + answers`，不再发送 refineTaskId；draft/tables/requirements/relations/examples 与被回答轮次相同，后端复用冻结 previousProposal。validate 刷新真实结构时仍使用冻结投影，当前有效任务不依赖祖先仍在 TTL 内。总上下文／请求／快照容量上限保持不变。
+
+已确认对象示例返回列表后，后端在同一 responseJson 原文继续 refine 时，可从已验证的旧列表提案派生 `context.confirmedResponseShape`；该标记随上下文冻结，不接受浏览器同名字段，示例改变后不继承。遇到追问 `response_shape_array`，用户明确回答 `返回列表` 可确认多条结果，其他回答不会被猜测为确认。
+
+界面默认隐藏表结构，保留“管理数据表”入口；这不改变后端读取真实结构。右侧只展示 SQL 与校验诊断。“应用到草稿”仍经 validate 原子应用五字段；“前往测试工作台”仅导航，未应用提案须先应用，绝不隐式保存、执行或发布。
 
 结构只由后端调用现有 MetadataController 有界缓存服务读取；不能信任浏览器结构。去掉 fetchedAt 后摘要，sourceRevision绑定draft、选表、保存版本、数据源revision及结构摘要。任何表读取失败都不调模型。并发及准备总时限有界，不借业务执行池。
 

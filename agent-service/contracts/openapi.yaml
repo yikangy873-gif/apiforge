@@ -937,6 +937,39 @@ components:
           - type: string
             maxLength: 100000
           - type: 'null'
+        examples:
+          type: object
+          additionalProperties: false
+          properties:
+            requestJson:
+              type: string
+              minLength: 1
+              x-maxUtf8Bytes: 16384
+              description: Strict JSON object text; scalar or nested object request paths, no arrays. Preserve numeric precision.
+            responseJson:
+              type: string
+              minLength: 1
+              x-maxUtf8Bytes: 16384
+              description: Strict JSON flat object or nonempty homogeneous array of flat objects.
+          description: Each example has at most 16 container levels; duplicate keys, trailing JSON and unsafe paths are rejected.
+        previousProposal:
+          type: object
+          additionalProperties: false
+          required: [requirements, assumptions, proposal]
+          properties:
+            requirements:
+              type: object
+            assumptions:
+              type: array
+              items:
+                type: string
+            proposal:
+              type: object
+          description: One-layer projection from an owned ready, statically validated result, supplied by the authenticated adapter. Validated against the existing output contract; no nested history.
+        confirmedResponseShape:
+          type: string
+          enum: [array, rows]
+          description: Adapter-owned refinement proof only. Requires a prior validated proposal with this shape and a byte-identical retained object response example. Never accepted directly from browser input.
         runtimeContract:
           anyOf:
           - type: object

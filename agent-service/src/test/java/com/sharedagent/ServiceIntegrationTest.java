@@ -26,6 +26,7 @@ class ServiceIntegrationTest {
     static HttpServer mock;static int modelPort;static ExecutorService mockThreads;
     static final AtomicInteger generations=new AtomicInteger();
     static volatile String mode="valid";
+    static volatile JsonNode capturedPrompt;
     static volatile CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(0);
     static final String CONTEXT="""
         {"dialect":"postgresql","tables":[{"schema":"public","name":"orders","columns":[{"name":"id","type":"bigint","nullable":false,"primaryKey":true,"unique":true}],"foreignKeys":[]}],"relations":[],"requirements":{"businessLogic":"查询订单编号","inputs":[],"outputs":[]}}
@@ -45,10 +46,26 @@ class ServiceIntegrationTest {
             try{
                 var request=JSON.readTree(exchange.getRequestBody().readAllBytes());String output="{\"ok\":true}";
                 if(request.path("messages").get(0).path("content").asString().contains("SQL Agent")){
+                    capturedPrompt=JSON.readTree(request.path("messages").get(1).path("content").asString());
                     generations.incrementAndGet();String currentMode=mode;entered.countDown();release.await(8,TimeUnit.SECONDS);
                     output=PROPOSAL;
                     if(currentMode.equals("invalid"))output=PROPOSAL.replace("SELECT id FROM public.orders LIMIT 10","DELETE FROM public.orders");
                     if(currentMode.equals("clarify")){var n=(ObjectNode)JSON.readTree(PROPOSAL);n.put("status","needs_clarification").putNull("proposal");n.withArray("questions").addObject().put("id","limit").put("text","返回多少条？");output=n.toString();}
+                    if(currentMode.equals("clarify_large")||currentMode.equals("clarify_larger")){
+                        var n=(ObjectNode)JSON.readTree(PROPOSAL);n.put("status","needs_clarification").putNull("proposal");
+                        for(int i=0;i<20;i++)n.withArray("questions").addObject().put("id","question_"+i).put("text","q".repeat(currentMode.equals("clarify_large")?1500:2000));
+                        output=n.toString();
+                    }
+                    if(currentMode.equals("clarify_shape")){var n=(ObjectNode)JSON.readTree(PROPOSAL);n.put("status","needs_clarification").putNull("proposal");n.withArray("questions").addObject().put("id","response_shape_array").put("text",com.sharedagent.sql.SqlExampleContract.SHAPE_QUESTION_TEXT);output=n.toString();}
+                    if(currentMode.startsWith("example_")){
+                        var n=(ObjectNode)JSON.readTree(PROPOSAL);var proposal=n.withObject("proposal");
+                        proposal.put("sql","SELECT id FROM public.orders WHERE id=:id LIMIT 10");
+                        String path=currentMode.equals("example_wrong_path")?"other":"data.id";
+                        proposal.withArray("parameters").addObject().put("name","id").put("valueType","integer").put("required",true).put("nullable",false).put("requestPath",path).putNull("itemType").putNull("defaultValue");
+                        proposal.withObject("requestExample").put("json",currentMode.equals("example_wrong_path")?"{\"other\":1}":"{\"data\":{\"id\":1}}");
+                        output=n.toString();
+                    }
+                    if(currentMode.equals("wrong_example_field"))output=PROPOSAL.replace("SELECT id FROM", "SELECT id AS other FROM").replace("\"id\"", "\"other\"");
                 }
                 var envelope=JSON.createObjectNode();var choice=envelope.putArray("choices").addObject();choice.put("finish_reason","stop");choice.putObject("message").put("role","assistant").put("content",output);
                 byte[] bytes=envelope.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(200,bytes.length);exchange.getResponseBody().write(bytes);
@@ -185,6 +202,75 @@ class ServiceIntegrationTest {
         mode="valid";var continuation=taskBody().put("previousTaskId",id);continuation.putArray("answers").addObject().put("questionId","limit").put("value","10");
         String next=submit(f,UUID.randomUUID().toString(),continuation);await(f,next,"ready");
         continuation.put("sourceRevision","v2");assertEquals(400,service(f,"POST","/v1/agents/sql-interface/tasks",continuation.toString(),UUID.randomUUID().toString(),"alice").statusCode());
+    }
+    @Test void invalidConversationContextIsRejectedBeforeModelScheduling()throws Exception{
+        var f=configured();int before=generations.get();
+        for(String malformed:List.of("[]","{} {}","{\"id\":1,\"id\":2}")){
+            var body=taskBody();body.withObject("context").putObject("examples").put("responseJson",malformed);
+            var response=service(f,"POST","/v1/agents/sql-interface/tasks",body.toString(),UUID.randomUUID().toString(),"alice");
+            assertEquals(400,response.statusCode(),response.body());
+        }
+        var body=taskBody();body.withObject("context").putObject("previousProposal").putObject("previousProposal");
+        assertEquals(400,service(f,"POST","/v1/agents/sql-interface/tasks",body.toString(),UUID.randomUUID().toString(),"alice").statusCode());
+        assertEquals(before,generations.get());
+    }
+    @Test void examplesAndPriorProposalReachModelAndInvalidPathsOrFieldsAreBlocked()throws Exception{
+        var f=configured();var body=taskBody();
+        body.withObject("context").putObject("examples").put("requestJson","{\"data\":{\"id\":9007199254740993}}").put("responseJson","[{\"id\":1}]");
+        var prior=(ObjectNode)JSON.readTree(PROPOSAL);prior.remove(List.of("status","questions"));body.withObject("context").set("previousProposal",prior);
+        mode="example_valid";String id=submit(f,UUID.randomUUID().toString(),body);await(f,id,"ready");
+        assertEquals(body.path("context").path("examples"),capturedPrompt.path("context").path("examples"));
+        assertEquals(prior,capturedPrompt.path("context").path("previousProposal"));
+        mode="example_wrong_path";id=submit(f,UUID.randomUUID().toString(),body);assertEquals("EXAMPLE_PARAMETER_PATH",await(f,id,"failed").path("diagnostics").get(0).path("code").asString());
+        mode="wrong_example_field";id=submit(f,UUID.randomUUID().toString(),body);assertEquals("EXAMPLE_RESPONSE_FIELDS",await(f,id,"failed").path("diagnostics").get(0).path("code").asString());
+        var invalidContinuation=body.deepCopy().put("previousTaskId",id);invalidContinuation.putArray("answers").addObject().put("questionId","anything").put("value","返回列表");
+        assertEquals(400,service(f,"POST","/v1/agents/sql-interface/tasks",invalidContinuation.toString(),UUID.randomUUID().toString(),"alice").statusCode());
+    }
+    @Test void shapeConfirmationUsesBoundQuestionsSurvivesMoreClarificationAndKeepsDigest()throws Exception{
+        var f=configured();var body=taskBody();body.withObject("context").putObject("examples").put("responseJson","{\"id\":1}");
+        mode="valid";String bad=submit(f,UUID.randomUUID().toString(),body);assertEquals("EXAMPLE_RESPONSE_SHAPE",await(f,bad,"failed").path("diagnostics").get(0).path("code").asString());
+        mode="clarify_shape";String first=submit(f,UUID.randomUUID().toString(),body);var firstTask=await(f,first,"needs_clarification");
+        var continuation=body.deepCopy().put("previousTaskId",first);continuation.putArray("answers").addObject().put("questionId","response_shape_array").put("value","返回列表");
+        mode="clarify";String second=submit(f,UUID.randomUUID().toString(),continuation);var secondTask=await(f,second,"needs_clarification");
+        continuation=body.deepCopy().put("previousTaskId",second);continuation.putArray("answers").addObject().put("questionId","limit").put("value","10");
+        mode="valid";String third=submit(f,UUID.randomUUID().toString(),continuation);var ready=await(f,third,"ready");
+        assertEquals(firstTask.path("contextDigest"),secondTask.path("contextDigest"));assertEquals(firstTask.path("contextDigest"),ready.path("contextDigest"));
+        assertFalse(ready.has("clarifications"));assertFalse(secondTask.has("clarifications"));
+        assertEquals(body.path("context"),capturedPrompt.path("context"));
+    }
+    @Test void genericAffirmationsAndAnswersToOtherQuestionsDoNotChangeShape()throws Exception{
+        var f=configured();var body=taskBody();body.withObject("context").putObject("examples").put("responseJson","{\"id\":1}");
+        for(String questionMode:List.of("clarify_shape","clarify")){
+            mode=questionMode;String first=submit(f,UUID.randomUUID().toString(),body);await(f,first,"needs_clarification");
+            var continuation=body.deepCopy().put("previousTaskId",first);continuation.putArray("answers").addObject().put("questionId",questionMode.equals("clarify_shape")?"response_shape_array":"limit").put("value",questionMode.equals("clarify_shape")?"是":"返回列表");
+            mode="valid";String second=submit(f,UUID.randomUUID().toString(),continuation);assertEquals("EXAMPLE_RESPONSE_SHAPE",await(f,second,"failed").path("diagnostics").get(0).path("code").asString());
+        }
+    }
+    @Test void clarificationHistoryReservesRoomForResultBeforeAcceptingAnotherRound()throws Exception{
+        assertClarificationHistoryRejectedBeforeScheduling("clarify_large");
+    }
+    @Test void oversizedClarificationSnapshotIsRejectedBeforeAnyTaskOrIdempotencyWrite()throws Exception{
+        assertClarificationHistoryRejectedBeforeScheduling("clarify_larger");
+    }
+    static void assertClarificationHistoryRejectedBeforeScheduling(String clarificationMode)throws Exception{
+        var f=configured();mode=clarificationMode;
+        String first=submit(f,UUID.randomUUID().toString(),taskBody());await(f,first,"needs_clarification");
+        var continuation=taskBody().put("previousTaskId",first);
+        for(int i=0;i<20;i++)continuation.withArray("answers").addObject().put("questionId","question_"+i).put("value","a".repeat(6900));
+        assertTrue(com.sharedagent.core.Json.bytes(continuation)<144*1024,"Each continuation remains within the HTTP task request budget");
+        String second=submit(f,UUID.randomUUID().toString(),continuation);await(f,second,"needs_clarification");
+        var store=app.getBean(DocumentStore.class);var saved=store.need("tasks",second).deepCopy();
+        long tasks=store.countClient("tasks",f.client()),keys=store.countClient("idempotency",f.client());int calls=generations.get();
+        continuation.put("previousTaskId",second);String rejectedKey=UUID.randomUUID().toString();entered=new CountDownLatch(1);
+        var rejected=service(f,"POST","/v1/agents/sql-interface/tasks",continuation.toString(),rejectedKey,"alice");
+        assertEquals(413,rejected.statusCode(),rejected.body());
+        assertEquals("CLARIFICATION_HISTORY_LIMIT",JSON.readTree(rejected.body()).path("code").asString());
+        assertFalse(entered.await(700,TimeUnit.MILLISECONDS),"Rejected history must not call the model");
+        assertEquals(calls,generations.get());assertEquals(saved,store.need("tasks",second));
+        assertEquals(tasks,store.countClient("tasks",f.client()));assertEquals(keys,store.countClient("idempotency",f.client()));
+        // A failed admission leaves both the previous clarification and this idempotency key usable.
+        mode="valid";continuation.withArray("answers").forEach(a->((ObjectNode)a).put("value","short answer"));
+        String recovered=submit(f,rejectedKey,continuation);await(f,recovered,"ready");
     }
     @Test void expiryKeepsIdempotencyTombstoneAndRestartDoesNotReplay()throws Exception{
         var f=configured();String key=UUID.randomUUID().toString();String id=submit(f,key,taskBody());await(f,id,"ready");int calls=generations.get();

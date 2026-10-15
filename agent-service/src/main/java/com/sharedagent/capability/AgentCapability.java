@@ -13,4 +13,6 @@ public interface AgentCapability {
     String systemPrompt();
     void validateContext(JsonNode context);
     List<Diagnostic> validate(JsonNode context,JsonNode output);
+    /** Evidence is paired by the task service from previously validated questions and caller answers. */
+    default List<Diagnostic> validate(JsonNode context,JsonNode output,JsonNode clarifications) { return validate(context,output); }
 }

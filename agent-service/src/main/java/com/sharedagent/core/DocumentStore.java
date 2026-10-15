@@ -12,6 +12,7 @@ import com.sharedagent.security.ApiException;
 /** Dedicated Agent database. No model/network work is permitted inside locked(). */
 @Repository
 public class DocumentStore {
+    public static final int MAX_PAYLOAD_BYTES = 512 * 1024;
     private final JdbcTemplate jdbc; private final TransactionTemplate transaction;
     public DocumentStore(JdbcTemplate jdbc,PlatformTransactionManager manager){
         this.jdbc=jdbc;this.jdbc.setQueryTimeout(3);transaction=new TransactionTemplate(manager);transaction.setTimeout(5);
@@ -29,7 +30,7 @@ public class DocumentStore {
     public ObjectNode need(String bucket,String id){return get(bucket,id).orElseThrow(()->new ApiException(404,"NOT_FOUND","记录不存在或已过期"));}
     public List<ObjectNode> all(String bucket){return jdbc.query("SELECT payload::text FROM agent_documents WHERE bucket=? ORDER BY updated_at DESC,id",(r,i)->(ObjectNode)Json.MAPPER.readTree(r.getString(1)),bucket);}
     public void put(String bucket,String id,ObjectNode value){
-        if(Json.bytes(value)>524288)throw new ApiException(413,"PAYLOAD_LIMIT","记录超过存储上限");
+        if(Json.bytes(value)>MAX_PAYLOAD_BYTES)throw new ApiException(413,"PAYLOAD_LIMIT","记录超过存储上限");
         jdbc.update("INSERT INTO agent_documents(bucket,id,payload) VALUES (?,?,?::jsonb) ON CONFLICT(bucket,id) DO UPDATE SET payload=excluded.payload,updated_at=now()",bucket,id,value.toString());
     }
     public void delete(String bucket,String id){jdbc.update("DELETE FROM agent_documents WHERE bucket=? AND id=?",bucket,id);}

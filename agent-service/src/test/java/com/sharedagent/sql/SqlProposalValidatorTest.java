@@ -252,6 +252,70 @@ class SqlProposalValidatorTest {
         assertRejected(p);
     }
 
+    @Test void generatedParametersMustUseProvidedExamplePathsAndTypes() {
+        var c=(ObjectNode)context(); c.putObject("examples").put("requestJson", "{\"data\":{\"id\":1}}");
+        var p=proposal("SELECT id FROM public.orders WHERE id=:id", "id"); parameter(p,"id","id");
+        p.withObject("proposal").withObject("requestExample").put("json", "{\"id\":1}");
+        assertFalse(validator.validate(c,p).isEmpty());
+        ((ObjectNode)p.path("proposal").path("parameters").get(0)).put("requestPath","data.id");
+        p.withObject("proposal").withObject("requestExample").put("json", "{\"data\":{\"id\":1}}");
+        assertEquals(List.of(),validator.validate(c,p));
+        c.withObject("examples").put("requestJson", "{\"data\":{\"id\":\"nil\"}}");
+        assertFalse(validator.validate(c,p).isEmpty());
+        c.withObject("examples").put("requestJson", "{\"data\":{\"id\":null}}");
+        assertFalse(validator.validate(c,p).isEmpty());
+        ((ObjectNode)p.path("proposal").path("parameters").get(0)).put("nullable",true);
+        assertEquals(List.of(),validator.validate(c,p));
+    }
+
+    @Test void responseExampleNamesMustMatchSqlAliasesRegardlessOfJsonKeyOrder() {
+        var c=(ObjectNode)context(); c.putObject("examples").put("responseJson", "[{\"identifier\":1}]");
+        assertFalse(validator.validate(c,proposal("SELECT id FROM public.orders", "id")).isEmpty());
+        assertEquals(List.of(),validator.validate(c,proposal("SELECT id AS identifier FROM public.orders", "identifier")));
+        c.withObject("examples").put("responseJson", "[{\"order_code\":\"nil\",\"id\":1}]");
+        assertEquals(List.of(),validator.validate(c,proposal("SELECT id,order_code FROM public.orders", "id","order_code")));
+    }
+
+    @Test void exampleShapeCannotChangeWithoutExplicitConfirmation() {
+        var c=(ObjectNode)context(); c.putObject("examples").put("responseJson", "{\"id\":1}");
+        var p=proposal("SELECT id FROM public.orders LIMIT 1", "id");
+        assertFalse(validator.validate(c,p).isEmpty());
+        p.withObject("proposal").withObject("responseContract").put("shape","object");
+        assertEquals(List.of(),validator.validate(c,p));
+        c.withObject("examples").put("responseJson", "[{\"id\":1}]");
+        assertFalse(validator.validate(c,p).isEmpty());
+    }
+
+    @Test void authenticatedRefinementShapeMarkerRequiresMatchingPriorProposal() {
+        var c=(ObjectNode)context(); c.putObject("examples").put("responseJson", "{\"id\":1}");
+        c.put("confirmedResponseShape","array");
+        assertThrows(IllegalArgumentException.class,()->validator.validateContext(c));
+        var p=proposal("SELECT id FROM public.orders", "id");
+        var previous=p.deepCopy(); previous.remove(List.of("status","questions")); c.set("previousProposal",previous);
+        assertEquals(List.of(),validator.validate(c,p));
+        c.put("confirmedResponseShape","object");
+        assertThrows(IllegalArgumentException.class,()->validator.validateContext(c));
+    }
+
+    @Test void reservedShapeQuestionMustHaveTheExplicitConfirmationText() {
+        var p=proposal("SELECT id FROM public.orders", "id"); p.put("status","needs_clarification").putNull("proposal");
+        p.withArray("questions").addObject().put("id","response_shape_array").put("text","您喜欢什么颜色？");
+        assertFalse(validator.validate(context(),p).isEmpty());
+    }
+
+    @Test void onlyTaskOwnedPairedEvidenceCanConfirmShapeAndLatestExplicitAnswerWins() {
+        var c=(ObjectNode)context();c.putObject("examples").put("responseJson","{\"id\":1}");
+        var p=proposal("SELECT id FROM public.orders", "id");
+        var evidence=JSON.createArrayNode();var pair=evidence.addObject();
+        pair.putObject("question").put("id",SqlExampleContract.SHAPE_QUESTION_ID).put("text",SqlExampleContract.SHAPE_QUESTION_TEXT);pair.put("answer","返回列表");
+        c.set("clarifications",evidence);
+        assertFalse(validator.validate(c,p).isEmpty(),"Input-context data cannot grant confirmation");
+        assertEquals(List.of(),validator.validate(c,p,evidence));
+        var revoked=pair.deepCopy();revoked.put("answer","保留对象");evidence.add(revoked);
+        assertFalse(validator.validate(c,p,evidence).isEmpty());
+        assertTrue(SqlProposalValidator.systemPrompt().contains(SqlExampleContract.SHAPE_QUESTION_TEXT));
+    }
+
     static void parameter(ObjectNode p, String name, String path) {
         p.withObject("proposal").withArray("parameters").addObject().put("name", name).put("valueType", "integer")
             .put("required", true).put("nullable", false).put("requestPath", path).putNull("itemType").putNull("defaultValue");

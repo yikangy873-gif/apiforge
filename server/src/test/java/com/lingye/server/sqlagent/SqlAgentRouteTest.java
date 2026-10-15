@@ -59,6 +59,7 @@ class SqlAgentRouteTest {
                 var status = client.send(HttpRequest.newBuilder(URI.create(base + "/api/sql/agent/status")).GET().build(), HttpResponse.BodyHandlers.ofString());
                 assertEquals(200, status.statusCode()); String csrf = json.readTree(status.body()).path("csrfToken").asString();
                 ObjectNode create = SqlAgentServiceTest.draft(); ((ObjectNode)create.path("draft")).put("datasourceId", sourceId);
+                create.putObject("examples").put("requestJson", "{\"data\":{\"id\":9007199254740993}}").put("responseJson", "[{\"id\":1}]");
                 String path = base + "/api/apps/" + app + "/endpoints/" + endpoint + "/sql-agent/tasks";
                 var rejected = client.send(HttpRequest.newBuilder(URI.create(path)).POST(HttpRequest.BodyPublishers.ofString(create.toString())).build(), HttpResponse.BodyHandlers.ofString());
                 assertEquals(403, rejected.statusCode()); assertEquals(0, remote.creates.get());
@@ -66,6 +67,12 @@ class SqlAgentRouteTest {
                         .header("X-Forwarded-For", "192.0.2.10").POST(HttpRequest.BodyPublishers.ofString(create.toString())).build(), HttpResponse.BodyHandlers.ofString());
                 assertEquals(202, response.statusCode(), response.body()); String task = json.readTree(response.body()).path("id").asString();
                 assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(""));
+                ObjectNode refine = SqlAgentServiceTest.refinement(create, task);
+                var refinement = client.send(HttpRequest.newBuilder(URI.create(path)).header("X-SQL-Agent-CSRF", csrf)
+                        .POST(HttpRequest.BodyPublishers.ofString(refine.toString())).build(), HttpResponse.BodyHandlers.ofString());
+                assertEquals(202, refinement.statusCode(), refinement.body()); task = json.readTree(refinement.body()).path("id").asString();
+                assertEquals(create.path("examples"), remote.requests.getLast().path("context").path("examples"));
+                assertTrue(remote.requests.getLast().path("context").has("previousProposal"));
                 var validation = client.send(HttpRequest.newBuilder(URI.create(path + "/" + task + "/validate")).header("X-SQL-Agent-CSRF", csrf)
                         .POST(HttpRequest.BodyPublishers.ofString(SqlAgentServiceTest.validationBody(create).toString())).build(), HttpResponse.BodyHandlers.ofString());
                 assertEquals(200, validation.statusCode(), validation.body()); assertTrue(json.readTree(validation.body()).path("canApply").asBoolean());

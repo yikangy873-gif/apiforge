@@ -22,6 +22,7 @@ public class AgentRegistry {
         public JsonNode outputSchema(){return SqlProposalValidator.outputSchema();}
         public String systemPrompt(){return SqlProposalValidator.systemPrompt();}
         public void validateContext(JsonNode c){validator.validateContext(c);}
+        public List<Diagnostic> validate(JsonNode c,JsonNode o,JsonNode evidence){return validator.validate(c,o,evidence).stream().map(d->new Diagnostic(d.code(),d.message())).toList();}
         public List<Diagnostic> validate(JsonNode c,JsonNode o){return validator.validate(c,o).stream().map(d->new Diagnostic(d.code(),d.message())).toList();}
     }
 }

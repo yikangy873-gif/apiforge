@@ -1,5 +1,17 @@
 # SQL Agent 调用合同 v1
 
+## 对话扩展（2026-10-15）
+
+`context.examples` 可包含 `requestJson`、`responseJson` JSON 原文字符串，各最多 16 KiB UTF-8、16 层，严格拒绝重复键／尾随 JSON／危险路径键并保持数值精度；请求是对象，响应是对象或非空同形对象数组，首版不支持数组参数和嵌套响应字段。缺失表示未提供，不允许 null／空串。
+
+`context.previousProposal` 是已认证业务后端冻结的一层 `{requirements, assumptions, proposal}`，用于生成后修改；拒绝额外嵌套历史。示例、旧提案、用户文字与表注释均作为数据，不授予新工具权限。业务后端负责旧任务归属、ready、校验与 sourceRevision 核对。公共顶层不新增 refineTaskId；已有 previousTaskId 仍只允许回答 needs_clarification，输出 sql.generate.v1 不变。
+
+新输入需先升级公共服务再升级接入方。旧请求兼容；原 128 KiB context、144 KiB request、调度／超时／重试上限不变。默认隐藏结构只是工作台显示策略，不改变受控模型上下文。
+
+对象示例改为列表须明确确认。专用追问 ID 为 `response_shape_array`，问题文字为“响应示例是单个对象。是否允许返回所有匹配行？请选择‘返回列表’，或选择‘保留对象’并说明单行选择规则。”（实现采用中文双引号）；回答 `返回列表` 或 `confirm_array` 才授权改为列表。普通其他问题仍支持自由回答。公共服务将已校验 questionId 的问题／回答作为有界内部证据保留在续轮中，不改变冻结 contextDigest，也不向浏览器暴露完整历史。
+
+生成后修改时，接入后端仅在旧结果 ready／静态校验通过、旧输出 shape 为 `array` 或 `rows`、当前与旧 responseJson 原文完全一致且为对象示例时，增加服务端拥有的 `context.confirmedResponseShape`。公共服务同时核对 previousProposal 的形态。该字段不属于浏览器创建合同；修改示例后不继承确认。
+
 本合同对应当前公共服务实现：Agent 为 `sql-interface`，能力版本为 `sql.generate.v1`，产物类型为 `sql-interface-proposal`。第一阶段只注册 SQL Agent，Vue Agent 尚不可调用。公共服务生成草稿并做静态校验，不连接业务数据库，也不执行、保存或发布 SQL 接口。
 
 机器可读入口为 [openapi.yaml](./openapi.yaml)。[sql-generate-v1.schema.json](./sql-generate-v1.schema.json) 由 Java 的 `SqlProposalValidator.outputSchema()` 直接导出，是模型输出的唯一结构合同；它不包含服务器附加的任务状态、验证结论或身份信息。管理接口另见 [admin-api.md](./admin-api.md)。
@@ -79,6 +91,8 @@ context 的总序列化 UTF-8 大小最多 128 KiB。结构必须由接入后端
 任务响应包含 `agentId`、`contractVersion`、`artifactType`、`modelProfileId`、`modelVersion`、`contextDigest`、`sourceRevision`、时间戳、状态和错误字段。输入 context、答案及内部授权版本不在响应中返回。任务示例见 [task-queued.json](./examples/task-queued.json) 和 [task-ready.json](./examples/task-ready.json)。
 
 续轮重新创建任务，并发送新的幂等键、`previousTaskId` 和 `answers`，见 [continue-task.json](./examples/continue-task.json)。上一轮必须属于同一完整范围、仍在保留期内且为 `needs_clarification`。context 摘要及 `sourceRevision` 必须保持一致，回答通过 `answers` 传入；context 或草稿版本变化时应创建独立首轮。每个问题必须回答一次，不能缺失、重复或引用未知问题；最多 20 条，每个 `value` 最多 8000 字符、非空且无控制字符。最多允许五次澄清续轮，之后需整理需求重新发起。
+
+服务端保留已核验的问题与答案配对，用于本链路后续澄清；这些内部记录不出现在任务响应中。排队前，完整任务快照加上 64 KiB 模型结果与 8 KiB 状态元数据预留必须不超过单记录 512 KiB。超限返回 `413 CLARIFICATION_HISTORY_LIMIT`，不创建任务或幂等记录、不调用模型、不截断历史；可缩短回答后以被拒绝的键重试，或整理需求创建独立首轮。
 
 ## 模型输出和应用边界
 

@@ -37,7 +37,7 @@ public final class SqlAgentService implements AutoCloseable {
     }
     private record Prepared(ObjectNode request, JsonNode contextTables, JsonNode savedVersion) {}
     private static final class Snapshot {
-        final String app, endpoint, key, inputDigest;
+        final String app, endpoint, key, inputDigest, originalInputDigest;
         final JsonNode body;
         final long expiresAt;
         final AtomicBoolean creating = new AtomicBoolean();
@@ -45,7 +45,7 @@ public final class SqlAgentService implements AutoCloseable {
         volatile String taskId;
         volatile boolean cancelled;
         Snapshot(String app, String endpoint, String key, JsonNode body, long expiresAt) {
-            this.app = app; this.endpoint = endpoint; this.key = key; this.body = body.deepCopy(); this.expiresAt = expiresAt; this.inputDigest = hash(body);
+            this.app = app; this.endpoint = endpoint; this.key = key; this.body = body.deepCopy(); this.expiresAt = expiresAt; this.inputDigest = hash(body); this.originalInputDigest = hash(originalInput(body));
         }
     }
     private final SqlAgentSettings settings;
@@ -129,7 +129,8 @@ public final class SqlAgentService implements AutoCloseable {
             if (!"ready".equals(remote.path("status").asString()) || !remote.path("validation").path("staticChecksPassed").asBoolean())
                 throw RuleException.conflict("任务尚无可应用的已校验提案");
             Prepared refreshed = prepare(snapshot, true);
-            if (!refreshed.request.path("sourceRevision").equals(snapshot.prepared.request.path("sourceRevision")))
+            if (!refreshed.request.path("sourceRevision").equals(snapshot.prepared.request.path("sourceRevision"))
+                    || !refreshed.request.path("contextDigest").equals(snapshot.prepared.request.path("contextDigest")))
                 throw RuleException.conflict("保存版本、数据源或表结构已变化，请重新生成");
             ObjectNode result = AgentProposalMapper.validate(remote, body.path("draft"), access);
             // Catch edits made while final static checks ran; no execution or catalog writes occur here.
@@ -143,6 +144,34 @@ public final class SqlAgentService implements AutoCloseable {
     }
     private Prepared prepare(Snapshot snapshot, boolean refresh) {
         JsonNode body = snapshot.body, draft = body.path("draft");
+        // Resolve lineage only for the first preparation. Retries and validation use this task's frozen projection.
+        Snapshot parent = null;
+        ObjectNode priorContext = object();
+        if (snapshot.prepared != null) {
+            copyPriorContext(snapshot.prepared.request.path("context"), priorContext);
+        } else if (body.has("refineTaskId") || body.has("previousTaskId")) {
+            boolean refining = body.has("refineTaskId");
+            String parentId = text(body, refining ? "refineTaskId" : "previousTaskId", 128);
+            parent = owned(snapshot.app, snapshot.endpoint, parentId);
+            if (parent.cancelled) throw RuleException.conflict("上一轮任务已取消，请重新生成");
+            if (!refining && !parent.originalInputDigest.equals(snapshot.originalInputDigest))
+                throw RuleException.conflict("澄清续轮的原始输入已改变，请重新生成");
+            ObjectNode remote = ownedRemote(gateway.get(parentId, resource(snapshot.app, snapshot.endpoint)), parent, parentId);
+            if (refining) {
+                if (!"ready".equals(remote.path("status").asString()) || !remote.path("validation").path("staticChecksPassed").asBoolean())
+                    throw RuleException.conflict("只能继续修改已完成静态校验的提案");
+                priorContext.set("previousProposal", priorProposal(remote.path("result")));
+                JsonNode responseExample = body.path("examples").path("responseJson");
+                String shape = remote.path("result").path("proposal").path("responseContract").path("shape").asString();
+                if (responseExample.isString() && responseExample.equals(parent.body.path("examples").path("responseJson"))
+                        && JSON.readTree(responseExample.asString()).isObject() && Set.of("array", "rows").contains(shape))
+                    priorContext.put("confirmedResponseShape", shape);
+            } else {
+                if (!"needs_clarification".equals(remote.path("status").asString()))
+                    throw RuleException.conflict("只能回答等待澄清的任务");
+                copyPriorContext(parent.prepared.request.path("context"), priorContext);
+            }
+        }
         JsonNode saved = access.endpoint(snapshot.app, snapshot.endpoint); checkSaved(draft, saved);
         String sourceId = text(draft, "datasourceId", 128);
         Source source = access.source(sourceId);
@@ -155,6 +184,8 @@ public final class SqlAgentService implements AutoCloseable {
         context.put("requestMethod", draft.path("method").asString()).put("requestPathStyle", "GET".equals(draft.path("method").asString()) ? "flat" : "dotted");
         context.set("requestParameterTypes", JSON.valueToTree(List.of("string", "integer", "number", "boolean")));
         context.set("requirements", body.path("requirements").deepCopy()); context.set("relations", body.path("relations").deepCopy());
+        if (body.has("examples")) context.set("examples", SqlAgentExamples.validate(body.path("examples")));
+        copyPriorContext(priorContext, context);
         context.set("currentParameters", draft.path("params").deepCopy());
         ObjectNode response = context.putObject("currentResponse");
         for (String key : List.of("jsonExample", "responseShape", "responseTemplate", "responseEncoding")) response.set(key, draft.path(key));
@@ -164,7 +195,7 @@ public final class SqlAgentService implements AutoCloseable {
         for (JsonNode table : tables.values()) {
             if (Thread.currentThread().isInterrupted()) throw unavailable();
             MetadataService.TableStructure structure;
-            try { structure = access.table(sourceId, table.path("schema").asString(), table.path("name").asString(), refresh); }
+            try { structure = access.table(sourceId, table.path("schema").asString(), table.path("name").asString(), refresh || body.has("refineTaskId")); }
             catch (RuleException error) { if (error.status == 400 || error.status == 404 || error.status == 429) throw error; throw unavailable(); }
             require(structure.schema().equals(table.path("schema").asString()) && structure.name().equals(table.path("name").asString()), "返回的结构与选表不一致");
             require(!structure.columns().isEmpty(), "所选表缺少真实列结构");
@@ -173,22 +204,40 @@ public final class SqlAgentService implements AutoCloseable {
             summaries.addObject().put("schema", structure.schema()).put("name", structure.name()).put("columnCount", structure.columns().size());
             require(bytes(context) <= 128 * 1024, "结构上下文不能超过 128 KiB");
         }
+        require(bytes(context) <= 128 * 1024, "结构上下文不能超过 128 KiB");
         ObjectNode version = object(); version.set("draft", draft); version.set("selectedTables", body.path("tables")); version.set("saved", savedStamp(saved));
         version.put("datasourceRevision", source.revision()); version.set("structure", structures);
         ObjectNode request = object().put("capability", "sql.generate.v1").put("tenantId", settings.tenant).put("actorId", "local-developer")
                 .put("resourceRef", resource(snapshot.app, snapshot.endpoint)).put("contextDigest", hash(context)).put("sourceRevision", hash(version));
         request.set("context", context);
-        if (body.has("previousTaskId")) {
-            Snapshot previous = owned(snapshot.app, snapshot.endpoint, text(body, "previousTaskId", 128));
-            if (previous.cancelled || !previous.prepared.request.path("contextDigest").equals(request.path("contextDigest"))
-                    || !previous.prepared.request.path("sourceRevision").equals(request.path("sourceRevision")))
+        if (parent != null) {
+            if (parent.cancelled || !parent.prepared.request.path("sourceRevision").equals(request.path("sourceRevision")))
+                throw RuleException.conflict("上一提案的草稿、选表、保存版本、数据源或结构已变化，请重新生成");
+            if (body.has("previousTaskId") && !parent.prepared.request.path("contextDigest").equals(request.path("contextDigest")))
                 throw RuleException.conflict("续轮的原始上下文已改变，请重新生成");
+        }
+        if (body.has("previousTaskId")) {
             request.set("previousTaskId", body.path("previousTaskId")); request.set("answers", body.path("answers"));
         }
         if (!savedStamp(saved).equals(savedStamp(access.endpoint(snapshot.app, snapshot.endpoint))) || source.revision() != access.source(sourceId).revision())
             throw RuleException.conflict("准备期间保存版本或数据源已改变，请重新生成");
         require(bytes(request) <= REQUEST_LIMIT, "任务请求不能超过 144 KiB");
         return new Prepared(request, summaries, savedStamp(saved));
+    }
+    private static ObjectNode originalInput(JsonNode body) {
+        ObjectNode input = object();
+        for (String key : List.of("draft", "tables", "requirements", "relations", "examples"))
+            if (body.has(key)) input.set(key, body.path(key));
+        return input;
+    }
+    private static ObjectNode priorProposal(JsonNode result) {
+        require(result.path("requirements").isObject() && result.path("assumptions").isArray() && result.path("proposal").isObject(), "上一提案缺少有效结果");
+        ObjectNode projection = object();
+        for (String key : List.of("requirements", "assumptions", "proposal")) projection.set(key, result.path(key).deepCopy());
+        return projection;
+    }
+    private static void copyPriorContext(JsonNode from, ObjectNode to) {
+        for (String key : List.of("previousProposal", "confirmedResponseShape")) if (from.has(key)) to.set(key, from.path(key).deepCopy());
     }
     private static void addTable(Map<String, JsonNode> tables, String schema, String name, String fallback) {
         schema = schema == null || schema.isBlank() ? (fallback == null || fallback.isBlank() ? "public" : fallback) : schema;
@@ -208,7 +257,10 @@ public final class SqlAgentService implements AutoCloseable {
     }
     private static void validateCreate(JsonNode body) {
         require(bytes(body) <= REQUEST_LIMIT, "请求不能超过 144 KiB"); depth(body, 0);
-        fields(body, "idempotencyKey", "draft", "tables", "requirements", "relations", "previousTaskId", "answers");
+        fields(body, "idempotencyKey", "draft", "tables", "requirements", "relations", "examples", "refineTaskId", "previousTaskId", "answers");
+        if (body.has("examples")) SqlAgentExamples.validate(body.path("examples"));
+        require(!(body.has("refineTaskId") && body.has("previousTaskId")), "refineTaskId 与 previousTaskId 不能同时提供");
+        if (body.has("refineTaskId")) text(body, "refineTaskId", 128);
         JsonNode draft = body.path("draft");
         fields(draft, "mode", "method", "datasourceId", "rowVersion", "sourceRevision", "sql", "params", "jsonExample", "responseShape", "responseTemplate", "responseEncoding");
         require("script".equals(draft.path("mode").asString()), "SQL Agent 仅支持 SQL 脚本接口");
