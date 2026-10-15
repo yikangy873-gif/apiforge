@@ -27,6 +27,7 @@ class ServiceIntegrationTest {
     static final AtomicInteger generations=new AtomicInteger();
     static volatile String mode="valid";
     static volatile JsonNode capturedPrompt;
+    static volatile String capturedSystem;
     static volatile CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(0);
     static final String CONTEXT="""
         {"dialect":"postgresql","tables":[{"schema":"public","name":"orders","columns":[{"name":"id","type":"bigint","nullable":false,"primaryKey":true,"unique":true}],"foreignKeys":[]}],"relations":[],"requirements":{"businessLogic":"查询订单编号","inputs":[],"outputs":[]}}
@@ -46,9 +47,12 @@ class ServiceIntegrationTest {
             try{
                 var request=JSON.readTree(exchange.getRequestBody().readAllBytes());String output="{\"ok\":true}";
                 if(request.path("messages").get(0).path("content").asString().contains("SQL Agent")){
+                    capturedSystem=request.path("messages").get(0).path("content").asString();
                     capturedPrompt=JSON.readTree(request.path("messages").get(1).path("content").asString());
                     generations.incrementAndGet();String currentMode=mode;entered.countDown();release.await(8,TimeUnit.SECONDS);
                     output=PROPOSAL;
+                    if(currentMode.equals("malformed_always") || (currentMode.equals("malformed_once") && !capturedPrompt.has("formatRepairInstruction")))output="```json\n"+PROPOSAL+"\n```";
+                    if(currentMode.equals("malformed_then_unsafe"))output=capturedPrompt.has("formatRepairInstruction") ? PROPOSAL.replace("SELECT id FROM public.orders LIMIT 10","DELETE FROM public.orders") : "not-json";
                     if(currentMode.equals("invalid"))output=PROPOSAL.replace("SELECT id FROM public.orders LIMIT 10","DELETE FROM public.orders");
                     if(currentMode.equals("clarify")){var n=(ObjectNode)JSON.readTree(PROPOSAL);n.put("status","needs_clarification").putNull("proposal");n.withArray("questions").addObject().put("id","limit").put("text","返回多少条？");output=n.toString();}
                     if(currentMode.equals("clarify_large")||currentMode.equals("clarify_larger")){
@@ -161,6 +165,43 @@ class ServiceIntegrationTest {
     static JsonNode await(Fixture f,String id,String state)throws Exception{
         for(int i=0;i<100;i++){var r=service(f,"GET","/v1/agents/sql-interface/tasks/"+id,null,null,"alice");assertEquals(200,r.statusCode(),r.body());var t=JSON.readTree(r.body());if(t.path("status").asString().equals(state))return t;Thread.sleep(100);}
         fail("Task did not reach "+state+": "+service(f,"GET","/v1/agents/sql-interface/tasks/"+id,null,null,"alice").body());return null;
+    }
+    @Test void malformedJsonIsRegeneratedOnceWithFullContractAndContext() throws Exception {
+        var f=configured();mode="malformed_once";int before=generations.get();
+        String id=submit(f,UUID.randomUUID().toString(),taskBody());await(f,id,"ready");
+        assertEquals(before+2,generations.get());
+        assertTrue(capturedPrompt.has("formatRepairInstruction"));
+        assertEquals(JSON.readTree(CONTEXT),capturedPrompt.path("context"));
+        assertTrue(capturedSystem.contains("JSON Schema"));
+        assertTrue(capturedSystem.contains("additionalProperties"));
+        assertTrue(capturedSystem.contains("Markdown"));
+    }
+    @Test void malformedClarificationContinuationRetainsAnswersAndHistory() throws Exception {
+        var f=configured();mode="clarify";
+        String first=submit(f,UUID.randomUUID().toString(),taskBody());await(f,first,"needs_clarification");
+        var body=taskBody().put("previousTaskId",first);
+        body.putArray("answers").addObject().put("questionId","limit").put("value","10");
+        mode="malformed_once";int before=generations.get();
+        String next=submit(f,UUID.randomUUID().toString(),body);await(f,next,"ready");
+        assertEquals(before+2,generations.get());
+        assertEquals(body.path("answers"),capturedPrompt.path("answers"));
+        assertTrue(capturedPrompt.has("previousResult"));
+        assertFalse(capturedPrompt.path("clarifications").isEmpty());
+        assertTrue(capturedSystem.contains("additionalProperties"));
+    }
+    @Test void formatRepairStillRejectsUnsafeSqlWithinThreeCalls() throws Exception {
+        var f=configured();mode="malformed_then_unsafe";int before=generations.get();
+        String id=submit(f,UUID.randomUUID().toString(),taskBody());var t=await(f,id,"failed");
+        assertEquals(before+3,generations.get());
+        assertEquals("VALIDATION_FAILED",t.path("errorCode").asString());
+        assertFalse(t.hasNonNull("result"));
+    }
+    @Test void repeatedMalformedJsonStopsAfterOneRepair() throws Exception {
+        var f=configured();mode="malformed_always";int before=generations.get();
+        String id=submit(f,UUID.randomUUID().toString(),taskBody());var t=await(f,id,"failed");
+        assertEquals(before+2,generations.get());
+        assertEquals("MODEL_OUTPUT_INVALID",t.path("errorCode").asString());
+        assertFalse(t.hasNonNull("result"));
     }
     @Test void generationIsIdempotentScopedAndStaticallyValidated()throws Exception{
         var f=configured();int count=generations.get();String key=UUID.randomUUID().toString();var body=taskBody();String id=submit(f,key,body);

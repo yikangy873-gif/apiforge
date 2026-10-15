@@ -179,9 +179,21 @@ public class AgentTasks {
             var prompt=object();prompt.set("context",t.path("context"));if(t.has("previousResult")){prompt.set("previousResult",t.path("previousResult"));prompt.set("answers",t.path("answers"));}
             if(t.has("clarifications"))prompt.set("clarifications",t.path("clarifications"));
             JsonNode output=null;List<AgentCapability.Diagnostic> diagnostics=List.of();
+            boolean formatRepairUsed=false;
+            // Repeat the authoritative contract on every call, including clarification continuations and repairs.
+            String systemPrompt=capability.systemPrompt()+"\n输出 JSON Schema（每轮均必须遵守）：\n"+capability.outputSchema();
             for(int attempt=0;attempt<3;attempt++){
                 t=checkpoint(id,"generating");var profile=authorizedProfile(t);
-                output=catalog.model().generate(catalog.endpoint(profile),capability.systemPrompt(),prompt.toString(),capability.outputSchema(),time(t,"deadline"));
+                try {
+                    output=catalog.model().generate(catalog.endpoint(profile),systemPrompt,prompt.toString(),capability.outputSchema(),time(t,"deadline"));
+                } catch(ModelException error) {
+                    // Only malformed content is repairable here: do not retry transport, refusal, truncation or auth errors.
+                    // This consumes the existing three-call budget and keeps the original deadline and authorization checks.
+                    if(!"MODEL_OUTPUT_INVALID".equals(error.code())||formatRepairUsed||attempt==2)throw error;
+                    formatRepairUsed=true;
+                    prompt.put("formatRepairInstruction","上次响应不是可解析的单个 JSON 对象。根据原始上下文与已确认的澄清答案重新生成完整对象，严格遵守系统 JSON Schema。禁止 Markdown、代码围栏、解释前后缀、多个顶层值、重复键、注释和尾逗号。字符串内的双引号、反斜杠和换行必须按 JSON 转义；不要把整个对象包成字符串。不得改变业务需求或跳过静态校验。");
+                    continue;
+                }
                 t=checkpoint(id,"validating");diagnostics=capability.validate(t.path("context"),output,t.path("clarifications"));
                 if(diagnostics.isEmpty())break;
                 prompt.set("previousInvalidOutput",output);prompt.set("validationErrors",MAPPER.valueToTree(diagnostics));
