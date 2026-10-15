@@ -99,7 +99,16 @@ public final class SqlAgentService implements AutoCloseable {
             // Freeze this prepared body before the first POST. An unknown remote outcome must reuse it byte for byte.
             if (current.prepared == null) current.prepared = bounded(() -> prepare(current, false));
             else access.endpoint(app, endpoint);
-            ObjectNode remote = ownedRemote(gateway.create(key, current.prepared.request), current, null);
+            JsonNode created;
+            try { created = gateway.create(key, current.prepared.request); }
+            catch (RuleException error) {
+                // This specific remote rejection precedes admission; corrected answers may reuse the key.
+                // Ambiguous outcomes and snapshots with an already known task remain protected.
+                if (current.taskId == null && error.status == 413 && "CLARIFICATION_HISTORY_LIMIT".equals(error.code))
+                    synchronized (snapshots) { snapshots.remove(cacheKey, current); }
+                throw error;
+            }
+            ObjectNode remote = ownedRemote(created, current, null);
             String id = remote.path("id").asString();
             if (current.taskId != null && !current.taskId.equals(id)) throw unavailable();
             current.taskId = id;

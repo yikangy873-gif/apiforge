@@ -48,6 +48,7 @@ final class AgentGatewayClient implements AutoCloseable {
                     case 400 -> RuleException.bad("Agent 拒绝当前请求，请核对输入与合同");
                     case 404, 410 -> RuleException.notFound("任务不存在或已过期，请重新生成");
                     case 409 -> RuleException.conflict("Agent 上下文或任务状态已变化，请重新生成");
+                    case 413 -> preAdmissionRejection(method, path, response.body());
                     case 429 -> busy();
                     default -> unavailable();
                 };
@@ -57,6 +58,17 @@ final class AgentGatewayClient implements AutoCloseable {
         catch (InterruptedException error) { Thread.currentThread().interrupt(); throw unavailable(); }
         catch (ExecutionException | TimeoutException | RuntimeException error) { throw unavailable(); }
         finally { if (future != null) { active.remove(future); if (!future.isDone()) future.cancel(true); } permits.release(); }
+    }
+    private static RuleException preAdmissionRejection(String method, String path, byte[] response) {
+        // Only this documented create rejection proves that no task or idempotency record was written.
+        if ("POST".equals(method) && path.isEmpty()) {
+            try {
+                if ("CLARIFICATION_HISTORY_LIMIT".equals(parse(response).path("code").asString()))
+                    return new RuleException(413, "澄清历史和任务上下文过大，请缩短本轮回答后重试，或整理需求后新建任务；上一轮仍可查看。",
+                            null, null, null, null, "CLARIFICATION_HISTORY_LIMIT");
+            } catch (RuntimeException ignored) { /* An ambiguous response cannot release a frozen request. */ }
+        }
+        return unavailable();
     }
     private static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {
         private final CompletableFuture<byte[]> result = new CompletableFuture<>();

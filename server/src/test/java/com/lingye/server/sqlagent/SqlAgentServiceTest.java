@@ -82,6 +82,60 @@ class SqlAgentServiceTest {
         }
     }
 
+
+    @Test void rejectedClarificationHistoryReleasesOnlyUnacceptedSnapshotForSameKeyCorrection() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first = draft(); String id = f.create(first).path("id").asString();
+            f.task.put("status", "needs_clarification");
+            ObjectNode answer = continuation(first, id);
+            ((ObjectNode)answer.path("answers").get(0)).put("value", "x".repeat(8000));
+            f.rejectCreateStatus = 413; f.rejectCreateCode = "CLARIFICATION_HISTORY_LIMIT";
+            RuleException rejected = assertStatus(413, () -> f.create(answer));
+            assertEquals("CLARIFICATION_HISTORY_LIMIT", rejected.code);
+            assertEquals(1, f.tasks.size(), "the rejected request was not admitted upstream");
+            ObjectNode corrected = answer.deepCopy(); ((ObjectNode)corrected.path("answers").get(0)).put("value", "yes");
+            f.rejectCreateStatus = 0;
+            assertEquals("ready", f.create(corrected).path("status").asString());
+            assertEquals(f.keys.get(1), f.keys.get(2), "the user can shorten a rejected answer with the same key");
+            assertEquals("yes", f.requests.getLast().path("answers").get(0).path("value").asString());
+            ObjectNode changedAfterAcceptance = corrected.deepCopy(); ((ObjectNode)changedAfterAcceptance.path("answers").get(0)).put("value", "different");
+            assertStatus(409, () -> f.create(changedAfterAcceptance));
+        }
+    }
+
+
+    @Test void historyRejectionNeverDiscardsAnAlreadyKnownTaskSnapshot() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first = draft(); String id = f.create(first).path("id").asString();
+            f.rejectCreateStatus = 413; f.rejectCreateCode = "CLARIFICATION_HISTORY_LIMIT";
+            assertStatus(413, () -> f.create(first));
+            ObjectNode changed = first.deepCopy(); ((ObjectNode)changed.path("requirements")).put("businessLogic", "changed");
+            assertStatus(409, () -> f.create(changed));
+            assertEquals(id, f.service.get(f.auth(), "app", "endpoint", id).path("id").asString());
+        }
+    }
+
+    @Test void unknownCreationOutcomesKeepFrozenClarificationAndRejectSameKeyChanges() throws Exception {
+        for (int rejectedStatus : List.of(503, 413)) {
+            try (Fixture f = new Fixture()) {
+                ObjectNode first = draft(); String id = f.create(first).path("id").asString();
+                f.task.put("status", "needs_clarification");
+                ObjectNode answer = continuation(first, id);
+                f.rejectCreateStatus = rejectedStatus;
+                f.rejectCreateCode = rejectedStatus == 503 ? "CLARIFICATION_HISTORY_LIMIT" : "UNRECOGNIZED_LIMIT";
+                assertStatus(503, () -> f.create(answer));
+                ObjectNode changed = answer.deepCopy(); ((ObjectNode)changed.path("answers").get(0)).put("value", "shorter");
+                assertStatus(409, () -> f.create(changed));
+                int gets = f.getIds.size();
+                f.rejectCreateStatus = 0;
+                f.create(answer);
+                assertEquals(f.requests.get(1), f.requests.get(2));
+                assertEquals(f.keys.get(1), f.keys.get(2));
+                assertEquals(gets, f.getIds.size(), "unknown result retry must not re-read its ancestor");
+            }
+        }
+    }
+
     @Test void continuationKeepsOriginalDigestAndRejectsCrossEndpointTaskAccess() throws Exception {
         try (Fixture f = new Fixture()) {
             ObjectNode first = draft();
@@ -469,7 +523,7 @@ class SqlAgentServiceTest {
         final Map<String, ObjectNode> tasks = new ConcurrentHashMap<>(); final List<String> getIds = new CopyOnWriteArrayList<>();
         final AtomicInteger creates = new AtomicInteger(), cancels = new AtomicInteger(); final String remoteUrl;
         volatile ObjectNode task; volatile boolean failCreateOnce, oversize; volatile int responseCode = 200; volatile long delayMillis;
-        volatile String authorization, resourceHeader;
+        volatile String authorization, resourceHeader, rejectCreateCode; volatile int rejectCreateStatus;
         Fixture() throws Exception { this(Duration.ofSeconds(15), 100); }
         Fixture(Duration preparation, int capacity) throws Exception { this(preparation, capacity, Clock.systemUTC()); }
         Fixture(Duration preparation, int capacity, Clock clock) throws Exception {
@@ -481,6 +535,10 @@ class SqlAgentServiceTest {
                     if (exchange.getRequestURI().getPath().endsWith("/cancel")) { cancels.incrementAndGet(); exchange.sendResponseHeaders(204, -1); return; }
                     if (exchange.getRequestMethod().equals("POST")) {
                         creates.incrementAndGet(); JsonNode request = JSON.readTree(exchange.getRequestBody().readAllBytes()); requests.add(request); keys.add(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+                        if (rejectCreateStatus != 0) {
+                            byte[] bytes = JSON.createObjectNode().put("code", rejectCreateCode).put("message", "fixture-private-credential").toString().getBytes(StandardCharsets.UTF_8);
+                            exchange.sendResponseHeaders(rejectCreateStatus, bytes.length); exchange.getResponseBody().write(bytes); return;
+                        }
                         task = ready(request, "task-" + creates.get()); tasks.put(task.path("id").asString(), task);
                     }
                     if (delayMillis > 0) Thread.sleep(delayMillis);
