@@ -26,4 +26,23 @@ describe('SQL configuration table context panel', () => {
     const html = await renderToString(createSSRApp(TableContextPanel, { datasourceId: 'a', sql: 'SELECT 1', modelValue: [] }))
     expect(html).toContain('SQL 识别不连库 · 表结构按需读取')
   })
+  it('renders correctly with id="sql-agent-table-context" for Agent management pane', async () => {
+    const html = await renderToString(createSSRApp(TableContextPanel, { id: 'sql-agent-table-context', datasourceId: 'a', sql: '', modelValue: [] }))
+    expect(html).toMatch(/<section[^>]*id="sql-agent-table-context"/)
+    expect(html).toContain('数据表')
+    expect(html).toContain('还没有数据表')
+  })
+  it('renders table list grid with id="sql-agent-table-context" when tables are selected', async () => {
+    const html = await renderToString(createSSRApp(TableContextPanel, {
+      id: 'sql-agent-table-context',
+      datasourceId: 'a',
+      sql: '',
+      modelValue: [{ schema: 'public', name: 'users' }, { schema: 'public', name: 'orders' }]
+    }))
+    expect(html).toMatch(/<section[^>]*id="sql-agent-table-context"/)
+    expect(html).toContain('context-table-list')
+    expect(html).toContain('users')
+    expect(html).toContain('orders')
+    expect(html).toContain('手动选择 2')
+  })
 })

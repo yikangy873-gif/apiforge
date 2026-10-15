@@ -808,6 +808,136 @@ button:focus-visible, input:focus-visible { outline: 2px solid #5687f5; outline-
 .picker-footer .context-button { padding: 6px 16px; }
 .context-button.primary { color: #fff; background: #1b66ec; border-color: #1b66ec; }
 .context-button.primary:hover { background: #0052d9; }
+
+/* -------------------------------------------------------------
+   SQL Agent Collapsible Table Management Pane Layout Override
+   Only applies when mounted with id="sql-agent-table-context"
+   ------------------------------------------------------------- */
+#sql-agent-table-context.table-context-panel {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+#sql-agent-table-context .context-header {
+  padding: 8px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#sql-agent-table-context .context-quick-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #ffffff;
+  margin-top: 6px;
+  max-width: 480px;
+}
+
+#sql-agent-table-context .context-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  margin-top: 4px;
+}
+
+#sql-agent-table-context .context-empty {
+  flex: none;
+  min-height: 0;
+  padding: 10px 14px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  text-align: left;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  margin: 6px 0;
+}
+
+#sql-agent-table-context .context-empty strong {
+  font-size: 12px;
+  color: #334155;
+  white-space: nowrap;
+}
+
+#sql-agent-table-context .context-empty span {
+  font-size: 11px;
+  color: #64748b;
+}
+
+#sql-agent-table-context .context-empty .context-button {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+#sql-agent-table-context .context-table-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 8px;
+  padding: 6px 0;
+  max-height: 220px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+#sql-agent-table-context .context-table {
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+#sql-agent-table-context .context-table:hover {
+  border-color: #cbd5e1;
+}
+
+#sql-agent-table-context .context-table.expanded {
+  grid-column: 1 / -1;
+  border-color: #93c5fd;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+}
+
+#sql-agent-table-context .table-details {
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: #f8fafc;
+}
+
+#sql-agent-table-context .column-list {
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+#sql-agent-table-context .context-footer {
+  margin: 4px 0 0;
+  padding: 2px 4px;
+  border-top: none;
+  text-align: right;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
 @media (max-width: 650px) {
   .picker-filters { flex-wrap: wrap; gap: 8px; padding: 12px; }
   .search-group { flex: 1 1 100%; width: 100%; }
@@ -815,5 +945,29 @@ button:focus-visible, input:focus-visible { outline: 2px solid #5687f5; outline-
   .picker-filter-actions { flex: 0 0 auto; }
   .picker-catalog { margin: 0 12px 12px; }
   .picker-header, .picker-footer { padding: 13px; }
+
+  #sql-agent-table-context .context-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  #sql-agent-table-context .context-actions {
+    justify-content: flex-end;
+  }
+  #sql-agent-table-context .context-quick-bar {
+    max-width: 100%;
+  }
+  #sql-agent-table-context .context-empty {
+    flex-direction: column;
+    text-align: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  #sql-agent-table-context .context-empty .context-button {
+    margin-left: 0;
+  }
+  #sql-agent-table-context .context-table-list {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

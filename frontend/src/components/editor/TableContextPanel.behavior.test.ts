@@ -355,4 +355,16 @@ describe('table context interactions', () => {
       refresh: false
     })
   })
+  it('scoped styles define #sql-agent-table-context layout overrides without altering workbench sidebar defaults', () => {
+    const styleContent = descriptor.styles.map(s => s.content).join('\n')
+    // 1. Workbench sidebar default: 300px width
+    expect(styleContent).toContain('.table-context-panel { width: 300px;')
+
+    // 2. Agent collapsible pane override: 100% width, auto height, compact empty state, responsive grid list
+    expect(styleContent).toContain('#sql-agent-table-context.table-context-panel')
+    expect(styleContent).toContain('#sql-agent-table-context .context-empty')
+    expect(styleContent).toContain('#sql-agent-table-context .context-table-list')
+    expect(styleContent).toContain('#sql-agent-table-context .context-table.expanded')
+    expect(styleContent).toContain('grid-column: 1 / -1')
+  })
 })
