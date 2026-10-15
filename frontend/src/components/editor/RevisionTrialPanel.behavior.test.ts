@@ -1,0 +1,84 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as Vue from 'vue'
+import { readFileSync } from 'node:fs'
+import { parse, compileScript } from '@vue/compiler-sfc'
+import { transformSync } from 'esbuild'
+import { contractPayload } from '../../publishedContract'
+import { revisionVersion } from '../../revisionNumber'
+import { trialCandidates, defaultSelectedRevision, formatRevisionTime } from '../../revisionState'
+
+// Compile the actual setup code for client execution. Vitest's node SFC loader
+// otherwise produces an SSR-only component, which cannot exercise interactions.
+const descriptor = parse(readFileSync(new URL('./RevisionTrialPanel.vue', import.meta.url), 'utf8')).descriptor
+const script = compileScript(descriptor, { id: 'trial-behavior', genDefaultAs: 'component' })
+const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
+const makeComponent = new Function('context', `const { defineComponent, computed, ref, watch, onBeforeUnmount, api, contractPayload, revisionVersion, trialCandidates, defaultSelectedRevision, formatRevisionTime } = context; const _defineComponent = defineComponent; const Database={},Play={},RotateCcw={},Copy={},Loader2={},CheckCircle2={},XCircle={},AlertTriangle={},Info={},CodeEditor={}; ${code}; return component`)
+const api = { getRevision: vi.fn(), testRevision: vi.fn() }
+const component = makeComponent({ ...Vue, api, contractPayload, revisionVersion, trialCandidates, defaultSelectedRevision, formatRevisionTime })
+const renderer = Vue.createRenderer<any, any>({
+  createElement: () => ({}), createText: () => ({}), createComment: () => ({}), insert: () => {}, remove: () => {},
+  setText: () => {}, setElementText: () => {}, patchProp: () => {}, parentNode: () => null, nextSibling: () => null,
+})
+const tick = async () => { await Promise.resolve(); await Vue.nextTick(); await Promise.resolve(); await Vue.nextTick() }
+const deferred = () => { let resolve!: (value: any) => void; return { promise: new Promise<any>(r => { resolve = r }), resolve: (value: any) => resolve(value) } }
+const rows = () => [
+  { revisionId: 'a', revisionNumber: 1, published: true, currentDraft: false },
+  { revisionId: 'b', revisionNumber: 2, published: false, currentDraft: false },
+]
+const detail = (id: string, method = 'POST') => ({
+  revisionId: id, revisionNumber: id === 'a' ? 1 : 2, published: id === 'a', method, path: '/trial',
+  successHttpStatus: 201, datasourceName: 'fixture', params: [], jsonExample: '{"q":"sample"}',
+})
+let unmount: (() => void) | undefined
+function mount() {
+  const props = Vue.reactive({ appId: 'app', endpointId: 'ep', currentDraftRevisionId: 'draft', revisions: rows() })
+  let state: any
+  const app = renderer.createApp({ setup: () => {
+    state = component.setup(props, { expose: () => {}, emit: () => {} })
+    return () => Vue.h('div')
+  } })
+  app.mount({}); unmount = () => app.unmount()
+  return { props, state }
+}
+beforeEach(() => { api.getRevision.mockReset(); api.testRevision.mockReset(); api.getRevision.mockImplementation(async (_a, _e, id) => detail(id)) })
+afterEach(() => { unmount?.(); unmount = undefined })
+
+describe('revision trial interactions', () => {
+  it('clears busy when switching versions and ignores late results', async () => {
+    const pending = deferred(); api.testRevision.mockReturnValueOnce(pending.promise)
+    const { state } = mount(); await tick(); void state.runTrial(); await tick()
+    expect(state.trialBusy.value).toBe(true)
+    await state.selectRevision('b'); await tick()
+    pending.resolve({ outcome: 'passed', responsePreview: { status: 201, body: { old: true } } }); await tick()
+    expect(state.trialBusy.value).toBe(false)
+    expect(state.trialResult.value).toBeNull()
+    api.testRevision.mockResolvedValueOnce({ outcome: 'unknown', durationMs: 0, responsePreview: { status: 500, body: { message: 'unknown' } } })
+    await state.runTrial()
+    expect(api.testRevision.mock.calls[1][2]).toBe('b')
+    expect(state.trialOutcome.value).toBe('unknown')
+    expect(state.trialDurationMs.value).toBe(0)
+    expect(state.trialHttpStatus.value).toBe(500)
+  })
+  it('fills GET examples into Query and submits them', async () => {
+    api.getRevision.mockImplementation(async (_a, _e, id) => detail(id, 'GET'))
+    api.testRevision.mockResolvedValue({ outcome: 'passed', responsePreview: { status: 201, body: { q: 'sample' } } })
+    const { state } = mount(); await tick(); state.fillExample()
+    expect(JSON.parse(state.trialQueryText.value)).toEqual({ q: 'sample' })
+    await state.runTrial()
+    expect(api.testRevision.mock.calls[0][3]).toEqual({ payload: {}, headers: {}, query: { q: 'sample' } })
+  })
+  it('updates online status after another version is published', async () => {
+    const { props, state } = mount(); await tick()
+    props.revisions = rows().map(r => ({ ...r, published: r.revisionId === 'b' })); await tick()
+    expect(state.detail.value.published).toBe(false)
+  })
+  it('clears pending requests for an empty list and for another endpoint', async () => {
+    const pending = deferred(); api.getRevision.mockReturnValueOnce(pending.promise)
+    const { props, state } = mount(); await tick()
+    props.revisions = []; await tick(); pending.resolve(detail('a')); await tick()
+    expect(state.detailLoading.value).toBe(false)
+    expect(state.detail.value).toBeNull()
+    props.endpointId = 'another'; props.revisions = rows(); await tick()
+    expect(api.getRevision.mock.calls.at(-1)?.[1]).toBe('another')
+  })
+})

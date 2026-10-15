@@ -18,6 +18,7 @@ export function endpointStamp(input: Pick<EndpointInput,
   return fnv(JSON.stringify({
     name: input.name ?? '', path: input.path, method: input.method,
     datasourceId: input.datasourceId, jsonExample: input.jsonExample,
+    selectedTables: input.selectedTables?.length ? input.selectedTables : undefined,
     params: input.params.map(p => ({ sourceKey: p.sourceKey, name: p.name, type: p.type,
       required: p.required, source: p.source, nullable: p.nullable ?? !p.required, hasDefault: p.hasDefault ?? false,
       defaultValue: p.hasDefault ? p.defaultValue : undefined, description: p.description ?? '', exampleValue: p.exampleValue, itemType: p.itemType,
@@ -28,6 +29,8 @@ export function endpointStamp(input: Pick<EndpointInput,
     responseEncoding: input.responseEncoding ?? 'legacy', responseShape: input.responseShape ?? 'rows', responseTemplate: input.responseTemplate ?? '',
     successCode: input.successCode ?? '0000', successMessage: input.successMessage ?? '成功',
     failureCode: input.failureCode ?? '9999', failureMessage: input.failureMessage ?? '失败',
+    pathMode: input.pathMode === undefined || input.pathMode === 'prefixed' ? undefined : input.pathMode,
+    successHttpStatus: input.successHttpStatus === undefined || input.successHttpStatus === 200 ? undefined : input.successHttpStatus,
   }))
 }
 

@@ -1,0 +1,11 @@
+{
+  "status": "passed",
+  "ownResidual": [],
+  "playwrightChromeRemaining": [],
+  "screenControlStarted": false,
+  "browserClosed": true,
+  "protectedExistingProcesses": {
+    "65693": "/Users/yangyikang/Library/Java/JavaVirtualMachines/jdk-21.0.12.1+1/Contents/Home/bin/java",
+    "76125": "node"
+  }
+}

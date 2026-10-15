@@ -1,0 +1,28 @@
+{
+  "branch": "codex/readable-revision-versions",
+  "head": "145a6a7863d208359d0dbe08d37fa481be793ec4",
+  "changedSinceDispatch": [
+    "frontend/src/App.vue",
+    "frontend/src/api/client.test.ts",
+    "frontend/src/api/client.ts",
+    "frontend/src/callLogsState.test.ts",
+    "frontend/src/callLogsState.ts",
+    "frontend/src/endpointRoute.test.ts",
+    "frontend/src/endpointRoute.ts",
+    "frontend/src/open/call.test.ts",
+    "frontend/src/open/call.ts",
+    "frontend/src/router.ts",
+    "frontend/src/types.ts",
+    "frontend/src/views/CallLogsView.test.ts",
+    "frontend/src/views/CallLogsView.vue",
+    "frontend/src/views/EditorView.vue",
+    "server/src/main/java/com/lingye/server/admin/AdminCompatController.java",
+    "server/src/main/java/com/lingye/server/contract/ContractServer.java",
+    "server/src/main/java/com/lingye/server/contract/EndpointRoutePolicy.java",
+    "server/src/main/java/com/lingye/server/contract/Platform.java",
+    "server/src/test/java/com/lingye/server/contract/IndependentCallLogTest.java",
+    "server/src/test/java/com/lingye/server/contract/WorkflowContextBudgetTest.java"
+  ],
+  "parameterPanelUnchanged": true,
+  "parameterPanelHash": "e0e501ab5b3bd767b8a70bb71cc29130ccc4975b497e82de5bb962e284d3872b"
+}

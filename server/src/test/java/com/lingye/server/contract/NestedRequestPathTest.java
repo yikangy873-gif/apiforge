@@ -200,9 +200,21 @@ class NestedRequestPathTest {
             assertTrue(sawPublished, "params_json 应保存已发布路径");
             assertTrue(sawDraft, "params_json 应保存草稿路径");
             try (var connection = pg.connection(); var statement = connection.createStatement();
-                    var columns = statement.executeQuery("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND column_name='request_path'")) {
+                    var columns = statement.executeQuery("SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='request_path' ORDER BY table_name")) {
                 assertTrue(columns.next());
-                assertEquals(0, columns.getInt(1));
+                assertEquals("ly_active_route", columns.getString(1));
+                assertFalse(columns.next(), "参数 requestPath 仍只在 params_json，不能另建同名列");
+            }
+            try (var connection = pg.connection(); var route = connection.prepareStatement(
+                    "SELECT request_path, path_normalized, snapshot_json->>'path' FROM ly_active_route WHERE endpoint_id=?::uuid")) {
+                route.setString(1, id);
+                try (var rows = route.executeQuery()) {
+                    assertTrue(rows.next());
+                    assertEquals("/api/open/meta/nested", rows.getString(1));
+                    assertEquals("/nested", rows.getString(2));
+                    assertEquals("/nested", rows.getString(3));
+                    assertFalse(rows.next());
+                }
             }
             try (Platform reopened = Platform.openPostgres(catalog, url, "lingye", "fixture-password");
                     Platform second = Platform.openPostgres(catalog, url, "lingye", "fixture-password")) {
@@ -361,8 +373,13 @@ class NestedRequestPathTest {
     private static List<String> revisionParams(IsolatedPostgres pg, String endpointId) throws Exception {
         List<String> rows = new ArrayList<>();
         try (var connection = pg.connection();
-                var query = connection.prepareStatement("SELECT params_json::text FROM ly_endpoint_revision WHERE endpoint_id=?")) {
+                var query = connection.prepareStatement("""
+                        SELECT params_json::text FROM ly_endpoint_revision WHERE endpoint_id=?
+                        UNION ALL
+                        SELECT params_json::text FROM ly_endpoint_draft_state WHERE endpoint_id=?
+                        """)) {
             query.setObject(1, UUID.fromString(endpointId));
+            query.setObject(2, UUID.fromString(endpointId));
             try (var result = query.executeQuery()) {
                 while (result.next()) rows.add(result.getString(1));
             }

@@ -1,0 +1,15 @@
+{
+  "status": "passed",
+  "counts": {
+    "tests": 118,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "sourceHashes": {
+    "server/src/main/java/com/lingye/server/contract/Platform.java": "6bd381c98b6af99ee19175bf12125b0144cb83f08f695c813bc4902bf1b63645",
+    "server/src/main/java/com/lingye/server/store/PostgresCatalogRepository.java": "860c7d25411943b29299e4005ec6e3e709c587445990d456661da806e8751771",
+    "server/src/test/java/com/lingye/server/contract/RevisionNumberTest.java": "8af13e1d1f3c9e48f96b7cc33ff1fc8bf002ce94429accd3a2ce025080a405ff",
+    "server/src/test/java/com/lingye/server/contract/ProofIsolationTest.java": "ab2f9be9fb36d9cac2745d4eba98dccbdbe00bb7aea7bfe38e42ddec90baf014"
+  }
+}

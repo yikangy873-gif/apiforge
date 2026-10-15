@@ -1,0 +1,153 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "check": "A01 new endpoint starts at v1",
+      "status": "passed",
+      "detail": 1
+    },
+    {
+      "check": "A03 unchanged save preserves number and UUID",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A03 input-only save ignores forged numbers and keeps v1",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A04/A05 saved test and published snapshot use v1",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A02 config change creates v2 while online stays v1",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A04 test result number matches its UUID",
+      "status": "passed",
+      "detail": 2
+    },
+    {
+      "check": "A10 stale rowVersion rejects save without allocating",
+      "status": "passed",
+      "detail": "VERSION_CONFLICT"
+    },
+    {
+      "check": "A05 UUID publish guard still rejects old tested version",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A06 rollback creates untested v4 with online v1 intact",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A07 history pruning never reuses version numbers",
+      "status": "passed",
+      "detail": {
+        "number": 59,
+        "retained": 52
+      }
+    },
+    {
+      "check": "A08 PG restart preserves draft, published and history version mapping",
+      "status": "passed",
+      "detail": null
+    }
+  ],
+  "browserFixture": {
+    "id": "3a518eaf-2c1e-405d-9adf-83a610fccce4",
+    "appId": "c12da2d1-0694-4942-b38e-5211f01a9546",
+    "name": "浏览器版本验收",
+    "path": "/browser",
+    "method": "POST",
+    "contentType": "application/json",
+    "datasourceId": "e6361e2a-ba2a-4155-a95b-a1f567ab6635",
+    "jsonExample": "",
+    "testInput": null,
+    "mode": "script",
+    "workflow": {},
+    "responseMapping": null,
+    "params": [],
+    "sql": "SELECT 2 AS n",
+    "timeoutSec": 5,
+    "maxReturnRows": 10,
+    "maxAffectedRows": 1,
+    "responseEncoding": "legacy",
+    "responseShape": "rows",
+    "responseTemplate": "",
+    "successCode": "0000",
+    "successMessage": "成功",
+    "failureCode": "9999",
+    "failureMessage": "失败",
+    "testStatus": "passed",
+    "testCurrent": true,
+    "testedStamp": "29fb0241-83a6-4560-85d0-9d53563bd974",
+    "testedAt": "2026-10-14T09:29:54.993414+08:00",
+    "testedRevisionId": "29fb0241-83a6-4560-85d0-9d53563bd974",
+    "testedRevisionNumber": 2,
+    "revisionId": "29fb0241-83a6-4560-85d0-9d53563bd974",
+    "revisionNumber": 2,
+    "outputFields": [
+      "n"
+    ],
+    "published": true,
+    "publishedAt": "2026-10-14T09:29:54.697133+08:00",
+    "publishedRevisionId": "fd982e8f-4f53-4d0e-b5b8-156c071e9627",
+    "publishedRevisionNumber": 1,
+    "publishedContract": {
+      "revisionId": "fd982e8f-4f53-4d0e-b5b8-156c071e9627",
+      "revisionNumber": 1,
+      "method": "POST",
+      "path": "/browser",
+      "contentType": "application/json",
+      "jsonExample": "",
+      "params": [],
+      "responseEncoding": "legacy",
+      "responseShape": "rows",
+      "responseTemplate": "",
+      "successCode": "0000",
+      "successMessage": "成功",
+      "failureCode": "9999",
+      "failureMessage": "失败"
+    },
+    "draftDiffersFromPublished": true,
+    "callUrl": "POST http://127.0.0.1:51661/api/open/revision_acceptance/browser",
+    "rowVersion": 2,
+    "lastTest": {
+      "outcome": "passed",
+      "committed": false,
+      "rolledBack": true,
+      "transactionStatus": "rolled_back",
+      "limitExceeded": null,
+      "message": "",
+      "statements": [
+        {
+          "index": 1,
+          "kind": "read",
+          "status": "success",
+          "affectedRows": -1,
+          "returnedFields": [
+            "n"
+          ],
+          "message": ""
+        }
+      ],
+      "outputFields": [
+        "n"
+      ],
+      "testedAt": "2026-10-14T09:29:54.993414+08:00",
+      "draft": false,
+      "revisionId": "29fb0241-83a6-4560-85d0-9d53563bd974",
+      "revisionNumber": 2
+    },
+    "createdAt": "2026-10-14T09:29:54.255352+08:00",
+    "updatedAt": "2026-10-14T09:29:55.113763+08:00",
+    "requestId": "c9daff38-5f6c-4865-a70a-874b90de2a3a"
+  }
+}

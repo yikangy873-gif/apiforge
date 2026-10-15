@@ -1,0 +1,56 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "A11 actual PG state: draft v2, tested v2, online v1",
+      "status": "passed"
+    },
+    {
+      "name": "A12 version history uses server v1/v2 labels",
+      "status": "passed",
+      "detail": [
+        "v1",
+        "v2"
+      ]
+    },
+    {
+      "name": "A12 documentation distinguishes draft v2 and published v1",
+      "status": "passed"
+    },
+    {
+      "name": "A06/A14 browser rollback sends UUID, creates untested v3, leaves online v1",
+      "status": "passed",
+      "detail": [
+        "v3",
+        "尚未测试",
+        "v1"
+      ]
+    },
+    {
+      "name": "A03/A15 browser save and input-only persistence keep v3",
+      "status": "passed"
+    },
+    {
+      "name": "A08/A15 reload retains version mapping",
+      "status": "passed"
+    },
+    {
+      "name": "A11 simulated historical test: draft v3 / test v2 / online v1 remain distinct and cannot publish",
+      "status": "passed"
+    },
+    {
+      "name": "A13 legacy response does not invent version numbers or display UUIDs",
+      "status": "passed",
+      "detail": [
+        "版本号待同步",
+        "尚未测试",
+        "版本号待同步"
+      ]
+    },
+    {
+      "name": "A15 browser runtime has no page errors",
+      "status": "passed"
+    }
+  ],
+  "errors": []
+}

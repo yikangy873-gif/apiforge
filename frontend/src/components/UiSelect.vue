@@ -11,6 +11,7 @@ export interface SelectOption {
 }
 
 const props = withDefaults(defineProps<{
+  id?: string
   modelValue?: string | number | null
   options: SelectOption[] | Array<{ label: string; value: string | number | null; badge?: string; desc?: string; disabled?: boolean }>
   placeholder?: string
@@ -19,6 +20,7 @@ const props = withDefaults(defineProps<{
   align?: 'left' | 'right'
   showTriggerBadge?: boolean
 }>(), {
+  id: '',
   modelValue: null,
   placeholder: '请选择',
   disabled: false,
@@ -28,8 +30,8 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-  (e: 'update:modelValue', value: string | number | null): void
-  (e: 'change', value: string | number | null): void
+  (e: 'update:modelValue', value: any): void
+  (e: 'change', value: any): void
 }>()
 
 const open = ref(false)
@@ -55,6 +57,15 @@ function selectItem(opt: SelectOption) {
   emit('update:modelValue', opt.value)
   emit('change', opt.value)
   open.value = false
+}
+
+function onNativeChange(e: Event) {
+  const target = e.target as HTMLSelectElement
+  const val = target.value
+  const found = props.options.find(o => String(o.value ?? '') === val)
+  const resolvedValue = found ? found.value : val
+  emit('update:modelValue', resolvedValue)
+  emit('change', resolvedValue)
 }
 
 function onClickOutside(e: MouseEvent) {
@@ -86,6 +97,26 @@ onBeforeUnmount(() => {
     class="ui-select"
     :class="[`size-${size}`, `align-${align}`, { 'is-open': open, 'is-disabled': disabled, 'drop-up': dropUp }]"
   >
+    <!-- Hidden native select for SSR, form integration, and test accessibility -->
+    <select
+      :id="id || undefined"
+      class="ui-select-native-hidden"
+      :value="modelValue ?? ''"
+      :disabled="disabled"
+      tabindex="-1"
+      aria-hidden="true"
+      @change="onNativeChange"
+    >
+      <option
+        v-for="opt in options"
+        :key="String(opt.value)"
+        :value="opt.value ?? ''"
+        :disabled="opt.disabled"
+      >
+        {{ opt.label }}
+      </option>
+    </select>
+
     <button
       type="button"
       class="ui-select-trigger"
@@ -126,6 +157,7 @@ onBeforeUnmount(() => {
           ]"
           role="option"
           :aria-selected="opt.value === modelValue"
+          :title="opt.label"
           @click="selectItem(opt)"
         >
           <slot name="option" :option="opt">
@@ -157,6 +189,20 @@ onBeforeUnmount(() => {
 
 .ui-select.is-open {
   z-index: 60;
+}
+
+.ui-select-native-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .ui-select-trigger {
@@ -242,8 +288,8 @@ onBeforeUnmount(() => {
   top: calc(100% + 4px);
   min-width: 100%;
   width: max-content;
-  max-width: 320px;
-  max-height: 260px;
+  max-width: 420px;
+  max-height: 280px;
   overflow-y: auto;
   background: #ffffff;
   border: 1px solid #e2e8f0;
@@ -307,6 +353,8 @@ onBeforeUnmount(() => {
 
 .opt-label {
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .opt-desc {

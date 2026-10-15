@@ -1,7 +1,8 @@
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
+import { shouldBypassProxy } from './src/endpointRoute'
 
-/** 后端没有 CORS。页面仍请求 /api，开发服务器转到契约入口。 */
+/** 管理 API 与自定义业务路径均同源转发；前端页面、静态资源和 HMR 由 Vite 处理。 */
 const apiTarget = process.env.LINGYE_API_TARGET || 'http://127.0.0.1:18080'
 
 export default defineConfig({
@@ -10,7 +11,12 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     proxy: {
-      '/api': { target: apiTarget },
+      '^/': {
+        target: apiTarget,
+        bypass(req) {
+          if (shouldBypassProxy(req.url ?? '/')) return req.url
+        },
+      },
     },
   },
   test: {

@@ -1,0 +1,10 @@
+{
+  "status": "passed",
+  "interfacesBefore": 17,
+  "interfacesAfter": 17,
+  "allDetailsAndHistoryUnchanged": true,
+  "businessEndpointsInvoked": false,
+  "businessInterfacesModified": false,
+  "existingBackendRestarted": false,
+  "liveBackendHasNewCode": false
+}

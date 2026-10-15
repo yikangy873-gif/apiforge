@@ -1,7 +1,7 @@
 /**
  * 页面只通过这里访问数据。
  * 没配 VITE_API_BASE 时，浏览器请求同源的契约路径 /api/...
- * Vite 开发服务器把 /api 转到 http://127.0.0.1:18080（后端没有 CORS）。
+ * Vite 开发服务器把管理 API 和自定义完整请求路径转到 LINGYE_API_TARGET（后端没有 CORS）。
  * 不在浏览器里的调用直接打 18080。不再把应用、接口、数据源、测试、发布落到 localStorage。
  * 密码只放在请求体里，不写日志，也不从响应里回显。
  */
@@ -23,13 +23,19 @@ import type {
   PublishResult,
   RealScriptTest,
   RevisionSummary,
+  RevisionDetail,
+  RevisionTestRequest,
   RollbackResult,
   ScriptTestRequest,
   ScriptTestResult,
   SqlAnalysis,
+  CallLogsResult,
+  ListCallLogsParams,
 } from '../types'
 import type { PublishedContract } from '../publishedContract'
-import { extractEndpointCalls } from '../open/call'
+import { extractEndpointCalls, normalizeCallLogsResult } from '../open/call'
+import { validRevisionNumber } from '../revisionNumber'
+import { endpointRouteErrors, validSuccessHttpStatus } from '../endpointRoute'
 
 function apiBase(): string {
   const configured = import.meta.env.VITE_API_BASE
@@ -196,7 +202,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T
 }
 
-function asScriptTest(data: unknown): RealScriptTest | null {
+export function asScriptTest(data: unknown): RealScriptTest | null {
   if (!data || typeof data !== 'object') return null
   const row = data as {
     committed?: unknown
@@ -208,6 +214,8 @@ function asScriptTest(data: unknown): RealScriptTest | null {
     outputFields?: unknown
     message?: unknown
     revisionId?: unknown
+    revisionNumber?: unknown
+    testedRevisionNumber?: unknown
     testedAt?: unknown
     requestId?: unknown
     result?: RealScriptTest['result']
@@ -217,6 +225,9 @@ function asScriptTest(data: unknown): RealScriptTest | null {
     failedStep?: string
     data?: unknown
     code?: unknown
+    durationMs?: unknown
+    source?: unknown
+    draft?: unknown
   }
   if (row.outcome !== 'passed' && row.outcome !== 'failed' && row.outcome !== 'unknown') return null
   if (typeof row.committed !== 'boolean') return null
@@ -237,6 +248,8 @@ function asScriptTest(data: unknown): RealScriptTest | null {
     outputFields: row.outputFields.filter((item): item is string => typeof item === 'string'),
     message: typeof row.message === 'string' ? row.message : undefined,
     revisionId: typeof row.revisionId === 'string' ? row.revisionId : undefined,
+    revisionNumber: validRevisionNumber(row.revisionNumber) ?? undefined,
+    testedRevisionNumber: validRevisionNumber(row.testedRevisionNumber) ?? undefined,
     testedAt: typeof row.testedAt === 'string' ? row.testedAt : undefined,
     requestId: typeof row.requestId === 'string' ? row.requestId : undefined,
     raw: data,
@@ -253,7 +266,80 @@ function asScriptTest(data: unknown): RealScriptTest | null {
   if (typeof row.code === 'string' || typeof row.code === 'number') {
     parsed.code = row.code
   }
+  if (typeof row.durationMs === 'number' && Number.isFinite(row.durationMs)) {
+    parsed.durationMs = row.durationMs
+  }
+  if (typeof row.source === 'string') {
+    parsed.source = row.source
+  }
+  if (typeof row.draft === 'boolean') {
+    parsed.draft = row.draft
+  }
   return parsed
+}
+
+export function normalizeEndpoint<T extends Partial<Endpoint>>(data: T): T {
+  if (!data || typeof data !== 'object') return data
+  if ('revisionNumber' in data) {
+    data.revisionNumber = validRevisionNumber(data.revisionNumber)
+  }
+  if ('testedRevisionNumber' in data) {
+    data.testedRevisionNumber = validRevisionNumber(data.testedRevisionNumber)
+  }
+  if ('publishedRevisionNumber' in data) {
+    data.publishedRevisionNumber = validRevisionNumber(data.publishedRevisionNumber)
+  }
+  if (data.pathMode === undefined) {
+    data.pathMode = 'prefixed'
+  }
+  if (data.successHttpStatus === undefined) {
+    data.successHttpStatus = 200
+  }
+  if (data.publishedContract && typeof data.publishedContract === 'object') {
+    data.publishedContract.revisionNumber = validRevisionNumber(data.publishedContract.revisionNumber)
+    if (data.publishedContract.pathMode === undefined) {
+      data.publishedContract.pathMode = 'prefixed'
+    }
+    if (data.publishedContract.successHttpStatus === undefined) {
+      data.publishedContract.successHttpStatus = 200
+    }
+  }
+  return data
+}
+
+export function normalizeEndpointSummary(data: unknown): EndpointSummary | null {
+  if (!data || typeof data !== 'object') return null
+  const row = data as Record<string, unknown>
+  return {
+    ...(row as unknown as EndpointSummary),
+    revisionNumber: validRevisionNumber(row.revisionNumber),
+    testedRevisionNumber: validRevisionNumber(row.testedRevisionNumber),
+    publishedRevisionNumber: validRevisionNumber(row.publishedRevisionNumber),
+    pathMode: row.pathMode === 'custom' ? 'custom' : 'prefixed',
+    successHttpStatus: validSuccessHttpStatus(row.successHttpStatus) ? (row.successHttpStatus as number) : 200,
+    requestPath: typeof row.requestPath === 'string' ? row.requestPath : undefined,
+  }
+}
+
+export function normalizeRevisionSummary(data: unknown): RevisionSummary | null {
+  if (!data || typeof data !== 'object') return null
+  const r = data as Record<string, unknown>
+  if (typeof r.revisionId !== 'string') return null
+  return {
+    revisionId: r.revisionId,
+    revisionNumber: validRevisionNumber(r.revisionNumber) ?? undefined,
+    stamp: typeof r.stamp === 'string' ? r.stamp : null,
+    method: typeof r.method === 'string' ? r.method : null,
+    path: typeof r.path === 'string' ? r.path : null,
+    pathMode: r.pathMode === 'custom' ? 'custom' : 'prefixed',
+    successHttpStatus: validSuccessHttpStatus(r.successHttpStatus) ? (r.successHttpStatus as number) : 200,
+    requestPath: typeof r.requestPath === 'string' ? r.requestPath : undefined,
+    sqlPreview: typeof r.sqlPreview === 'string' ? r.sqlPreview : null,
+    published: Boolean(r.published),
+    currentDraft: Boolean(r.currentDraft),
+    createdAt: typeof r.createdAt === 'string' ? r.createdAt : (typeof r.stamp === 'string' ? r.stamp : null),
+    publishedAt: typeof r.publishedAt === 'string' ? r.publishedAt : null,
+  }
 }
 
 export function listApps(): Promise<App[]> {
@@ -276,20 +362,27 @@ export function deleteApp(id: string): Promise<void> {
   return request('DELETE', `/api/apps/${id}`)
 }
 
-export function listEndpoints(appId: string): Promise<EndpointSummary[]> {
-  return request('GET', `/api/apps/${appId}/endpoints`)
+export async function listEndpoints(appId: string): Promise<EndpointSummary[]> {
+  const data = await request<unknown[]>('GET', `/api/apps/${appId}/endpoints`)
+  if (!Array.isArray(data)) return []
+  return data.map(normalizeEndpointSummary).filter((x): x is EndpointSummary => x !== null)
 }
 
-export function getEndpoint(appId: string, endpointId: string): Promise<Endpoint> {
-  return request('GET', `/api/apps/${appId}/endpoints/${endpointId}`)
+export async function getEndpoint(appId: string, endpointId: string): Promise<Endpoint> {
+  const data = await request<Endpoint>('GET', `/api/apps/${appId}/endpoints/${endpointId}`)
+  return normalizeEndpoint(data)
 }
 
-export function createEndpoint(appId: string, body: EndpointInput): Promise<Endpoint> {
-  return request('POST', `/api/apps/${appId}/endpoints`, body)
+export async function createEndpoint(appId: string, body: EndpointInput): Promise<Endpoint> {
+  validateRouteInput(body)
+  const data = await request<Endpoint>('POST', `/api/apps/${appId}/endpoints`, body)
+  return normalizeEndpoint(data)
 }
 
-export function updateEndpoint(appId: string, endpointId: string, body: EndpointInput): Promise<Endpoint> {
-  return request('PUT', `/api/apps/${appId}/endpoints/${endpointId}`, body)
+export async function updateEndpoint(appId: string, endpointId: string, body: EndpointInput): Promise<Endpoint> {
+  validateRouteInput(body)
+  const data = await request<Endpoint>('PUT', `/api/apps/${appId}/endpoints/${endpointId}`, body)
+  return normalizeEndpoint(data)
 }
 
 export function deleteEndpoint(appId: string, endpointId: string): Promise<void> {
@@ -297,20 +390,124 @@ export function deleteEndpoint(appId: string, endpointId: string): Promise<void>
 }
 
 /** 修订历史（含已归档快照与当前草稿）。 */
-export function listRevisions(appId: string, endpointId: string): Promise<RevisionSummary[]> {
-  return request('GET', `/api/apps/${appId}/endpoints/${endpointId}/revisions`)
+export async function listRevisions(appId: string, endpointId: string): Promise<RevisionSummary[]> {
+  const data = await request<unknown[]>('GET', `/api/apps/${appId}/endpoints/${endpointId}/revisions`)
+  if (!Array.isArray(data)) return []
+  return data.map(normalizeRevisionSummary).filter((x): x is RevisionSummary => x !== null)
+}
+
+export function normalizeRevisionDetail(data: unknown): RevisionDetail {
+  if (!data || typeof data !== 'object') {
+    throw new ApiError('版本详情格式无效', 500, data)
+  }
+  const r = data as Record<string, unknown>
+  const method = r.method === 'GET' ? 'GET' : 'POST'
+  return {
+    revisionId: String(r.revisionId || ''),
+    revisionNumber: validRevisionNumber(r.revisionNumber),
+    published: Boolean(r.published),
+    currentDraft: Boolean(r.currentDraft),
+    mode: r.mode === 'workflow' ? 'workflow' : 'script',
+    method,
+    path: typeof r.path === 'string' ? r.path : '',
+    pathMode: r.pathMode === 'custom' ? 'custom' : 'prefixed',
+    successHttpStatus: validSuccessHttpStatus(r.successHttpStatus) ? (r.successHttpStatus as number) : 200,
+    requestPath: typeof r.requestPath === 'string' ? r.requestPath : undefined,
+    contentType: typeof r.contentType === 'string' ? r.contentType : 'application/json',
+    datasourceId: typeof r.datasourceId === 'string' ? r.datasourceId : null,
+    datasourceName: typeof r.datasourceName === 'string' ? r.datasourceName : '',
+    jsonExample: typeof r.jsonExample === 'string' ? r.jsonExample : '',
+    params: Array.isArray(r.params) ? (r.params as import('../types').ParamRow[]) : [],
+    responseEncoding: r.responseEncoding === 'structured' ? 'structured' : 'legacy',
+    responseShape: r.responseShape === 'array' || r.responseShape === 'object' ? r.responseShape : 'rows',
+    responseTemplate: typeof r.responseTemplate === 'string' ? r.responseTemplate : '',
+    successCode: typeof r.successCode === 'string' ? r.successCode : '0000',
+    successMessage: typeof r.successMessage === 'string' ? r.successMessage : '成功',
+    failureCode: typeof r.failureCode === 'string' ? r.failureCode : '9999',
+    failureMessage: typeof r.failureMessage === 'string' ? r.failureMessage : '失败',
+    createdAt: typeof r.createdAt === 'string' ? r.createdAt : null,
+    publishedAt: typeof r.publishedAt === 'string' ? r.publishedAt : null,
+  }
+}
+
+/**
+ * 只读取保存历史或当前 publishedSnapshot 详情。
+ * 尚无快照的当前草稿或不存在的修订返回 404（错误信息转为“版本试运行接口暂不可用”）。
+ */
+export async function getRevision(
+  appId: string,
+  endpointId: string,
+  revisionId: string,
+): Promise<RevisionDetail> {
+  const path = `/api/apps/${appId}/endpoints/${endpointId}/revisions/${revisionId}`
+  try {
+    const data = await request<unknown>('GET', path)
+    return normalizeRevisionDetail(data)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      throw new ApiError('版本试运行接口暂不可用', 404, error.data, {
+        requestId: error.requestId,
+        code: error.code,
+      })
+    }
+    throw error
+  }
+}
+
+/**
+ * 版本内部试运行：只执行快照并自动回滚，不写入业务数据、不计入调用日志。
+ * 404 时明确报错“版本试运行接口暂不可用”，绝不 fallback 至 invokeOpen / testEndpoint / rollback。
+ */
+export async function testRevision(
+  appId: string,
+  endpointId: string,
+  revisionId: string,
+  body?: RevisionTestRequest,
+): Promise<ScriptTestResult> {
+  const path = `/api/apps/${appId}/endpoints/${endpointId}/revisions/${revisionId}/test`
+  const requestBody = {
+    payload: body?.payload !== undefined && body.payload !== null && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : (body?.payload ?? {}),
+    headers: body?.headers && typeof body.headers === 'object' && !Array.isArray(body.headers) ? body.headers : {},
+    query: body?.query && typeof body.query === 'object' && !Array.isArray(body.query) ? body.query : {},
+  }
+  try {
+    const data = await request<unknown>('POST', path, requestBody)
+    const parsed = asScriptTest(data)
+    if (!parsed) {
+      return unreachableScript(path, '后端没有返回可识别的测试结果，没有当成成功，也没有在本地补一条。')
+    }
+    return parsed
+  } catch (error) {
+    if (isNetworkError(error)) return unreachableScript(path)
+    if (error instanceof ApiError) {
+      if (error.status === 404) {
+        throw new ApiError('版本试运行接口暂不可用', 404, error.data, {
+          requestId: error.requestId,
+          code: error.code,
+        })
+      }
+      const parsed = asScriptTest(error.data)
+      if (parsed) return parsed
+      throw error
+    }
+    throw error
+  }
 }
 
 /**
  * 回退到历史 revisionId：服务端复制为新草稿（untested），线上 publishedSnapshot 不变。
  * 成功后需再测再发。
  */
-export function rollbackEndpoint(
+export async function rollbackEndpoint(
   appId: string,
   endpointId: string,
   body: { revisionId: string },
 ): Promise<RollbackResult> {
-  return request('POST', `/api/apps/${appId}/endpoints/${endpointId}/rollback`, body)
+  const data = await request<RollbackResult>('POST', `/api/apps/${appId}/endpoints/${endpointId}/rollback`, body)
+  if (data && 'rolledBackFromRevisionNumber' in data) {
+    data.rolledBackFromRevisionNumber = validRevisionNumber((data as any).rolledBackFromRevisionNumber)
+  }
+  return normalizeEndpoint(data)
 }
 
 export function listDatasources(): Promise<Datasource[]> {
@@ -367,6 +564,7 @@ export async function testConnection(body: ConnectionTestRequest): Promise<Conne
  * 失败只展示后端原因，不在本地造一条测试结果。
  */
 export async function testScript(appId: string, endpointId: string, body: ScriptTestRequest): Promise<ScriptTestResult> {
+  validateRouteInput(body)
   const path = `/api/apps/${appId}/endpoints/${endpointId}/test`
   try {
     const data = await request<unknown>('POST', path, body)
@@ -385,6 +583,11 @@ export async function testScript(appId: string, endpointId: string, body: Script
     const message = error instanceof Error ? error.message : ''
     return unreachableScript(path, message || undefined)
   }
+}
+
+function validateRouteInput(body: { pathMode?: unknown; path?: string; successHttpStatus?: unknown }): void {
+  const errors = endpointRouteErrors(body)
+  if (errors.length) throw new ApiError(errors.join('；'), 400, { code: 'VALIDATION_ERROR' })
 }
 
 /** 测试结果以服务端保存的为准，不再往 localStorage 写一份。 */
@@ -418,7 +621,7 @@ export async function publishEndpoint(appId: string, endpointId: string, expecte
   }
 }
 
-function normalizePublishResult(data: unknown): PublishResult {
+export function normalizePublishResult(data: unknown): PublishResult {
   if (!data || typeof data !== 'object') {
     return { ok: false, blocked: false, message: '发布响应无法识别', blockReasons: [] }
   }
@@ -429,9 +632,24 @@ function normalizePublishResult(data: unknown): PublishResult {
   const expectedRevisionId = typeof row.expectedRevisionId === 'string' ? row.expectedRevisionId : undefined
   const currentRevisionId = typeof row.currentRevisionId === 'string' ? row.currentRevisionId : undefined
   const publishedAt = typeof row.publishedAt === 'string' ? row.publishedAt : undefined
-  const publishedContract = row.publishedContract && typeof row.publishedContract === 'object'
-    ? (row.publishedContract as PublishedContract)
-    : undefined
+  const revisionNumber = validRevisionNumber(row.revisionNumber) ?? undefined
+  const publishedRevisionNumber = validRevisionNumber(row.publishedRevisionNumber) ?? undefined
+  const pathMode = typeof row.pathMode === 'string' ? (row.pathMode === 'custom' ? 'custom' : 'prefixed') : undefined
+  const successHttpStatus = validSuccessHttpStatus(row.successHttpStatus) ? (row.successHttpStatus as number) : undefined
+  const requestPath = typeof row.requestPath === 'string' ? row.requestPath : undefined
+  let publishedContract: PublishedContract | undefined = undefined
+  if (row.publishedContract && typeof row.publishedContract === 'object') {
+    const rawContract = row.publishedContract as Record<string, unknown>
+    publishedContract = {
+      ...(rawContract as unknown as PublishedContract),
+      revisionNumber: validRevisionNumber(rawContract.revisionNumber) ?? publishedRevisionNumber ?? undefined,
+      pathMode: rawContract.pathMode === 'custom' || rawContract.pathMode === 'prefixed' ? rawContract.pathMode : (pathMode ?? 'prefixed'),
+      successHttpStatus: validSuccessHttpStatus(rawContract.successHttpStatus)
+        ? (rawContract.successHttpStatus as number)
+        : (successHttpStatus ?? 200),
+      requestPath: typeof rawContract.requestPath === 'string' ? rawContract.requestPath : requestPath,
+    }
+  }
 
   return {
     ok: row.ok === true,
@@ -444,8 +662,13 @@ function normalizePublishResult(data: unknown): PublishResult {
     callUrl: typeof row.callUrl === 'string' ? row.callUrl : undefined,
     method: typeof row.method === 'string' ? row.method : undefined,
     path: typeof row.path === 'string' ? row.path : undefined,
+    pathMode,
+    successHttpStatus,
+    requestPath,
     revisionId: typeof row.revisionId === 'string' ? row.revisionId : undefined,
+    revisionNumber,
     publishedRevisionId: typeof row.publishedRevisionId === 'string' ? row.publishedRevisionId : undefined,
+    publishedRevisionNumber,
     publishedAt,
     publishedContract,
     releaseId: typeof row.releaseId === 'string' ? row.releaseId : undefined,
@@ -565,6 +788,24 @@ export async function listEndpointCalls(
     const message = error instanceof Error ? error.message : ''
     return { calls: [], unavailableReason: message || '暂无调用记录' }
   }
+}
+
+/**
+ * 管理全局调用日志查询（倒序分页）。
+ * GET /api/admin/call-logs?appId=&endpointId=&outcome=&limit=50&offset=0
+ * 不吞异常返回空态，便于页面区分加载/错误/空态。
+ */
+export async function listCallLogs(params?: ListCallLogsParams): Promise<CallLogsResult> {
+  const query = new URLSearchParams()
+  if (params?.appId?.trim()) query.set('appId', params.appId.trim())
+  if (params?.endpointId?.trim()) query.set('endpointId', params.endpointId.trim())
+  if (params?.outcome?.trim() && params.outcome.trim() !== 'all') query.set('outcome', params.outcome.trim())
+  if (params?.limit !== undefined && Number.isFinite(params.limit)) query.set('limit', String(params.limit))
+  if (params?.offset !== undefined && Number.isFinite(params.offset)) query.set('offset', String(params.offset))
+  const qs = query.toString()
+  const path = `/api/admin/call-logs${qs ? `?${qs}` : ''}`
+  const data = await request<unknown>('GET', path)
+  return normalizeCallLogsResult(data)
 }
 
 export function analyzeSql(sql: string, method: 'POST' | 'GET', params?: import('../types').ParamRow[]): Promise<SqlAnalysis> {

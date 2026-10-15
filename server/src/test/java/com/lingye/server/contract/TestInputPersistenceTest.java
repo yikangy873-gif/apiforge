@@ -41,18 +41,27 @@ class TestInputPersistenceTest {
     String app(Platform p) { return (String) p.createApp(json.valueToTree(Map.of("name", "demo", "code", "demo"))).get("id"); }
     JsonNode detail(Platform p, String app, String id) { return json.valueToTree(p.getEndpoint(app, id)); }
 
-    String revisionFingerprintWithoutInput(IsolatedPostgres pg, String id, int expectedCount) throws Exception {
-        try (var connection = pg.connection(); var query = connection.prepareStatement(
-                "SELECT runtime_json::text,config_fingerprint FROM ly_endpoint_revision WHERE endpoint_id=? ORDER BY revision_no")) {
-            query.setObject(1, java.util.UUID.fromString(id));
-            try (var rows = query.executeQuery()) {
-                int count = 0; String fingerprint = null;
-                while (rows.next()) {
-                    assertFalse(json.readTree(rows.getString(1)).has("testInput"), "relational revision must exclude editor test input");
-                    fingerprint = rows.getString(2); count++;
+    String revisionFingerprintWithoutInput(IsolatedPostgres pg, String id, int expectedDrafts) throws Exception {
+        try (var connection = pg.connection()) {
+            try (var revisions = connection.prepareStatement("SELECT count(*) FROM ly_endpoint_revision WHERE endpoint_id=?")) {
+                revisions.setObject(1, java.util.UUID.fromString(id));
+                try (var rows = revisions.executeQuery()) {
+                    assertTrue(rows.next());
+                    assertEquals(0, rows.getInt(1), "saving a draft must not insert ly_endpoint_revision");
                 }
-                assertEquals(expectedCount, count);
-                return fingerprint;
+            }
+            try (var query = connection.prepareStatement(
+                    "SELECT runtime_json::text,config_fingerprint FROM ly_endpoint_draft_state WHERE endpoint_id=?")) {
+                query.setObject(1, java.util.UUID.fromString(id));
+                try (var rows = query.executeQuery()) {
+                    int count = 0; String fingerprint = null;
+                    while (rows.next()) {
+                        assertFalse(json.readTree(rows.getString(1)).has("testInput"), "draft projection must exclude editor test input");
+                        fingerprint = rows.getString(2); count++;
+                    }
+                    assertEquals(expectedDrafts, count);
+                    return fingerprint;
+                }
             }
         }
     }
@@ -166,9 +175,12 @@ class TestInputPersistenceTest {
             assertFalse(after.path("publishedContract").has("testInput"));
             var stored = json.readTree(Files.readString(dir.resolve("contract-catalog.json"))).path("endpoints").get(0);
             assertFalse(stored.path("publishedSnapshot").has("testInput"));
-            // A real config change creates a history snapshot, without copying editor test values into it.
+            // A config change updates the draft. The published snapshot stays, and neither copy stores test input.
             var changed = (ObjectNode) after.deepCopy(); changed.put("sql", "SELECT 2 AS n"); p.updateEndpoint(app, id, changed);
             stored = json.readTree(Files.readString(dir.resolve("contract-catalog.json"))).path("endpoints").get(0);
+            assertEquals("SELECT 2 AS n", stored.path("sql").asString());
+            assertEquals(1, stored.path("revisionHistory").size());
+            assertEquals("SELECT 1 AS n", stored.path("revisionHistory").get(0).path("sql").asString());
             for (JsonNode snapshot : stored.path("revisionHistory")) assertFalse(snapshot.has("testInput"));
         }
     }
@@ -213,7 +225,7 @@ class TestInputPersistenceTest {
                 assertEquals(json.readTree("{\"payload\":{},\"headers\":{},\"query\":{}}"), detail(reopened, app, id).path("testInput"));
                 var configChange = (ObjectNode) detail(reopened, app, id); configChange.put("sql", "SELECT 2 AS n");
                 reopened.updateEndpoint(app, id, configChange);
-                assertNotEquals(originalFingerprint, revisionFingerprintWithoutInput(pg, id, 2));
+                assertNotEquals(originalFingerprint, revisionFingerprintWithoutInput(pg, id, 1));
             }
         }
     }

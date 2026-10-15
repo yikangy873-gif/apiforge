@@ -1,0 +1,126 @@
+[
+  {
+    "entry": "legacy",
+    "checks": [
+      {
+        "action": "create",
+        "snapshots": 0
+      },
+      {
+        "action": "save10",
+        "snapshots": 0
+      },
+      {
+        "action": "blockedPublish",
+        "snapshots": 0
+      },
+      {
+        "action": "test",
+        "snapshots": 0
+      },
+      {
+        "action": "publish",
+        "snapshots": 1
+      },
+      {
+        "action": "repeatPublish",
+        "snapshots": 1
+      },
+      {
+        "action": "editAfterPublish",
+        "snapshots": 1
+      },
+      {
+        "action": "rollback",
+        "snapshots": 1
+      },
+      {
+        "action": "republishNewDraft",
+        "snapshots": 2
+      },
+      {
+        "action": "routeConflict",
+        "snapshots": 0
+      },
+      {
+        "action": "restart",
+        "snapshots": 2
+      },
+      {
+        "action": "sourceChange",
+        "snapshots": 2
+      },
+      {
+        "action": "publishChangedSource",
+        "snapshots": 3
+      },
+      {
+        "action": "repeatChangedSourcePublish",
+        "snapshots": 3
+      }
+    ],
+    "draftRows": 1
+  },
+  {
+    "entry": "boot",
+    "checks": [
+      {
+        "action": "create",
+        "snapshots": 0
+      },
+      {
+        "action": "save10",
+        "snapshots": 0
+      },
+      {
+        "action": "blockedPublish",
+        "snapshots": 0
+      },
+      {
+        "action": "test",
+        "snapshots": 0
+      },
+      {
+        "action": "publish",
+        "snapshots": 1
+      },
+      {
+        "action": "repeatPublish",
+        "snapshots": 1
+      },
+      {
+        "action": "editAfterPublish",
+        "snapshots": 1
+      },
+      {
+        "action": "rollback",
+        "snapshots": 1
+      },
+      {
+        "action": "republishNewDraft",
+        "snapshots": 2
+      },
+      {
+        "action": "routeConflict",
+        "snapshots": 0
+      },
+      {
+        "action": "restart",
+        "snapshots": 2
+      },
+      {
+        "action": "sourceChange",
+        "snapshots": 2
+      },
+      {
+        "action": "publishChangedSource",
+        "snapshots": 3
+      },
+      {
+        "action": "repeatChangedSourcePublish",
+        "snapshots": 3
+      }
+    ],
+    "draftRows": 1
+  }
+]

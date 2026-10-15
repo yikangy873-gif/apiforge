@@ -1,8 +1,9 @@
 import type { Endpoint, EndpointInput, PublishResult } from './types'
 import type { PublishedContract } from './publishedContract'
 import { endpointStamp, executionStamp } from './stamp'
-import { DEFAULT_RESULT_CODES, formatCallAddress, shortId } from './open/call'
+import { DEFAULT_RESULT_CODES, formatCallAddress } from './open/call'
 import { ApiError } from './api/client'
+import { validRevisionNumber, revisionVersion } from './revisionNumber'
 
 /** Published configuration is an independent snapshot, never a projection of the draft. */
 export function publishedSnapshot(endpoint: Endpoint): PublishedContract | null {
@@ -18,13 +19,21 @@ export function editorPrimaryAction(hasEndpoint: boolean, dirty: boolean, tested
 export interface InvocationSnapshot {
   session: number
   revisionId: string
+  revisionNumber?: number | null
   method: 'GET' | 'POST'
   path: string
   payload: unknown
 }
 
 export function captureInvocation(session: number, contract: PublishedContract, path: string, payload: unknown): InvocationSnapshot {
-  return { session, revisionId: contract.revisionId, method: contract.method, path, payload: JSON.parse(JSON.stringify(payload)) }
+  return {
+    session,
+    revisionId: contract.revisionId,
+    revisionNumber: validRevisionNumber(contract.revisionNumber),
+    method: contract.method,
+    path,
+    payload: JSON.parse(JSON.stringify(payload)),
+  }
 }
 
 export function invocationIsCurrent(target: InvocationSnapshot, session: number, contract: PublishedContract | null): boolean {
@@ -49,7 +58,10 @@ export function configOf(ep: Endpoint): EndpointInput {
     name: ep.name,
     path: ep.path,
     method: ep.method,
+    pathMode: ep.pathMode === undefined ? 'prefixed' : ep.pathMode,
+    successHttpStatus: ep.successHttpStatus === undefined ? 200 : ep.successHttpStatus,
     datasourceId: ep.datasourceId,
+    selectedTables: (ep.selectedTables ?? []).map(table => ({ ...table })),
     jsonExample: ep.jsonExample || '',
     params: ep.params.map(p => ({ ...p })),
     sql: ep.sql,
@@ -71,10 +83,21 @@ export function applyPublishReceiptToState(endpoint: Endpoint, receipt: PublishR
   const cloned: Endpoint = JSON.parse(JSON.stringify(endpoint))
   cloned.published = true
   cloned.publishedRevisionId = receipt.publishedRevisionId || receipt.revisionId || cloned.testedRevisionId || null
+  const pubRevNum = validRevisionNumber(receipt.publishedRevisionNumber)
+    ?? validRevisionNumber(receipt.revisionNumber)
+    ?? (cloned.testedRevisionId === cloned.publishedRevisionId ? validRevisionNumber(cloned.testedRevisionNumber) : null)
+  cloned.publishedRevisionNumber = pubRevNum
   if (receipt.publishedAt) cloned.publishedAt = receipt.publishedAt
   if (receipt.callUrl) cloned.callUrl = receipt.callUrl
   if (receipt.publishedContract) {
-    cloned.publishedContract = JSON.parse(JSON.stringify(receipt.publishedContract))
+    const contract = JSON.parse(JSON.stringify(receipt.publishedContract))
+    if (pubRevNum !== null && validRevisionNumber(contract.revisionNumber) === null) {
+      contract.revisionNumber = pubRevNum
+    }
+    if (receipt.pathMode && !contract.pathMode) contract.pathMode = receipt.pathMode
+    if (receipt.successHttpStatus && !contract.successHttpStatus) contract.successHttpStatus = receipt.successHttpStatus
+    if (receipt.requestPath && !contract.requestPath) contract.requestPath = receipt.requestPath
+    cloned.publishedContract = contract
   }
   return cloned
 }
@@ -153,9 +176,10 @@ export function reconcileDraftBaseline(
   const freshExecution = executionStamp(freshConfig)
 
   if (freshEndpoint.revisionId !== currentEndpoint.revisionId) {
+    const revLabel = revisionVersion(freshEndpoint.revisionNumber, freshEndpoint.revisionId)
     return {
       hasExternalDraftChange: true,
-      conflictMessage: `检测到服务端草稿已由其他操作更新（修订：${shortId(freshEndpoint.revisionId)}）。本地输入已保留为未保存修改，请重新加载确认，禁止直接发布。`,
+      conflictMessage: `检测到服务端草稿已由其他操作更新（修订：${revLabel}）。本地输入已保留为未保存修改，请重新加载确认，禁止直接发布。`,
       newSavedStamp: freshStamp,
       newSavedExecutionStamp: freshExecution,
     }
@@ -176,40 +200,46 @@ export interface OnlineSyncEvaluation {
 
 export function evaluateOnlineSyncStatus(options: {
   targetRevisionId: string
+  targetRevisionNumber?: number | null
   freshEndpoint: Endpoint
   isUnconfirmedQuery?: boolean
 }): OnlineSyncEvaluation {
-  const { targetRevisionId, freshEndpoint, isUnconfirmedQuery } = options
+  const { targetRevisionId, targetRevisionNumber, freshEndpoint, isUnconfirmedQuery } = options
+
+  const targetLabel = revisionVersion(targetRevisionNumber, targetRevisionId)
 
   if (!freshEndpoint.published || !freshEndpoint.publishedContract) {
     return {
       syncWarning: isUnconfirmedQuery
-        ? `线上接口当前为下线状态，未检测到目标修订 ${shortId(targetRevisionId)} 上线。请核对后决定下一步。`
-        : `注意：线上接口当前已下线，本次已成功发布 ${shortId(targetRevisionId)}。`,
+        ? `线上接口当前为下线状态，未检测到目标修订 ${targetLabel} 上线。请核对后决定下一步。`
+        : `注意：线上接口当前已下线，本次已成功发布 ${targetLabel}。`,
       isTargetConfirmedOnline: false,
     }
   }
 
   const runningRevisionId = freshEndpoint.publishedContract.revisionId || freshEndpoint.publishedRevisionId
+  const runningRevisionNumber = freshEndpoint.publishedContract.revisionNumber ?? freshEndpoint.publishedRevisionNumber
+  const runningLabel = revisionVersion(runningRevisionNumber, runningRevisionId)
 
   if (runningRevisionId === targetRevisionId) {
     return {
       syncWarning: '',
-      notice: isUnconfirmedQuery ? `已确认目标修订 ${shortId(targetRevisionId)} 当前已上线` : undefined,
+      notice: isUnconfirmedQuery ? `已确认目标修订 ${targetLabel} 当前已上线` : undefined,
       isTargetConfirmedOnline: true,
     }
   }
 
   return {
     syncWarning: isUnconfirmedQuery
-      ? `线上当前运行修订为 ${shortId(runningRevisionId || '')}，与待确认目标 ${shortId(targetRevisionId)} 不一致。请核对后决定下一步。`
-      : `注意：线上版本已随后变更（当前运行：${shortId(runningRevisionId)}），本次已成功发布 ${shortId(targetRevisionId)}。`,
+      ? `线上当前运行修订为 ${runningLabel}，与待确认目标 ${targetLabel} 不一致。请核对后决定下一步。`
+      : `注意：线上版本已随后变更（当前运行：${runningLabel}），本次已成功发布 ${targetLabel}。`,
     isTargetConfirmedOnline: false,
   }
 }
 
 export interface PublishReceiptRecord {
   targetRevisionId: string
+  targetRevisionNumber?: number | null
   publishedAt?: string
   callUrl?: string
   publishedContract?: PublishedContract | null
@@ -240,7 +270,7 @@ export interface PublishCoordinatorOptions {
   setErrorModalOpen: (open: boolean) => void
   setConflict: (conflict: boolean, type?: 'save' | 'publish') => void
   setPublishSyncWarning: (msg: string) => void
-  setPublishUnconfirmed: (unconfirmed: boolean, targetRevisionId?: string) => void
+  setPublishUnconfirmed: (unconfirmed: boolean, targetRevisionId?: string, targetRevisionNumber?: number | null) => void
   setLastRequestId?: (id: string) => void
   syncPublished?: (ep: Endpoint) => void
   api: {
@@ -253,12 +283,14 @@ export class PublishCoordinator {
   private operationSeq = 0
   lastSuccessReceipt: PublishReceiptRecord | null = null
   unconfirmedTargetRevisionId = ''
+  unconfirmedTargetRevisionNumber: number | null = null
 
   constructor(private options: PublishCoordinatorOptions) {}
 
   resetSession(): void {
     this.lastSuccessReceipt = null
     this.unconfirmedTargetRevisionId = ''
+    this.unconfirmedTargetRevisionNumber = null
     this.options.setRefreshBusy(false)
   }
 
@@ -278,6 +310,11 @@ export class PublishCoordinator {
     if (this.options.isDirty()) return false
 
     const targetRevisionId = ep.testedRevisionId || ep.revisionId
+    const targetRevisionNumber = validRevisionNumber(
+      ep.testedRevisionId === ep.revisionId
+        ? (ep.testedRevisionNumber ?? ep.revisionNumber)
+        : ep.testedRevisionNumber,
+    )
     if (!targetRevisionId || !this.options.isTestedSaved() || ep.testedRevisionId !== ep.revisionId) {
       this.options.setErrors(['当前草稿尚未通过测试或已变更，请在工作台测试通过后再发布。'])
       this.options.setErrorModalOpen(true)
@@ -293,7 +330,7 @@ export class PublishCoordinator {
     this.options.setErrors([])
     this.options.setNotice('')
     this.options.setPublishSyncWarning('')
-    this.options.setPublishUnconfirmed(false, '')
+    this.options.setPublishUnconfirmed(false, '', null)
 
     let published: PublishResult
     try {
@@ -313,12 +350,14 @@ export class PublishCoordinator {
           this.options.setErrorModalOpen(true)
         } else {
           this.unconfirmedTargetRevisionId = targetRevisionId
-          this.options.setPublishUnconfirmed(true, targetRevisionId)
+          this.unconfirmedTargetRevisionNumber = targetRevisionNumber
+          this.options.setPublishUnconfirmed(true, targetRevisionId, targetRevisionNumber)
           this.options.setPublishSyncWarning(`发布结果暂未确认（HTTP ${status}）：${e.message || '未知错误'}。请点击「重新查询状态」核对线上版本，请勿重复发布。`)
         }
       } else {
         this.unconfirmedTargetRevisionId = targetRevisionId
-        this.options.setPublishUnconfirmed(true, targetRevisionId)
+        this.unconfirmedTargetRevisionNumber = targetRevisionNumber
+        this.options.setPublishUnconfirmed(true, targetRevisionId, targetRevisionNumber)
         const msg = e instanceof Error ? e.message : '网络异常或超时'
         this.options.setPublishSyncWarning(`网络异常或超时，发布结果暂未确认：${msg}。请点击「重新查询状态」核对线上版本，请勿重复发布。`)
       }
@@ -349,15 +388,20 @@ export class PublishCoordinator {
 
     if (classification.type === 'unconfirmed') {
       this.unconfirmedTargetRevisionId = targetRevisionId
-      this.options.setPublishUnconfirmed(true, targetRevisionId)
+      this.unconfirmedTargetRevisionNumber = targetRevisionNumber
+      this.options.setPublishUnconfirmed(true, targetRevisionId, targetRevisionNumber)
       this.options.setPublishSyncWarning('服务端返回无法识别的回执，发布结果暂未确认。请点击「重新查询状态」核对线上版本，请勿重复发布。')
       this.options.setBusy('')
       return false
     }
 
     // 1. Success receipt immediately in effect
+    const confirmedTargetRevNum = validRevisionNumber(published.publishedRevisionNumber)
+      ?? validRevisionNumber(published.revisionNumber)
+      ?? targetRevisionNumber
     this.lastSuccessReceipt = {
       targetRevisionId,
+      targetRevisionNumber: confirmedTargetRevNum,
       publishedAt: published.publishedAt,
       callUrl: published.callUrl,
       publishedContract: published.publishedContract,
@@ -373,7 +417,7 @@ export class PublishCoordinator {
       const contract = publishedSnapshot(receiptAppliedEndpoint)
       this.options.setPublishedContract(contract)
       if (contract) {
-        this.options.setPublishedAddress(formatCallAddress(receiptAppliedEndpoint.callUrl ?? null, app.code, contract.path, contract.method))
+        this.options.setPublishedAddress(formatCallAddress(receiptAppliedEndpoint.callUrl ?? null, app.code, contract.path, contract.method, contract.pathMode))
       } else {
         this.options.setPublishedAddress('')
       }
@@ -413,14 +457,18 @@ export class PublishCoordinator {
         const freshContract = publishedSnapshot(fresh)
         this.options.setPublishedContract(freshContract)
         if (freshContract && fresh.published) {
-          this.options.setPublishedAddress(formatCallAddress(fresh.callUrl ?? null, app.code, freshContract.path, freshContract.method))
+          this.options.setPublishedAddress(formatCallAddress(fresh.callUrl ?? null, app.code, freshContract.path, freshContract.method, freshContract.pathMode))
         } else {
           this.options.setPublishedAddress('')
         }
       }
 
       // Sync warning based on fresh
-      const syncEval = evaluateOnlineSyncStatus({ targetRevisionId, freshEndpoint: fresh })
+      const syncEval = evaluateOnlineSyncStatus({
+        targetRevisionId,
+        targetRevisionNumber: confirmedTargetRevNum,
+        freshEndpoint: fresh,
+      })
       this.options.setPublishSyncWarning(syncEval.syncWarning)
     } catch (refreshErr: any) {
       if (this.isStale(capturedSession, capturedSeq, capturedEndpointId)) return true
@@ -446,6 +494,7 @@ export class PublishCoordinator {
     const targetAppId = app.id
     const capturedSeq = ++this.operationSeq
     const unconfirmedTarget = this.unconfirmedTargetRevisionId
+    const unconfirmedTargetNum = this.unconfirmedTargetRevisionNumber
 
     this.options.setRefreshBusy(true)
 
@@ -479,7 +528,7 @@ export class PublishCoordinator {
         const freshContract = publishedSnapshot(fresh)
         this.options.setPublishedContract(freshContract)
         if (freshContract && fresh.published) {
-          this.options.setPublishedAddress(formatCallAddress(fresh.callUrl ?? null, app.code, freshContract.path, freshContract.method))
+          this.options.setPublishedAddress(formatCallAddress(fresh.callUrl ?? null, app.code, freshContract.path, freshContract.method, freshContract.pathMode))
         } else {
           this.options.setPublishedAddress('')
         }
@@ -488,11 +537,13 @@ export class PublishCoordinator {
       if (unconfirmedTarget) {
         const syncEval = evaluateOnlineSyncStatus({
           targetRevisionId: unconfirmedTarget,
+          targetRevisionNumber: unconfirmedTargetNum,
           freshEndpoint: fresh,
           isUnconfirmedQuery: true,
         })
-        this.options.setPublishUnconfirmed(false, '')
+        this.options.setPublishUnconfirmed(false, '', null)
         this.unconfirmedTargetRevisionId = ''
+        this.unconfirmedTargetRevisionNumber = null
         if (syncEval.isTargetConfirmedOnline) {
           this.options.setPublishSyncWarning('')
           if (syncEval.notice) this.options.setNotice(syncEval.notice)
@@ -502,13 +553,16 @@ export class PublishCoordinator {
       } else if (this.lastSuccessReceipt) {
         const syncEval = evaluateOnlineSyncStatus({
           targetRevisionId: this.lastSuccessReceipt.targetRevisionId,
+          targetRevisionNumber: this.lastSuccessReceipt.targetRevisionNumber,
           freshEndpoint: fresh,
         })
         this.options.setPublishSyncWarning(syncEval.syncWarning)
       } else {
         this.options.setPublishSyncWarning('')
         if (prevPublishedRev && fresh.publishedRevisionId && prevPublishedRev !== fresh.publishedRevisionId) {
-          this.options.setNotice(`最新线上状态已更新：当前运行修订为 ${shortId(fresh.publishedRevisionId)}`)
+          const freshRevNum = fresh.publishedContract?.revisionNumber ?? fresh.publishedRevisionNumber
+          const freshLabel = revisionVersion(freshRevNum, fresh.publishedRevisionId)
+          this.options.setNotice(`最新线上状态已更新：当前运行修订为 ${freshLabel}`)
         } else {
           this.options.setNotice('最新线上状态已更新')
         }

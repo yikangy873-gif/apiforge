@@ -1,0 +1,9 @@
+{
+  "isolatedRuntimeStopped": true,
+  "isolatedProcessesRemaining": [],
+  "browserRemaining": [],
+  "screenControlStarted": false,
+  "screenControlPids": [],
+  "userBrowserPreserved": true,
+  "userBrowserComparison": "compare process identities/PIDs; CPU state may change while running"
+}

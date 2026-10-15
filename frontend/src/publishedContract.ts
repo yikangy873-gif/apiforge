@@ -1,10 +1,15 @@
-import type { ParamRow, ScriptTestResult, FlowFields } from './types'
-import { extractPlaceholderName, readResultCodes, responseTemplateError } from './open/call'
+import type { ParamRow, ScriptTestResult, FlowFields, PathMode } from './types'
+import { extractPlaceholderName, invokeRequestPath, readResultCodes, responseTemplateError } from './open/call'
+import { effectiveRequestPath } from './endpointRoute'
 
 export interface PublishedContract extends FlowFields {
   revisionId: string
+  revisionNumber?: number | null
   method: 'GET' | 'POST'
   path: string
+  pathMode?: PathMode
+  successHttpStatus?: number
+  requestPath?: string
   contentType: string
   jsonExample: string
   params: ParamRow[]
@@ -15,6 +20,12 @@ export interface PublishedContract extends FlowFields {
   successMessage?: string
   failureCode?: string
   failureMessage?: string
+}
+
+/** A refreshed publication may carry a new app code before local app metadata refreshes. */
+export function publishedRequestPath(appCode: string, contract: PublishedContract, address?: string): string {
+  if (address) return invokeRequestPath(address)
+  return contract.requestPath ?? effectiveRequestPath(appCode, contract)
 }
 
 export function usableResponsePreview(result: ScriptTestResult | null, context: { historical: boolean; draft: boolean; revisionId: string | null | undefined }): { status: number; body: unknown } | null {
@@ -75,6 +86,7 @@ export function samplePathConflicts(contract: PublishedContract): string[] {
 /** HTTP-shaped documentation, using the authoritative published method/path. */
 export function requestExample(contract: PublishedContract): string {
   const payload = contractPayload(contract)
+  const requestPath = contract.requestPath ?? contract.path
   if (contract.method === 'GET') {
     const query = new URLSearchParams()
     for (const [name, value] of Object.entries(payload)) {
@@ -82,10 +94,25 @@ export function requestExample(contract: PublishedContract): string {
       query.set(name, typeof value === 'object' ? JSON.stringify(value) : String(value))
     }
     const encoded = query.toString()
-    const path = contract.path + (encoded ? (contract.path.includes('?') ? '&' : '?') + encoded : '')
+    const path = requestPath + (encoded ? (requestPath.includes('?') ? '&' : '?') + encoded : '')
     return `GET ${path}`
   }
-  return `POST ${contract.path}\nContent-Type: ${contract.contentType}\n\n${JSON.stringify(payload, null, 2)}`
+  return `POST ${requestPath}\nContent-Type: ${contract.contentType}\n\n${JSON.stringify(payload, null, 2)}`
+}
+
+/** Copyable shell command for the selected snapshot; quote JSON and URLs literally. */
+export function requestCurl(contract: PublishedContract, origin = ''): string {
+  const quote = (text: string) => "'" + text.replace(/'/g, "'\\''") + "'"
+  const firstLine = requestExample(contract).split('\n')[0]
+  const path = firstLine.slice(contract.method.length + 1)
+  const url = origin.replace(/\/$/, '') + path
+  const method = contract.method || 'POST'
+  if (method === 'GET') return `curl ${quote(url)}`
+  const payload = contractPayload(contract)
+  const formattedJson = JSON.stringify(payload, null, 2)
+  return `curl -X ${method} ${quote(url)} \\
+  -H ${quote('Content-Type: ' + contract.contentType)} \\
+  --data-raw ${quote(formattedJson)}`
 }
 
 /** Mirrors ResponseRenderer shape/template rules with clearly marked symbolic row values. */

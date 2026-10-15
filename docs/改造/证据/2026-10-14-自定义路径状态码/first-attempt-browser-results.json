@@ -1,0 +1,91 @@
+{
+  "status": "failed",
+  "checks": [
+    {
+      "name": "A08 real browser save sends and persists custom path and201",
+      "status": "passed",
+      "detail": {
+        "sent": {
+          "path": "/acceptance/browser/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201
+        },
+        "revisionId": "e47eba63-e1fa-4e5d-9f2d-10eebd6a1ed9"
+      }
+    },
+    {
+      "name": "A08 refresh preserves mode path and status",
+      "status": "passed"
+    },
+    {
+      "name": "A07 browser refuses 204 before network mutation",
+      "status": "passed"
+    },
+    {
+      "name": "A07 browser refuses 205 before network mutation",
+      "status": "passed"
+    },
+    {
+      "name": "A15 browser test management200 previews interface201 with body",
+      "status": "passed",
+      "detail": {
+        "status": 201,
+        "body": {
+          "rows": [
+            {
+              "n": 1
+            }
+          ]
+        },
+        "omitted": false
+      }
+    },
+    {
+      "name": "A05/A19 browser publishes exact full URL without fixed prefix",
+      "status": "passed"
+    },
+    {
+      "name": "A05/A20 browser same-origin custom path returns real201 and intactJSON",
+      "status": "passed",
+      "detail": {
+        "path": "/acceptance/browser/query",
+        "status": 201,
+        "body": {
+          "rows": [
+            {
+              "n": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "A19 published docs show actual full path and status",
+      "status": "passed"
+    }
+  ],
+  "errors": [],
+  "mutations": [
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/835f5236-4c0e-4d35-a941-6d68c3f3d9ec",
+      "body": "{\"mode\":\"script\",\"workflow\":{},\"responseMapping\":null,\"name\":\"浏览器完整路径保存验收\",\"path\":\"/acceptance/browser/query\",\"method\":\"POST\",\"pathMode\":\"custom\",\"successHttpStatus\":201,\"datasourceId\":\"1f21eb23-1175-458f-9312-44ea14c22fe5\",\"jsonExample\":\"\",\"params\":[],\"sql\":\"SELECT 1 AS n\",\"timeoutSec\":2,\"maxReturnRows\":10,\"maxAffectedRows\":1,\"responseEncoding\":\"legacy\",\"responseShape\":\"rows\",\"responseTemplate\":\"\",\"successCode\":\"0000\",\"successMessage\":\"成功\",\"failureCode\":\"9999\",\"failureMessage\":\"失败\",\"testInput\":{\"payload\":{},\"headers\":{},\"query\":{}},\"rowVersion\":1}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/835f5236-4c0e-4d35-a941-6d68c3f3d9ec/test",
+      "body": "{\"mode\":\"script\",\"workflow\":{},\"responseMapping\":null,\"method\":\"POST\",\"datasourceId\":\"1f21eb23-1175-458f-9312-44ea14c22fe5\",\"sql\":\"SELECT 1 AS n\",\"params\":[],\"payload\":{},\"timeoutSec\":2,\"maxReturnRows\":10,\"maxAffectedRows\":1,\"responseEncoding\":\"legacy\",\"responseShape\":\"rows\",\"responseTemplate\":\"\",\"successCode\":\"0000\",\"successMessage\":\"成功\",\"failureCode\":\"9999\",\"failureMessage\":\"失败\",\"pathMode\":\"custom\",\"path\":\"/acceptance/browser/query\",\"successHttpStatus\":201,\"draft\":false,\"revisionId\":\"e47eba63-e1fa-4e5d-9f2d-10eebd6a1ed9\"}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/835f5236-4c0e-4d35-a941-6d68c3f3d9ec/publish",
+      "body": "{\"expectedRevisionId\":\"e47eba63-e1fa-4e5d-9f2d-10eebd6a1ed9\"}"
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/browser/query",
+      "body": "{}"
+    }
+  ],
+  "error": "AssertionError [ERR_ASSERTION]: {\"code\":\"VALIDATION\",\"message\":\"接口名称只接受 1 到 40 个字母、数字、_、-\",\"field\":\"name\",\"requestId\":\"6ebe4500-0fa1-4f9e-89c1-f84562d45596\"}\n\n400 !== 200\n\n    at data (/private/tmp/lingye-custom-route-status-acceptance-20261014/browser-check.cjs:48:125)\n    at async /private/tmp/lingye-custom-route-status-acceptance-20261014/browser-check.cjs:50:13"
+}

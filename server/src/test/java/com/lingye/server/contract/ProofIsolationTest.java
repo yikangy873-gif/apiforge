@@ -54,7 +54,7 @@ class ProofIsolationTest {
         var published=platform.getEndpoint(appId,endpointId);
         String oldRevision = (String) published.get("revisionId");
         var expectedContract=new LinkedHashMap<String,Object>();
-        for(String field:List.of("revisionId","method","path","contentType","jsonExample","params","responseEncoding","responseShape","responseTemplate","successCode","successMessage","failureCode","failureMessage"))
+        for(String field:List.of("revisionId","revisionNumber","method","path","pathMode","successHttpStatus","requestPath","contentType","jsonExample","params","responseEncoding","responseShape","responseTemplate","successCode","successMessage","failureCode","failureMessage"))
             expectedContract.put(field,published.get(field));
         assertEquals(mapper.valueToTree(expectedContract),mapper.valueToTree(published.get("publishedContract")));
         config.put("successCode","NEW");
@@ -165,12 +165,15 @@ class ProofIsolationTest {
 
     @Test void rollbackDuringTestCannotQualifyNewEquivalentRevision(@TempDir Path dir) {
         setup(dir);
+        assertEquals("passed", platform.testEndpoint(appId, endpointId, mapper.createObjectNode()).get("outcome"));
+        assertEquals(true, platform.publish(appId, endpointId).get("ok"));
         String revision=(String)platform.getEndpoint(appId,endpointId).get("revisionId");
         duringExecute=()->platform.rollback(appId,endpointId,mapper.valueToTree(Map.of("revisionId",revision)));
         var result=platform.testEndpoint(appId,endpointId,mapper.createObjectNode());
         assertEquals(true,result.get("draft"));
         assertEquals(revision,result.get("revisionId"));
         assertNull(result.get("testedRevisionId"));
+        assertEquals("untested", platform.getEndpoint(appId, endpointId).get("testStatus"));
     }
 
 }

@@ -1,0 +1,6 @@
+{
+  "reason": "Acceptance harness overwrote restarted API PID with pre-restart metadata; corrected reload in harness",
+  "stalePid": 31550,
+  "verifiedTaskApiPid": 32832,
+  "apiExited": true
+}

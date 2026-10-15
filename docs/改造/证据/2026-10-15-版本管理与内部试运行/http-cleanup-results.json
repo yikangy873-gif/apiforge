@@ -1,0 +1,9 @@
+{
+  "status": "passed",
+  "javaStopped": true,
+  "postgresStopped": true,
+  "residual": [],
+  "errors": [],
+  "screenControlStarted": false,
+  "browserStarted": false
+}

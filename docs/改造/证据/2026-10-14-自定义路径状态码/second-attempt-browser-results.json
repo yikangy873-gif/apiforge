@@ -1,0 +1,7 @@
+{
+  "status": "failed",
+  "checks": [],
+  "errors": [],
+  "mutations": [],
+  "error": "AssertionError [ERR_ASSERTION]: The input did not match the regular expression /POST \\/acceptance\\/browser\\/query/. Input:\n\n'完整请求地址：POST /acceptance/browser/recheck\\n' +\n  '成功 HTTP 状态码为 200–299 整数，排除 204/205；与 JSON 成功业务码分别配置。\\n' +\n  '切换路径模式保留当前输入，请核对完整请求地址。'\n\n    at /private/tmp/lingye-custom-route-status-acceptance-20261014/browser-check.cjs:18:10"
+}

@@ -19,8 +19,14 @@ public final class ContractServer {
     private final Platform platform;
     private final ObjectMapper mapper = new ObjectMapper();
     private HttpServer server;
+    private final com.lingye.server.metadata.MetadataService metadata;
+    // Only editor metadata requests use these workers; the existing invocation handler stays available.
+    private final java.util.concurrent.ThreadPoolExecutor metadataRequests = new java.util.concurrent.ThreadPoolExecutor(
+            0, 4, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>(), task -> {
+                Thread worker = new Thread(task, "table-metadata-http"); worker.setDaemon(true); return worker;
+            }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
 
-    public ContractServer(Platform platform) { this.platform = platform; }
+    public ContractServer(Platform platform) { this.platform = platform; this.metadata = new com.lingye.server.metadata.MetadataService(platform); }
 
     public int start(int port) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
@@ -31,34 +37,49 @@ public final class ContractServer {
         return bound;
     }
 
-    public void stop() { if (server != null) server.stop(0); platform.close(); }
+    public void stop() { if (server != null) server.stop(0); metadataRequests.shutdownNow(); metadata.close(); platform.close(); }
 
     private void handle(HttpExchange exchange) throws IOException {
+        String path = exchange.getRequestURI().getRawPath();
+        if ("/api/sql/tables".equals(path) || path != null && path.matches("/api/datasources/[^/]+/(tables|table-structure)")) {
+            try {
+                metadataRequests.execute(() -> {
+                    try { handleRequest(exchange); } catch (IOException error) { exchange.close(); }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException error) {
+                write(exchange, 429, Map.of("code", "METADATA_BUSY", "message", "数据表正在加载，请稍后重试"), resolveRequestId(exchange), true);
+            }
+            return;
+        }
+        handleRequest(exchange);
+    }
+
+    private void handleRequest(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
-        String path = exchange.getRequestURI().getPath();
+        String path = exchange.getRequestURI().getRawPath();
+        if (path == null || path.isBlank()) path = exchange.getRequestURI().getPath();
         String query = exchange.getRequestURI().getRawQuery();
         String requestId = resolveRequestId(exchange);
         exchange.setAttribute("lingye.requestId",requestId);
         try {
+            if (!management(path) && ("GET".equals(method) || "POST".equals(method))) {
+                Map<String, Object> headers = new LinkedHashMap<>();
+                exchange.getRequestHeaders().forEach((k, v) -> headers.put(k.toLowerCase(java.util.Locale.ROOT), v.isEmpty() ? "" : v.getFirst()));
+                Platform.InvocationResponse response = platform.openHttp(method, path, read(exchange, false), query, headers, clientAddress(exchange), requestId);
+                boolean error = response.status() < 200 || response.status() >= 300;
+                write(exchange, response.status(), response.body() == null ? Map.of() : response.body(), requestId, error);
+                return;
+            }
             if ("DELETE".equals(method) && (path.matches("/api/apps/[^/]+") || path.matches("/api/apps/[^/]+/endpoints/[^/]+"))) {
                 route(method, path, query, "", exchange);
                 writeEmpty(exchange, requestId);
                 return;
             }
             Object body = route(method, path, query, read(exchange), exchange);
-            boolean open = path.startsWith("/api/open/");
-            int status = !open && body instanceof Map<?, ?> map && Boolean.FALSE.equals(map.get("deleted")) ? 409 : 200;
-            // 管理成功响应可带 requestId；正式成功只靠响应头，避免污染业务外形
-            boolean attachBody = !open;
-            write(exchange, status, body == null ? Map.of() : body, requestId, attachBody);
+            int status = body instanceof Map<?, ?> map && Boolean.FALSE.equals(map.get("deleted")) ? 409 : 200;
+            boolean callLogs = "GET".equals(method) && "/api/admin/call-logs".equals(path);
+            write(exchange, status, body == null ? Map.of() : body, requestId, !callLogs);
         } catch (RuleException e) {
-            if (path.startsWith("/api/open/")) {
-                Object wrapped = platform.openFailure(path.substring("/api/open/".length()), e.getMessage(), e.errorId);
-                if (wrapped != null) {
-                    write(exchange, e.status, wrapped, requestId, true);
-                    return;
-                }
-            }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("code", e.resolvedCode());
             body.put("message", e.getMessage());
@@ -69,13 +90,6 @@ public final class ContractServer {
         } catch (RuntimeException e) {
             RuleException mapped = platform.classifyUnexpected(e);
             platform.logError(mapped.errorId, e);
-            if (path.startsWith("/api/open/")) {
-                Object wrapped = platform.openFailure(path.substring("/api/open/".length()), mapped.getMessage(), mapped.errorId);
-                if (wrapped != null) {
-                    write(exchange, mapped.status, wrapped, requestId, true);
-                    return;
-                }
-            }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("message", mapped.getMessage());
             body.put("errorId", mapped.errorId);
@@ -83,8 +97,25 @@ public final class ContractServer {
         }
     }
 
+    private static boolean management(String path) {
+        return "/api/sql/analyze".equals(path) || "/api/sql/tables".equals(path) || "/api/apps".equals(path) || "/api/datasources".equals(path)
+                || path.startsWith("/api/apps/") || path.startsWith("/api/datasources/")
+                || "/api/admin/call-logs".equals(path);
+    }
+
     private Object route(String method, String path, String query, String raw, HttpExchange exchange) {
         JsonNode body = raw == null || raw.isBlank() ? mapper.createObjectNode() : readJson(raw);
+        if ("POST".equals(method) && "/api/sql/tables".equals(path)) {
+            if (!body.path("sql").isString()) throw RuleException.bad("sql 必须是字符串", "sql");
+            return com.lingye.server.metadata.SqlTableReferences.analyze(body.path("sql").asString());
+        }
+        if ("GET".equals(method) && path.matches("/api/datasources/[^/]+/tables"))
+            return metadata.listTables(seg(path, 3), queryParam(query, "schema"), queryParam(query, "search"), metadataPage(query, "limit", 50), metadataPage(query, "offset", 0), "true".equals(queryParam(query, "refresh")));
+        if ("GET".equals(method) && path.matches("/api/datasources/[^/]+/table-structure"))
+            return metadata.tableStructure(seg(path, 3), queryParam(query, "schema"), queryParam(query, "name"), "true".equals(queryParam(query, "refresh")));
+        if ("GET".equals(method) && "/api/admin/call-logs".equals(path)) {
+            return platform.listCallLogs(queryParam(query, "appId"), queryParam(query, "endpointId"), queryParam(query, "outcome"), queryParam(query, "limit"), queryParam(query, "offset"));
+        }
         if ("POST".equals(method) && "/api/sql/analyze".equals(path)) return platform.analyzeSql(body);
         if ("GET".equals(method) && "/api/apps".equals(path)) return platform.listApps();
         if ("POST".equals(method) && "/api/apps".equals(path)) return platform.createApp(body);
@@ -113,6 +144,8 @@ public final class ContractServer {
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/calls")) {
             return platform.listCalls(seg(path, 3), seg(path, 5), queryInt(query, "limit", 50), queryInt(query, "offset", 0));
         }
+        if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/revisions/[^/]+")) return platform.getRevision(seg(path, 3), seg(path, 5), seg(path, 7));
+        if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/revisions/[^/]+/test")) return platform.testRevision(seg(path, 3), seg(path, 5), seg(path, 7), body, (String) exchange.getAttribute("lingye.requestId"));
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/revisions")) return platform.listRevisions(seg(path, 3), seg(path, 5));
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+")) return platform.getEndpoint(seg(path, 3), seg(path, 5));
         if ("PUT".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+")) return platform.updateEndpoint(seg(path, 3), seg(path, 5), body);
@@ -125,10 +158,6 @@ public final class ContractServer {
         if ("GET".equals(method) && path.matches("/api/datasources/[^/]+")) return platform.getSource(seg(path, 3));
         if ("PUT".equals(method) && path.matches("/api/datasources/[^/]+")) return platform.updateSource(seg(path, 3), body);
         if ("DELETE".equals(method) && path.matches("/api/datasources/[^/]+")) return platform.deleteSource(seg(path, 3), query != null && query.contains("force=true"));
-        if (path.startsWith("/api/open/") && ("POST".equals(method) || "GET".equals(method))) {
-            Map<String,Object> headers=new java.util.LinkedHashMap<>();exchange.getRequestHeaders().forEach((k,v)->headers.put(k.toLowerCase(java.util.Locale.ROOT),v.isEmpty()?"":v.getFirst()));
-            return platform.openInvoke(method, path.substring("/api/open/".length()), body, clientAddress(exchange), query,headers,(String)exchange.getAttribute("lingye.requestId"));
-        }
         throw RuleException.bad("没有这个接口");
     }
 
@@ -141,6 +170,26 @@ public final class ContractServer {
     private static String clientAddress(HttpExchange exchange) {
         if (exchange == null || exchange.getRemoteAddress() == null || exchange.getRemoteAddress().getAddress() == null) return "";
         return exchange.getRemoteAddress().getAddress().getHostAddress();
+    }
+
+    private static String queryParam(String query, String key) {
+        if (query == null || query.isBlank()) return null;
+        for (String part : query.split("&")) {
+            if (part.isEmpty()) continue;
+            int eq = part.indexOf('=');
+            String name = decodeQuery(eq < 0 ? part : part.substring(0, eq));
+            if (!key.equals(name)) continue;
+            return eq < 0 ? "" : decodeQuery(part.substring(eq + 1));
+        }
+        return null;
+    }
+
+    private static String decodeQuery(String raw) {
+        try {
+            return java.net.URLDecoder.decode(raw, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException error) {
+            throw RuleException.bad("查询参数无法解析");
+        }
     }
 
     private static int queryInt(String query, String key, int fallback) {
@@ -172,10 +221,21 @@ public final class ContractServer {
 
     private static String seg(String path, int index) { return path.split("/")[index]; }
 
+    private static int metadataPage(String query, String key, int fallback) {
+        String value = queryParam(query, key);
+        if (value == null || value.isBlank()) return fallback;
+        try { return Integer.parseInt(value); }
+        catch (NumberFormatException error) { throw RuleException.bad("分页参数必须是整数", key); }
+    }
+
     private static String read(HttpExchange exchange) throws IOException {
+        return read(exchange, true);
+    }
+
+    private static String read(HttpExchange exchange, boolean enforceLimit) throws IOException {
         try (InputStream input = exchange.getRequestBody()) {
             byte[] bytes = input.readNBytes(1_000_001);
-            if (bytes.length > 1_000_000) throw RuleException.bad("请求过大");
+            if (enforceLimit && bytes.length > 1_000_000) throw RuleException.bad("请求过大");
             return new String(bytes, StandardCharsets.UTF_8);
         }
     }

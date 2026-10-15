@@ -1,0 +1,22 @@
+{
+  "stage": "verified",
+  "interfacesAndHistoriesPreserved": 17,
+  "rawCallRowsPreserved": true,
+  "rawCallRowsAdded": 1,
+  "databaseRowsAdded": 0,
+  "catalogSchema": "4",
+  "backendPid": 76070,
+  "frontendVitePid": 76125,
+  "callLogsApi": {
+    "items": 2,
+    "total": 2
+  },
+  "callLogsProxy": {
+    "items": 2,
+    "total": 2
+  },
+  "oldManagedProcessesExited": true,
+  "formalApiCallsGenerated": false,
+  "screenControlStarted": false,
+  "browserStarted": false
+}

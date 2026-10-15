@@ -1,0 +1,14 @@
+{
+  "status": "passed",
+  "errors": [],
+  "blocked": [],
+  "endpoint": "/qryStaff",
+  "labels": [
+    "v12",
+    "尚未测试",
+    "v9"
+  ],
+  "rowVersion": 20,
+  "publishedRevisionId": "0dd035ba-d1b3-4a1c-9b4a-efd5c3aeb3ae",
+  "browserClosed": true
+}

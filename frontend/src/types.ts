@@ -1,6 +1,7 @@
 import type { PublishedContract } from './publishedContract'
 import type { EndpointTestInput } from './testInput'
-export type { EndpointTestInput }
+import type { PathMode, RouteConfig, RouteView } from './endpointRoute'
+export type { EndpointTestInput, PathMode, RouteConfig, RouteView }
 export type HttpMethod = 'POST' | 'GET'
 
 export type ParamType = 'integer' | 'number' | 'string' | 'boolean' | 'null' | 'array' | 'json' | 'jsonb'
@@ -46,12 +47,18 @@ export interface EndpointSummary {
   name: string
   path: string
   method: HttpMethod
+  pathMode?: PathMode
+  successHttpStatus?: number
+  requestPath?: string
   datasourceId: string | null
   datasourceName: string
   testStatus: TestStatus
   revisionId?: string | null
+  revisionNumber?: number | null
   testedRevisionId?: string | null
+  testedRevisionNumber?: number | null
   publishedRevisionId?: string | null
+  publishedRevisionNumber?: number | null
   draftDiffersFromPublished?: boolean
   /** 列表摘要可选；缺省当未发布 */
   published?: boolean
@@ -88,12 +95,17 @@ export interface SqlAssetInput { code: string; name: string; datasourceId: strin
 export interface SqlAssetReference { kind?: 'draft' | 'published' | 'history'; endpointId: string; endpointName?: string; name?: string; revisionId?: string; stepName?: string; published?: boolean }
 
 export interface Endpoint extends FlowFields {
+  /** SQL 编辑上下文；不属于可执行 SQL 或发布契约。 */
+  selectedTables?: { schema: string; name: string }[]
   publishedContract?: PublishedContract | null
   id: string
   appId: string
   name: string
   path: string
   method: HttpMethod
+  pathMode?: PathMode
+  successHttpStatus?: number
+  requestPath?: string
   contentType: 'application/json'
   datasourceId: string | null
   jsonExample: string
@@ -109,12 +121,18 @@ export interface Endpoint extends FlowFields {
   testCurrent?: boolean
   /** 当前草稿修订 ID（已保存）。 */
   revisionId?: string | null
+  /** 当前草稿版本编号（正安全整数，从 1 开始）。 */
+  revisionNumber?: number | null
   /** 最近一次有效测试对应的修订 ID。 */
   testedRevisionId?: string | null
+  /** 最近一次有效测试对应的版本编号。 */
+  testedRevisionNumber?: number | null
   /** 测试完成时间（ISO）。 */
   testedAt?: string | null
   /** 当前线上生效的修订 ID。 */
   publishedRevisionId?: string | null
+  /** 当前线上生效的版本编号。 */
+  publishedRevisionNumber?: number | null
   published?: boolean
   publishedAt?: string | null
   callUrl?: string | null
@@ -141,9 +159,13 @@ export interface Endpoint extends FlowFields {
 }
 
 export interface EndpointInput extends FlowFields {
+  /** 用户手动选中的表，随草稿保存。 */
+  selectedTables?: { schema: string; name: string }[]
   name: string
   path: string
   method: HttpMethod
+  pathMode?: PathMode
+  successHttpStatus?: number
   datasourceId: string | null
   jsonExample: string
   params: ParamRow[]
@@ -270,6 +292,8 @@ export interface RealScriptTest {
   outputFields: string[]
   message?: string
   revisionId?: string
+  revisionNumber?: number | null
+  testedRevisionNumber?: number | null
   testedAt?: string
   requestId?: string
   /**
@@ -289,6 +313,9 @@ export interface RealScriptTest {
     previewTruncated: boolean
   }
   responsePreview?: { status: number; body: unknown; omitted: boolean }
+  durationMs?: number
+  source?: string
+  draft?: boolean
 }
 
 export type ScriptTestResult =
@@ -320,6 +347,10 @@ export interface ScriptTestRequest extends FlowFields {
   successMessage?: string
   failureCode?: string
   failureMessage?: string
+  pathMode?: PathMode
+  path?: string
+  successHttpStatus?: number
+  requestPath?: string
   method: HttpMethod
   datasourceId: string
   sql: string
@@ -348,8 +379,13 @@ export interface PublishResult {
   callUrl?: string
   method?: string
   path?: string
+  pathMode?: PathMode
+  successHttpStatus?: number
+  requestPath?: string
   revisionId?: string
+  revisionNumber?: number | null
   publishedRevisionId?: string
+  publishedRevisionNumber?: number | null
   publishedAt?: string
   publishedContract?: PublishedContract | null
   releaseId?: string
@@ -393,20 +429,106 @@ export interface EndpointCallsResult {
   unavailableReason?: string
 }
 
+export interface AdminCallLog {
+  id?: string
+  at?: string
+  time?: string
+  appId?: string
+  appCode?: string
+  appName?: string
+  endpointId?: string
+  endpointName?: string
+  method?: string
+  path?: string
+  revisionId?: string
+  revisionNumber?: number | null
+  clientAddress?: string
+  clientIp?: string
+  requestParams?: unknown
+  params?: unknown
+  outcome?: string
+  result?: string
+  resultCode?: string | number
+  code?: string | number
+  httpStatus?: number
+  durationMs?: number
+  rowCount?: number
+  rowOrAffectedCount?: number
+  errorMessage?: string
+  errorId?: string
+  test?: boolean
+  source?: string
+}
+
+export interface CallLogsResult {
+  items: import('./open/call').NormalizedEndpointCall[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface ListCallLogsParams {
+  appId?: string
+  endpointId?: string
+  outcome?: string
+  limit?: number
+  offset?: number
+}
+
 /** GET …/revisions 单行摘要 */
 export interface RevisionSummary {
   revisionId: string
+  revisionNumber?: number | null
   stamp?: string | null
   method?: string | null
   path?: string | null
+  pathMode?: PathMode
+  successHttpStatus?: number
+  requestPath?: string
   sqlPreview?: string | null
   published?: boolean
   currentDraft?: boolean
+  createdAt?: string | null
+  publishedAt?: string | null
+}
+
+export interface RevisionDetail {
+  revisionId: string
+  revisionNumber?: number | null
+  published?: boolean
+  currentDraft?: boolean
+  mode?: 'script' | 'workflow'
+  method: HttpMethod
+  path: string
+  pathMode?: PathMode
+  successHttpStatus?: number
+  requestPath?: string
+  contentType?: string
+  datasourceId?: string | null
+  datasourceName?: string
+  jsonExample?: string
+  params?: ParamRow[]
+  responseEncoding?: 'legacy' | 'structured'
+  responseShape?: ResponseShape
+  responseTemplate?: string
+  successCode?: string
+  successMessage?: string
+  failureCode?: string
+  failureMessage?: string
+  createdAt?: string | null
+  publishedAt?: string | null
+}
+
+export interface RevisionTestRequest {
+  payload?: Record<string, unknown> | unknown
+  headers?: Record<string, string>
+  query?: Record<string, unknown>
 }
 
 /** POST …/rollback 成功体：endpoint 详情 + 提示字段 */
 export interface RollbackResult extends Endpoint {
   ok?: boolean
   rolledBackFromRevisionId?: string
+  rolledBackFromRevisionNumber?: number | null
   message?: string
 }

@@ -1,0 +1,19 @@
+{
+  "closed": true,
+  "browserPids": [
+    74443,
+    74449,
+    74450,
+    74451,
+    74452,
+    74605,
+    74465,
+    74463
+  ],
+  "remaining": [],
+  "terminated": [],
+  "newScreenServices": [],
+  "at": "2026-10-14T04:42:46.543Z",
+  "userBrowserPidsPreserved": true,
+  "userBrowserProcessCount": 21
+}

@@ -2,6 +2,10 @@
 frontend/node_modules/
 frontend/dist/
 server/target/
+*.lastUpdated
+docs/改造/证据/**/backend-surefire-reports/
+docs/改造/证据/2026-10-14-可读版本号/runtime.json
+docs/改造/证据/2026-10-14-独立调用日志/dispatch-completion.json
 # Local data, credentials, database clusters, logs and process state
 data/
 pgdemo/

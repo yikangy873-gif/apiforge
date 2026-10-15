@@ -4,6 +4,13 @@
  * 没有该字段时不报错。不把发布状态写进 localStorage。
  */
 import type { ResponseShape } from '../types'
+import { effectiveRequestPath, type PathMode } from '../endpointRoute'
+import { validRevisionNumber } from '../revisionNumber'
+
+/** Display the actual transport result, including every successful 2xx. */
+export function isSuccessHttpStatus(status: number): boolean {
+  return status >= 200 && status < 300
+}
 
 export const DEFAULT_INVOKE_BODY = '{}'
 
@@ -230,10 +237,7 @@ const ADDRESS_KEYS = ['callUrl', 'url', 'invokeUrl', 'openUrl', 'callPath', 'ope
 
 /** POST /api/open/{appCode}{path}。path 已以 / 开头就不再加斜杠。 */
 export function openInvokePath(appCode: string, endpointPath: string): string {
-  const code = appCode.trim().replace(/^\/+|\/+$/g, '')
-  let suffix = endpointPath.trim()
-  if (!suffix.startsWith('/')) suffix = `/${suffix}`
-  return `/api/open/${code}${suffix}`
+  return effectiveRequestPath(appCode, { path: endpointPath })
 }
 
 export function readCallAddress(data: unknown): string | null {
@@ -256,9 +260,12 @@ export function formatCallAddress(
   appCode: string,
   endpointPath: string,
   httpMethod: string = 'POST',
+  pathMode?: PathMode,
 ): string {
   const verb = (httpMethod || 'POST').toUpperCase()
-  if (!raw) return `${verb} ${openInvokePath(appCode, endpointPath)}`
+  if (!raw) {
+    return `${verb} ${effectiveRequestPath(appCode, { path: endpointPath, pathMode })}`
+  }
   const text = raw.trim()
   const methoded = text.match(/^(GET|POST|PUT|PATCH|DELETE)\s+(\S+)/i)
   if (methoded) return `${methoded[1].toUpperCase()} ${methoded[2]}`
@@ -627,24 +634,107 @@ function pickNumber(...vals: unknown[]): number | null {
   return null
 }
 
+export type CallOutcomeType = 'success' | 'failed' | 'unknown'
+
+/**
+ * 格式化调用时间展示（ISO 串截取为 YYYY-MM-DD HH:mm:ss）。
+ */
+export function formatAuditTime(timeStr: string | undefined | null): string {
+  if (!timeStr || timeStr === '—') return '—'
+  const m = String(timeStr).match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2}:\d{2})/)
+  if (m) {
+    return `${m[1]} ${m[2]}`
+  }
+  return String(timeStr)
+}
+
+/**
+ * 格式化执行耗时：
+ * 0 正常显示为 "0 ms"（不显示为破折号 —）；
+ * 非空有限数值显示为 "X ms"；
+ * null / undefined / 非数值显示为 "—"。
+ */
+export function formatDurationMs(durationMs: unknown): string {
+  if (typeof durationMs === 'number' && Number.isFinite(durationMs)) {
+    return `${durationMs} ms`
+  }
+  if (typeof durationMs === 'string' && durationMs.trim()) {
+    const n = Number(durationMs.trim())
+    if (Number.isFinite(n)) return `${n} ms`
+  }
+  return '—'
+}
+
+/**
+ * 接口调用日志版本展示：
+ * 遵循冻结契约第3条：页面版本优先 vN，无编号显示“历史版本”。
+ */
+export function callRevisionLabel(revisionNumber: unknown, _revisionId?: unknown): string {
+  const n = validRevisionNumber(revisionNumber)
+  if (n !== null) {
+    return `v${n}`
+  }
+  return '历史版本'
+}
+
+/**
+ * 判断调用记录的执行结果类别：
+ * 支持中文（成功/失败/未知）与英文（success/failed/unknown/ok/error等），
+ * 成功绿色、失败红色、unknown 中性色。
+ */
+export function callOutcome(call: unknown): CallOutcomeType {
+  if (!call || typeof call !== 'object') return 'unknown'
+  const r = call as Record<string, unknown>
+  const raw = pickString(r.outcome, r.result).toLowerCase()
+  if (raw === 'success' || raw === 'ok' || raw === 'passed' || raw === '成功') {
+    return 'success'
+  }
+  if (raw === 'failed' || raw === 'failure' || raw === 'error' || raw === '失败') {
+    return 'failed'
+  }
+  if (raw === 'unknown' || raw === '未知') {
+    return 'unknown'
+  }
+  const httpStatus = pickNumber(r.httpStatus, r.status)
+  if (httpStatus !== null) {
+    if (httpStatus >= 200 && httpStatus < 300) return 'success'
+    if (httpStatus >= 400) return 'failed'
+  }
+  return 'unknown'
+}
+
 export type NormalizedEndpointCall = {
+  id: string
   time: string
   method: string
   path: string
   clientAddress: string
   params: unknown
   result: string
+  outcome: CallOutcomeType
   code: string
   httpStatus: number | null
   durationMs: number | null
+  durationLabel: string
   rowOrAffectedCount: number | null
   failureReason: string
   failed: boolean
+  appId: string
+  appCode: string
+  appName: string
+  endpointId: string
+  endpointName: string
+  revisionId: string
+  revisionNumber: number | null
+  revisionLabel: string
+  errorId: string
+  source: string
 }
 
 /** 把一条调用记录规范成展示用字段（兼容常见别名）。 */
 export function normalizeEndpointCall(raw: unknown): NormalizedEndpointCall {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const id = pickString(r.id)
   const time = pickString(r.time, r.at, r.createdAt, r.calledAt, r.timestamp) || '—'
   const method = pickString(r.method) || '—'
   const path = pickString(r.path) || '—'
@@ -656,35 +746,88 @@ export function normalizeEndpointCall(raw: unknown): NormalizedEndpointCall {
       : Object.prototype.hasOwnProperty.call(r, 'requestBody')
         ? r.requestBody
         : undefined
-  const resultRaw = pickString(r.result, r.outcome).toLowerCase()
-  let result = resultRaw || '—'
-  if (resultRaw === 'success' || resultRaw === 'ok' || resultRaw === 'passed' || resultRaw === '成功') result = '成功'
-  else if (resultRaw === 'failure' || resultRaw === 'failed' || resultRaw === 'error' || resultRaw === '失败') result = '失败'
-  else if (resultRaw === 'unknown' || resultRaw === '未知') result = '未知'
+
+  const outcome = callOutcome(r)
+  let result = '—'
+  if (outcome === 'success') result = '成功'
+  else if (outcome === 'failed') result = '失败'
+  else if (outcome === 'unknown') {
+    const rawLower = pickString(r.result, r.outcome).toLowerCase()
+    if (rawLower === 'unknown' || rawLower === '未知' || !rawLower) {
+      result = '未知'
+    } else {
+      result = pickString(r.result, r.outcome)
+    }
+  }
+
   const codeRaw = r.resultCode !== undefined && r.resultCode !== null ? r.resultCode : r.code
   const code = codeRaw === null || codeRaw === undefined ? '—' : String(codeRaw)
   const httpStatus = pickNumber(r.httpStatus, r.status)
   const durationMs = pickNumber(r.durationMs, r.duration, r.elapsedMs)
+  const durationLabel = formatDurationMs(durationMs)
   const rowOrAffectedCount = pickNumber(r.rowOrAffectedCount, r.rowCount, r.affectedRows, r.rows)
   const failureReason = pickString(r.errorMessage, r.failureReason, r.reason, r.message)
-  const failed =
-    result === '失败'
-    || (httpStatus !== null && httpStatus >= 400)
-    || Boolean(failureReason && result !== '成功')
+  const failed = outcome === 'failed'
+
+  const appId = pickString(r.appId)
+  const appCode = pickString(r.appCode)
+  const appName = pickString(r.appName)
+  const endpointId = pickString(r.endpointId)
+  const endpointName = pickString(r.endpointName)
+  const revisionId = pickString(r.revisionId)
+  const revisionNumber = validRevisionNumber(r.revisionNumber)
+  const revisionLabel = callRevisionLabel(r.revisionNumber, r.revisionId)
+  const errorId = pickString(r.errorId)
+  const source = pickString(r.source)
+
   return {
+    id,
     time,
     method,
     path,
     clientAddress,
     params,
     result,
+    outcome,
     code,
     httpStatus,
     durationMs,
+    durationLabel,
     rowOrAffectedCount,
     failureReason,
     failed,
+    appId,
+    appCode,
+    appName,
+    endpointId,
+    endpointName,
+    revisionId,
+    revisionNumber,
+    revisionLabel,
+    errorId,
+    source,
   }
+}
+
+export interface CallLogsResultPayload {
+  items: NormalizedEndpointCall[]
+  total: number
+  limit: number
+  offset: number
+}
+
+/** 规范化全局调用日志列表响应 */
+export function normalizeCallLogsResult(data: unknown): CallLogsResultPayload {
+  if (!data || typeof data !== 'object') {
+    return { items: [], total: 0, limit: 50, offset: 0 }
+  }
+  const r = data as Record<string, unknown>
+  const rawItems = Array.isArray(r.items) ? r.items : Array.isArray(r.calls) ? r.calls : []
+  const items = rawItems.map(normalizeEndpointCall)
+  const total = typeof r.total === 'number' && Number.isFinite(r.total) && r.total >= 0 ? r.total : items.length
+  const limit = typeof r.limit === 'number' && Number.isFinite(r.limit) && r.limit > 0 ? r.limit : 50
+  const offset = typeof r.offset === 'number' && Number.isFinite(r.offset) && r.offset >= 0 ? r.offset : 0
+  return { items, total, limit, offset }
 }
 
 /** 从调用记录列表响应里抽出数组；支持 items/calls/data/rows 或裸数组。 */

@@ -30,6 +30,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -204,68 +205,173 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private synchronized void recordOpenCall(App app, Endpoint endpoint, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId) {
+    private void recordOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId) {
+        if (hit == null || !hit.recordable) return;
         if (callOwner != null) {
-            callOwner.recordOpenCall(app, endpoint, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId);
+            callOwner.recordOpenCall(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId);
             return;
         }
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("id", id());
-        row.put("at", now());
-        row.put("appId", app == null ? null : app.id);
-        row.put("appCode", app == null ? null : app.code);
-        row.put("endpointId", endpoint == null ? null : endpoint.id);
-        row.put("endpointName", endpoint == null ? null : endpoint.name);
-        row.put("method", endpoint == null ? null : endpoint.method);
-        row.put("path", endpoint == null ? null : endpoint.path);
-        row.put("clientAddress", clientAddress == null ? "" : clientAddress);
-        row.put("requestParams", requestParams == null ? Map.of() : requestParams);
-        row.put("outcome", outcome);
-        row.put("resultCode", resultCode);
-        row.put("httpStatus", httpStatus);
-        row.put("durationMs", durationMs);
-        row.put("rowCount", rowCount);
-        row.put("errorMessage", errorMessage);
-        row.put("errorId", errorId);
-        row.put("test", false);
-        openCalls.add(0, row);
-        while (openCalls.size() > callLogMax) openCalls.remove(openCalls.size() - 1);
-        saveCalls();
+        synchronized (this) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", id());
+            row.put("at", now());
+            row.put("appId", hit.appId);
+            row.put("appCode", hit.appCode);
+            row.put("appName", hit.appName);
+            row.put("endpointId", hit.endpointId);
+            row.put("endpointName", hit.endpointName);
+            row.put("method", hit.method);
+            row.put("path", hit.path);
+            row.put("revisionId", hit.revisionId);
+            row.put("revisionNumber", hit.revisionNumber);
+            row.put("clientAddress", clientAddress == null ? "" : clientAddress);
+            row.put("requestParams", maskParams(requestParams));
+            row.put("outcome", outcome);
+            row.put("resultCode", resultCode);
+            row.put("httpStatus", httpStatus);
+            row.put("durationMs", durationMs);
+            row.put("rowCount", rowCount);
+            row.put("errorMessage", errorMessage);
+            row.put("errorId", errorId);
+            row.put("test", false);
+            row.put("source", "published");
+            openCalls.add(0, row);
+            while (openCalls.size() > callLogMax) openCalls.remove(openCalls.size() - 1);
+            saveCalls();
+        }
     }
 
     private Map<String, Object> listCallsLocal(String appId, String endpointId, int limit, int offset) {
-        requireEndpoint(appId, endpointId);
         int safeLimit = limit < 1 ? 50 : Math.min(limit, 200);
         int safeOffset = Math.max(0, offset);
+        return pageCalls(selectCalls(appId, endpointId, ""), safeLimit, safeOffset, false);
+    }
+
+    private Map<String, Object> listCallLogsLocal(String appId, String endpointId, String outcome, String limitRaw, String offsetRaw) {
+        String outcomeFilter = filterText(outcome);
+        if (!outcomeFilter.isEmpty() && !"success".equals(outcomeFilter) && !"failed".equals(outcomeFilter) && !"unknown".equals(outcomeFilter)) {
+            throw RuleException.bad("结果只能是 success、failed 或 unknown", "outcome");
+        }
+        int limit = queryBound(limitRaw, "limit", 50, true);
+        int offset = queryBound(offsetRaw, "offset", 0, false);
+        return pageCalls(selectCalls(filterText(appId), filterText(endpointId), outcomeFilter), limit, offset, true);
+    }
+
+    private List<Map<String, Object>> selectCalls(String appId, String endpointId, String outcome) {
         List<Map<String, Object>> matched = new ArrayList<>();
         synchronized (this) {
             for (Map<String, Object> row : openCalls) {
-                if (!endpointId.equals(String.valueOf(row.get("endpointId")))) continue;
-                if (!appId.equals(String.valueOf(row.get("appId")))) continue;
+                if (!confirmableCall(row)) continue;
+                if (!filterText(appId).isEmpty() && !filterText(appId).equals(String.valueOf(row.get("appId")))) continue;
+                if (!filterText(endpointId).isEmpty() && !filterText(endpointId).equals(String.valueOf(row.get("endpointId")))) continue;
+                if (!filterText(outcome).isEmpty() && !filterText(outcome).equals(String.valueOf(row.get("outcome")))) continue;
                 matched.add(row);
             }
         }
+        return matched;
+    }
+
+    private Map<String, Object> pageCalls(List<Map<String, Object>> matched, int limit, int offset, boolean admin) {
         int total = matched.size();
-        List<Map<String, Object>> items = safeOffset >= total ? List.of() : matched.subList(safeOffset, Math.min(total, safeOffset + safeLimit));
+        int from = Math.min(Math.max(offset, 0), total);
+        int to = Math.min(total, from + limit);
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (int i = from; i < to; i++) items.add(presentCall(matched.get(i)));
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("total", total);
-        body.put("items", items);
+        if (admin) {
+            body.put("items", items);
+            body.put("total", total);
+            body.put("limit", limit);
+            body.put("offset", offset);
+        } else {
+            body.put("total", total);
+            body.put("items", items);
+        }
         return body;
     }
 
-    static Map<String, Object> maskParams(Map<String, Object> payload) {
-        Map<String, Object> out = new LinkedHashMap<>();
-        if (payload == null) return out;
-        for (Map.Entry<String, Object> entry : payload.entrySet()) {
-            String key = entry.getKey() == null ? "" : entry.getKey();
-            String lower = key.toLowerCase();
-            if (lower.contains("password") || lower.contains("pwd") || lower.contains("token") || lower.contains("secret")) {
-                out.put(key, "***");
+    private Map<String, Object> presentCall(Map<String, Object> row) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        boolean sawParams = false;
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if ("requestParams".equals(entry.getKey())) {
+                sawParams = true;
+                copy.put("requestParams", maskValue(entry.getValue() == null ? Map.of() : entry.getValue()));
             } else {
-                out.put(key, entry.getValue());
+                copy.put(entry.getKey(), entry.getValue());
             }
         }
+        if (!sawParams) copy.put("requestParams", Map.of());
+        return copy;
+    }
+
+    private static boolean confirmableCall(Map<String, Object> row) {
+        if (row == null || truthy(row.get("test"))) return false;
+        if (blankText(row.get("appId")) || blankText(row.get("endpointId")) || blankText(row.get("revisionId"))) return false;
+        Object source = row.get("source");
+        if (source == null || String.valueOf(source).isBlank()) return true;
+        if (!"published".equals(String.valueOf(source))) return false;
+        return !blankText(row.get("appCode")) && !blankText(row.get("appName")) && !blankText(row.get("endpointName"))
+                && !blankText(row.get("method")) && !blankText(row.get("path")) && !blankText(row.get("outcome"));
+    }
+
+    private static boolean truthy(Object value) {
+        if (value instanceof Boolean flag) return flag;
+        if (value instanceof String text) return "true".equalsIgnoreCase(text.trim());
+        if (value instanceof Number number) return number.intValue() != 0;
+        return false;
+    }
+
+    private static boolean blankText(Object value) {
+        return value == null || String.valueOf(value).isBlank();
+    }
+
+    private static String filterText(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static int queryBound(String raw, String field, int fallback, boolean limit) {
+        if (raw == null || raw.isBlank()) return fallback;
+        String text = raw.trim();
+        if (!text.matches("-?[0-9]+")) throw RuleException.bad("必须是整数", field);
+        int value;
+        try {
+            value = Integer.parseInt(text);
+        } catch (NumberFormatException error) {
+            throw RuleException.bad("必须是整数", field);
+        }
+        if (limit) return value < 1 ? fallback : Math.min(value, 200);
+        return Math.max(0, value);
+    }
+
+    static Map<String, Object> maskParams(Map<String, Object> payload) {
+        Object masked = maskValue(payload == null ? Map.of() : payload);
+        if (!(masked instanceof Map<?, ?> map)) return new LinkedHashMap<>();
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) out.put(String.valueOf(entry.getKey()), entry.getValue());
         return out;
+    }
+
+    private static Object maskValue(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String key = entry.getKey() == null ? "" : String.valueOf(entry.getKey());
+                out.put(key, sensitiveName(key) ? "***" : maskValue(entry.getValue()));
+            }
+            return out;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> out = new ArrayList<>();
+            for (Object item : list) out.add(maskValue(item));
+            return out;
+        }
+        return value;
+    }
+
+    private static boolean sensitiveName(String key) {
+        String lower = key.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("password") || lower.contains("pwd") || lower.contains("token") || lower.contains("secret");
     }
 
 
@@ -282,11 +388,10 @@ public final class Platform implements AutoCloseable {
         return any ? affected : 0;
     }
 
-    private static String resultCodeOf(Object presented, boolean success, Endpoint endpoint) {
-        if (presented instanceof ObjectNode object && object.has("code") && !object.path("code").isNull()) {
-            return object.path("code").asString();
-        }
-        return success ? shown(endpoint.successCode, "0000") : shown(endpoint.failureCode, "9999");
+    private static String codeOf(Object presented, String fallback) {
+        if (presented instanceof ObjectNode object && object.has("code") && !object.path("code").isNull()) return object.path("code").asString();
+        if (presented instanceof Map<?, ?> map && map.get("code") != null) return String.valueOf(map.get("code"));
+        return fallback;
     }
 
     private void note(String action, String name, String status) {
@@ -312,13 +417,26 @@ public final class Platform implements AutoCloseable {
         return appView(app);
     }
 
-    private Map<String, Object> updateAppLocal(String id, JsonNode body) {
+    private synchronized Map<String, Object> updateAppLocal(String id, JsonNode body) {
         App app = requireApp(id);
-        app.name = requiredName(body, "应用名称");
-        app.code = requiredCode(body, id);
+        String name = requiredName(body, "应用名称");
+        String code = requiredCode(body, id);
+        String oldName = app.name;
+        String oldCode = app.code;
+        String oldUpdated = app.updatedAt;
+        app.name = name;
+        app.code = code;
         app.updatedAt = now();
+        try {
+            ensureRoutesUnique();
+            save();
+        } catch (RuntimeException e) {
+            app.name = oldName;
+            app.code = oldCode;
+            app.updatedAt = oldUpdated;
+            throw e;
+        }
         note("app.update", app.name, "updated");
-        save();
         return appView(app);
     }
 
@@ -396,9 +514,30 @@ public final class Platform implements AutoCloseable {
                 source.forceStale = false;
             }
         }
+        if (materialChanged) detachPublishedDrafts(id);
         note("datasource.update", source.name, source.status);
         save();
         return sourceView(source);
+    }
+
+    /** A changed source must not give an already archived logical revision a different frozen configuration. */
+    private void detachPublishedDrafts(String sourceId) {
+        for (Endpoint endpoint : endpoints) {
+            if (!Objects.equals(sourceId, endpoint.datasourceId)
+                    || findRevisionSnapshot(endpoint, endpoint.revisionId) == null) continue;
+            endpoint.revisionId = id();
+            endpoint.revisionNumber = allocateNext(endpoint);
+            endpoint.rowVersion++;
+            endpoint.updatedAt = now();
+            endpoint.testStatus = "untested";
+            endpoint.testedStamp = null;
+            endpoint.testedAt = null;
+            endpoint.testedRevisionId = null;
+            endpoint.testedRevisionNumber = null;
+            endpoint.testedSourceVersion = null;
+            endpoint.outputFields = List.of();
+            endpoint.lastTest = null;
+        }
     }
 
     /**
@@ -422,6 +561,7 @@ public final class Platform implements AutoCloseable {
         source.status = "stale";
         source.invalidatedAt = Instant.now();
         source.updatedAt = now();
+        detachPublishedDrafts(id);
         note("datasource.invalidateActive", source.name, "stale");
         save();
         return sourceView(source);
@@ -467,6 +607,8 @@ public final class Platform implements AutoCloseable {
         requireApp(appId);
         Endpoint endpoint = endpointFrom(appId, id(), body, null);
         endpoint.revisionId = id();
+        endpoint.revisionNumber = 1L;
+        endpoint.revisionSeq = 1L;
         endpoints.add(endpoint);
         note("endpoint.create", endpoint.name, endpoint.testStatus);
         save();
@@ -487,21 +629,26 @@ public final class Platform implements AutoCloseable {
         // 发布快照独立保存：改草稿不影响线上（修 S04）
         copyPublished(current, next);
         next.revisionHistory = copyHistory(current.revisionHistory);
+        next.revisionSeq = current.revisionSeq;
         if (changed) {
-            rememberRevision(next, current); // 归档变更前修订（不可变）
+            // 保存只换当前草稿。不可变快照只在发布成功时写入。
             next.revisionId = id();
+            next.revisionNumber = allocateNext(next);
             next.testStatus = "untested";
             next.testedStamp = null;
             next.testedAt = null;
             next.testedRevisionId = null;
+            next.testedRevisionNumber = null;
             next.outputFields = List.of();
             next.lastTest = null;
         } else {
             next.revisionId = current.revisionId == null ? id() : current.revisionId;
+            next.revisionNumber = current.revisionNumber != null ? current.revisionNumber : allocateNext(next);
             next.testStatus = current.testStatus;
             next.testedStamp = current.testedStamp;
             next.testedAt = current.testedAt;
             next.testedRevisionId = current.testedRevisionId;
+            next.testedRevisionNumber = current.testedRevisionNumber;
             next.testedSourceVersion = current.testedSourceVersion;
             next.outputFields = current.outputFields;
             next.lastTest = current.lastTest;
@@ -541,6 +688,12 @@ public final class Platform implements AutoCloseable {
     private Map<String,Object> testEndpointLocal(String appId,String id,JsonNode body) {return testEndpointLocal(appId,id,body,null);}
     private Map<String, Object> testEndpointLocal(String appId, String id, JsonNode body,String requestId) {
         Endpoint endpoint = testConfiguration(appId, id);
+        String routeMode = EndpointRoutePolicy.mode(body, endpoint.pathMode);
+        int routeStatus = EndpointRoutePolicy.status(body, endpoint.successHttpStatus);
+        if (body != null && (body.has("path") || body.has("pathMode"))) {
+            String checkedPath = body.has("path") && !body.path("path").isNull() ? body.path("path").asString(endpoint.path) : endpoint.path;
+            EndpointRoutePolicy.validatePath(routeMode, checkedPath);
+        }
         if("workflow".equals(text(body,"mode",endpoint.mode))) return testWorkflow(appId,id,body,endpoint,requestId);
         String sql = text(body, "sql", endpoint.sql);
         String method = text(body, "method", endpoint.method).toUpperCase();
@@ -558,7 +711,7 @@ public final class Platform implements AutoCloseable {
             Source source = sourceSnapshot(datasourceId);
             sourceVersion = source.configVersion;
             if (!"connected".equals(source.status)) throw RuleException.bad("数据源还没连接成功，不能测");
-            result = execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response);
+            result = execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, routeStatus);
         } catch (RuleException e) {
             result = failedBody(sql, method, e.getMessage());
             result.put("responsePreview", failurePreview(response, e));
@@ -570,7 +723,7 @@ public final class Platform implements AutoCloseable {
         final Map<String, Object> completed = result;
         return catalogOperation(() -> {
         synchronized (this) {
-        String draftStamp = configStamp(method, endpoint.path, sql, timeout, maxReturn, maxAffected, endpoint.jsonExample, datasourceId, params) + "\n" + response;
+        String draftStamp = configStamp(method, endpoint.path, sql, timeout, maxReturn, maxAffected, endpoint.jsonExample, datasourceId, params) + "\n" + response + workflowStamp("script", null, null) + EndpointRoutePolicy.routeStamp(routeMode, routeStatus);
         Endpoint current = requireEndpoint(appId, id);
         boolean matchesSaved = Objects.equals(current.revisionId, endpoint.revisionId)
                 && sources.stream().anyMatch(item -> item.id.equals(datasourceId) && item.configVersion == testedSourceVersion && "connected".equals(item.status))
@@ -582,10 +735,12 @@ public final class Platform implements AutoCloseable {
                 && (!body.has("jsonExample") || Objects.equals(body.path("jsonExample").asString(), endpoint.jsonExample));
         completed.put("draft", !matchesSaved);
         completed.put("revisionId", endpoint.revisionId);
+        completed.put("revisionNumber", endpoint.revisionNumber);
         if (matchesSaved) {
             current.testStatus = String.valueOf(completed.get("outcome"));
             current.testedAt = String.valueOf(completed.get("testedAt"));
             current.testedRevisionId = current.revisionId;
+            current.testedRevisionNumber = current.revisionNumber;
             current.testedSourceVersion = testedSourceVersion;
             // testedStamp = 配置指纹/修订 ID，禁止再写时间（修 S03）
             current.testedStamp = current.revisionId;
@@ -596,10 +751,12 @@ public final class Platform implements AutoCloseable {
             current.lastTest = mapper.writeValueAsString(summary);
             current.updatedAt = now();
             completed.put("testedRevisionId", current.testedRevisionId);
+            completed.put("testedRevisionNumber", current.testedRevisionNumber);
             note("current.test", current.name, current.testStatus);
             save();
         } else {
             completed.put("testedRevisionId", null);
+            completed.put("testedRevisionNumber", null);
             note("endpoint.test", endpoint.name, "draft:" + completed.get("outcome"));
         }
         return completed;
@@ -635,16 +792,24 @@ public final class Platform implements AutoCloseable {
         }
         String callUrl = null;
         if (ok) {
-            rememberRevision(endpoint, endpoint); // 发布瞬间归档当前修订
-            endpoint.published = true;
-            endpoint.publishedAt = now();
-            endpoint.publishedStamp = configStamp(endpoint);
-            endpoint.publishedRevisionId = endpoint.revisionId;
-            endpoint.publishedSnapshot = snapshotOf(endpoint);
-            endpoint.updatedAt = endpoint.publishedAt;
-            callUrl = buildCallUrl(endpoint);
-            message = "发布成功。正式调用地址：" + callUrl;
-            save();
+            PublishedMemory before = PublishedMemory.capture(endpoint);
+            try {
+                rememberRevision(endpoint, endpoint); // 发布瞬间归档当前修订
+                endpoint.published = true;
+                endpoint.publishedAt = now();
+                endpoint.publishedStamp = configStamp(endpoint);
+                endpoint.publishedRevisionId = endpoint.revisionId;
+                endpoint.publishedRevisionNumber = endpoint.revisionNumber;
+                endpoint.publishedSnapshot = snapshotOf(endpoint);
+                endpoint.updatedAt = endpoint.publishedAt;
+                ensureRoutesUnique();
+                callUrl = buildCallUrl(endpoint);
+                message = "发布成功。正式调用地址：" + callUrl;
+                save();
+            } catch (RuntimeException e) {
+                before.restore(endpoint);
+                throw e;
+            }
         }
         note("endpoint.publish", endpoint.name, ok ? "opened" : "blocked");
         Map<String, Object> body = new LinkedHashMap<>();
@@ -652,12 +817,14 @@ public final class Platform implements AutoCloseable {
         body.put("blocked", !ok);
         body.put("message", message);
         body.put("revisionId", endpoint.revisionId);
+        body.put("revisionNumber", endpoint.revisionNumber);
         if (!ok) body.put("blockReasons", blockReasons);
         if (ok) {
             body.put("callUrl", callUrl);
             body.put("method", endpoint.method);
             body.put("path", endpoint.path);
             body.put("publishedRevisionId", endpoint.publishedRevisionId);
+            body.put("publishedRevisionNumber", endpoint.publishedRevisionNumber);
             body.put("publishedAt", endpoint.publishedAt);
             body.put("publishedContract", publishedContract(endpoint));
         }
@@ -668,10 +835,16 @@ public final class Platform implements AutoCloseable {
     private synchronized Map<String, Object> offlineLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
         boolean was = endpoint.published;
+        PublishedMemory before = PublishedMemory.capture(endpoint);
         clearPublished(endpoint);
         endpoint.updatedAt = now();
+        try {
+            save();
+        } catch (RuntimeException e) {
+            before.restore(endpoint);
+            throw e;
+        }
         note("endpoint.offline", endpoint.name, was ? "off" : "noop");
-        save();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
         body.put("wasPublished", was);
@@ -697,9 +870,11 @@ public final class Platform implements AutoCloseable {
         if (snap == null) {
             throw RuleException.notFound("找不到修订 " + targetRev);
         }
-        // 归档当前草稿（若尚未在历史中），再套用历史快照为新草稿
-        rememberRevision(endpoint, endpoint);
+        // 被覆盖的未发布草稿不归档。只有已保留的历史或已发布快照能成为回退来源。
+        Long fromNumber = snap.revisionNumber;
         applySnapshotAsNewDraft(endpoint, snap);
+        endpoint.revisionNumber = allocateNext(endpoint);
+        endpoint.testedRevisionNumber = null;
         endpoint.rowVersion = endpoint.rowVersion + 1;
         endpoint.updatedAt = now();
         note("endpoint.rollback", endpoint.name, "from:" + targetRev + "->draft:" + endpoint.revisionId);
@@ -707,6 +882,7 @@ public final class Platform implements AutoCloseable {
         Map<String, Object> view = endpointView(endpoint);
         view.put("ok", true);
         view.put("rolledBackFromRevisionId", targetRev);
+        view.put("rolledBackFromRevisionNumber", fromNumber);
         view.put("message", "已回退为新草稿（revisionId=" + endpoint.revisionId + "），请测试后再发布。线上快照未改。");
         return view;
     }
@@ -716,18 +892,218 @@ public final class Platform implements AutoCloseable {
         Endpoint endpoint = requireEndpoint(appId, id);
         List<Map<String, Object>> rows = new ArrayList<>();
         Set<String> seen = new java.util.HashSet<>();
+        String appCode = requireApp(endpoint.appId).code;
         for (PublishedSnapshot snap : endpoint.revisionHistory) {
             if (snap == null || snap.revisionId == null || !seen.add(snap.revisionId)) continue;
-            rows.add(revisionSummary(snap, snap.revisionId.equals(endpoint.publishedRevisionId), false));
+            rows.add(revisionSummary(snap, snap.revisionId.equals(endpoint.publishedRevisionId), false, appCode));
         }
         if (endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.revisionId != null
                 && seen.add(endpoint.publishedSnapshot.revisionId)) {
-            rows.add(revisionSummary(endpoint.publishedSnapshot, true, false));
+            rows.add(revisionSummary(endpoint.publishedSnapshot, true, false, appCode));
         }
         if (endpoint.revisionId != null && seen.add(endpoint.revisionId)) {
-            rows.add(revisionSummary(snapshotOf(endpoint), endpoint.revisionId.equals(endpoint.publishedRevisionId), true));
+            rows.add(revisionSummary(snapshotOf(endpoint), endpoint.revisionId.equals(endpoint.publishedRevisionId), true, appCode));
         }
         return rows;
+    }
+
+    private Map<String, Object> getRevisionLocal(String appId, String endpointId, String revisionId) {
+        synchronized (this) {
+            return revisionView(captureRevision(appId, endpointId, revisionId, false));
+        }
+    }
+
+    private Map<String, Object> testRevisionLocal(String appId, String endpointId, String revisionId, JsonNode body, String requestId) {
+        TrialRequest input = trialRequest(body);
+        RevisionTrial trial = catalogOperation(() -> {
+            synchronized (this) {
+                return captureRevision(appId, endpointId, revisionId, true);
+            }
+        });
+        long started = System.nanoTime();
+        Map<String, Object> result = runRevisionTrial(trial, input, requestId);
+        result.put("durationMs", Math.max(0L, (System.nanoTime() - started) / 1_000_000L));
+        stampRevisionResult(result, trial, requestId);
+        return result;
+    }
+
+    private RevisionTrial captureRevision(String appId, String endpointId, String revisionId, boolean prepareWorkflow) {
+        Endpoint endpoint = requireEndpoint(appId, endpointId);
+        if (revisionId == null || revisionId.isBlank()) throw RuleException.notFound("找不到修订");
+        PublishedSnapshot snap = findRevisionSnapshot(endpoint, revisionId);
+        if (snap == null) throw RuleException.notFound("找不到修订 " + revisionId);
+        String mode = snap.mode == null || snap.mode.isBlank() ? "script" : snap.mode;
+        String pathMode = snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode;
+        int successStatus = snap.successHttpStatus == 0 ? 200 : snap.successHttpStatus;
+        String appCode = requireApp(endpoint.appId).code;
+        String frozenName = snap.frozenSource != null && snap.frozenSource.path("name").isString() ? snap.frozenSource.path("name").asString().trim() : "";
+        String liveName = "";
+        if (snap.datasourceId != null) {
+            liveName = sources.stream().filter(source -> source.id.equals(snap.datasourceId)).map(source -> source.name).findFirst().orElse("");
+        }
+        String datasourceName = !frozenName.isEmpty() ? frozenName : liveName;
+        Source source = null;
+        String sourceProblem = null;
+        try {
+            if (snap.frozenSource != null && snap.frozenSource.isObject()) source = sourceNode(snap.frozenSource.deepCopy());
+            else if (snap.datasourceId != null && !snap.datasourceId.isBlank()) source = sourceSnapshot(snap.datasourceId);
+            else sourceProblem = "请先选择数据源";
+        } catch (RuleException error) {
+            sourceProblem = error.getMessage();
+        }
+        JsonNode plan = null;
+        String planProblem = null;
+        if (prepareWorkflow && "workflow".equals(mode)) {
+            try {
+                if (snap.frozenWorkflow != null && snap.frozenWorkflow.isObject()) plan = snap.frozenWorkflow.deepCopy();
+                else if (snap.workflow != null && snap.workflow.isObject()) {
+                    JsonNode mapping = snap.responseMapping == null || snap.responseMapping.isNull() ? mapper.createObjectNode() : snap.responseMapping.deepCopy();
+                    plan = WorkflowEngine.prepare(snap.workflow.deepCopy(), mapping, snap.method, snap.datasourceId,
+                            (code, rev) -> SqlAssetLibrary.resolve(sqlAssets(), endpoint.appId, code, rev));
+                }
+            } catch (RuleException error) {
+                planProblem = error.getMessage();
+            }
+        }
+        boolean published = endpoint.published && endpoint.publishedSnapshot != null && revisionId.equals(endpoint.publishedSnapshot.revisionId);
+        return new RevisionTrial(snap.revisionId, snap.revisionNumber, published, revisionId.equals(endpoint.revisionId), mode, snap.method, snap.path,
+                pathMode, successStatus, EndpointRoutePolicy.requestPath(appCode, pathMode, snap.path),
+                snap.contentType == null || snap.contentType.isBlank() ? "application/json" : snap.contentType,
+                snap.datasourceId, datasourceName.isEmpty() ? null : datasourceName, snap.jsonExample == null ? "" : snap.jsonExample,
+                snap.params == null ? List.of() : List.copyOf(snap.params),
+                snap.responseEncoding, snap.responseShape, snap.responseTemplate == null ? "" : snap.responseTemplate,
+                snap.successCode, snap.successMessage, snap.failureCode, snap.failureMessage,
+                storedStamp(snap.extensions, "createdAt"), storedStamp(snap.extensions, "publishedAt"),
+                snap.sql == null ? "" : snap.sql, snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows, plan, planProblem, source, sourceProblem);
+    }
+
+    private static String storedStamp(ObjectNode extensions, String field) {
+        if (extensions == null || !extensions.path(field).isString()) return null;
+        String value = extensions.path(field).asString().trim();
+        return value.isEmpty() ? null : value;
+    }
+
+    private Map<String, Object> revisionView(RevisionTrial trial) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("revisionId", trial.revisionId);
+        row.put("revisionNumber", trial.revisionNumber);
+        row.put("published", trial.published);
+        row.put("currentDraft", trial.currentDraft);
+        row.put("mode", trial.mode);
+        row.put("method", trial.method);
+        row.put("path", trial.path);
+        row.put("pathMode", trial.pathMode);
+        row.put("successHttpStatus", trial.successHttpStatus);
+        row.put("requestPath", trial.requestPath);
+        row.put("contentType", trial.contentType);
+        row.put("datasourceId", trial.datasourceId);
+        row.put("datasourceName", trial.datasourceName);
+        row.put("jsonExample", trial.jsonExample);
+        row.put("params", trial.params);
+        row.put("responseEncoding", trial.responseEncoding);
+        row.put("responseShape", trial.responseShape);
+        row.put("responseTemplate", trial.responseTemplate);
+        row.put("successCode", trial.successCode);
+        row.put("successMessage", trial.successMessage);
+        row.put("failureCode", trial.failureCode);
+        row.put("failureMessage", trial.failureMessage);
+        if (trial.createdAt != null) row.put("createdAt", trial.createdAt);
+        if (trial.publishedAt != null) row.put("publishedAt", trial.publishedAt);
+        return row;
+    }
+
+    private TrialRequest trialRequest(JsonNode body) {
+        if (body == null || body.isNull() || body.isMissingNode()) body = mapper.createObjectNode();
+        if (!body.isObject()) throw RuleException.bad("版本试运行请求必须是 JSON 对象");
+        for (var entry : body.properties()) {
+            String key = entry.getKey();
+            if (!key.equals("payload") && !key.equals("headers") && !key.equals("query")) {
+                throw RuleException.bad("版本试运行不能覆盖配置：" + key, key);
+            }
+        }
+        return new TrialRequest(objectField(body, "payload"), headerField(body), objectField(body, "query"));
+    }
+
+    private Map<String, Object> objectField(JsonNode body, String field) {
+        if (!body.has(field)) return Map.of();
+        JsonNode node = body.get(field);
+        if (node == null || node.isNull() || !node.isObject()) throw RuleException.bad(field + " 必须是 JSON 对象", field);
+        return payload(node);
+    }
+
+    private Map<String, Object> headerField(JsonNode body) {
+        if (!body.has("headers")) return Map.of();
+        JsonNode node = body.get("headers");
+        if (node == null || node.isNull() || !node.isObject()) throw RuleException.bad("headers 必须是 JSON 对象", "headers");
+        Map<String, Object> values = new LinkedHashMap<>();
+        node.properties().forEach(entry -> {
+            if (!entry.getValue().isString()) throw RuleException.bad("请求头的值必须是字符串", "headers." + entry.getKey());
+            values.put(entry.getKey(), entry.getValue().asString());
+        });
+        return values;
+    }
+
+    private Map<String, Object> runRevisionTrial(RevisionTrial trial, TrialRequest input, String requestId) {
+        if (trial.sourceProblem != null) return failedTrial(trial, trial.sourceProblem);
+        if (trial.planProblem != null) return failedTrial(trial, trial.planProblem);
+        if (trial.source == null || !"connected".equals(activeStatus(trial.source))) return failedTrial(trial, "数据源还没连接成功，不能测");
+        if ("workflow".equals(trial.mode)) return runWorkflowTrial(trial, input, requestId);
+        Map<String, Object> bound = "GET".equalsIgnoreCase(trial.method) ? input.query : input.payload;
+        RollbackProbe[] holder = new RollbackProbe[1];
+        Map<String, Object> result = execute(trial.source, trial.sql, trial.method, trial.params, bound, trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows, trial.response, trial.successHttpStatus, holder);
+        honorRollback(result, holder[0]);
+        return result;
+    }
+
+    private Map<String, Object> runWorkflowTrial(RevisionTrial trial, TrialRequest input, String requestId) {
+        if (trial.plan == null || !trial.plan.isObject()) return failedTrial(trial, "这个版本没有可执行的流程快照");
+        RollbackProbe probe = new RollbackProbe(sessions.open(trial.source, secrets, trial.timeoutSec));
+        long deadline = System.nanoTime() + trial.timeoutSec * 1_000_000_000L;
+        Map<String, Object> result = workflowTestResult(WorkflowEngine.execute(trial.plan, new WorkflowEngine.Request(input.payload, input.query, input.headers, workflowContext(requestId, trial.method, trial.requestPath)), new ScriptExecutor.Limits(trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows), probe, false, trial.responseEncoding, deadline), trial.successHttpStatus);
+        honorRollback(result, probe);
+        return result;
+    }
+
+    private Map<String, Object> failedTrial(RevisionTrial trial, String message) {
+        Map<String, Object> result = failedBody(trial.sql, trial.method, message);
+        result.put("responsePreview", failurePreview(trial.response, RuleException.bad(message)));
+        return result;
+    }
+
+    private void stampRevisionResult(Map<String, Object> result, RevisionTrial trial, String requestId) {
+        result.put("draft", true);
+        result.put("revisionId", trial.revisionId);
+        result.put("revisionNumber", trial.revisionNumber);
+        result.put("source", "revision_test");
+        result.put("testedRevisionId", null);
+        result.put("testedRevisionNumber", null);
+        result.put("requestId", com.lingye.server.support.RequestIds.resolve(requestId));
+    }
+
+    private static SqlSession trackRollback(SqlSession session, RollbackProbe[] rollbackProbe) {
+        if (rollbackProbe == null) return session;
+        RollbackProbe probe = new RollbackProbe(session);
+        rollbackProbe[0] = probe;
+        return probe;
+    }
+
+    private void honorRollback(Map<String, Object> result, RollbackProbe probe) {
+        if (probe == null || !probe.attempted || probe.ok) return;
+        result.put("outcome", "unknown");
+        result.put("committed", false);
+        result.put("rolledBack", false);
+        result.put("transactionStatus", TransactionStatus.UNKNOWN);
+        result.put("message", "结果未知，没有自动重试。");
+        if (!(result.get("responsePreview") instanceof Map<?, ?> preview)) return;
+        Object status = preview.get("status");
+        int code = status instanceof Number number ? number.intValue() : 500;
+        if (code >= 400) return;
+        Map<String, Object> copy = new LinkedHashMap<>();
+        preview.forEach((key, value) -> copy.put(String.valueOf(key), value));
+        copy.put("status", 500);
+        copy.put("body", Map.of("message", "结果未知，没有自动重试。"));
+        copy.put("omitted", false);
+        result.put("responsePreview", copy);
     }
 
     /** 已发布接口的正式调用。请求体就是业务 JSON，不是测试用的 payload 包裹。成功才提交。外形只影响成功时的正文。 */
@@ -749,50 +1125,57 @@ public final class Platform implements AutoCloseable {
         return openInvokeLocal(httpMethod,appCodeAndPath,body,clientAddress,queryString,headers,null);
     }
     private Object openInvokeLocal(String httpMethod,String appCodeAndPath,JsonNode body,String clientAddress,String queryString,Map<String,Object> headers,String requestId) {
+        return dispatch(httpMethod, "/api/open/" + appCodeAndPath, body, null, clientAddress, queryString, headers, requestId).body();
+    }
+
+    private InvocationResponse openHttpLocal(String httpMethod, String rawPath, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId) {
+        try {
+            return dispatch(httpMethod, rawPath, null, rawBody, clientAddress, queryString, headers, requestId);
+        } catch (RuleException e) {
+            RuleException err = e.errorId == null ? e.withErrorId() : e;
+            Object shell = err.responseShell != null ? err.responseShell : failureShell(null, err);
+            return new InvocationResponse(err.status, shell);
+        } catch (RuntimeException e) {
+            RuleException mapped = classifyUnexpected(e);
+            logError(mapped.errorId, e);
+            return new InvocationResponse(mapped.status, failureShell(null, mapped));
+        }
+    }
+
+    /** 同一次目录快照里按 method + 完整 requestPath 解析，成功和错误都只用这份发布快照。 */
+    private InvocationResponse dispatch(String httpMethod, String requestPath, JsonNode parsed, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId) {
         long started = System.currentTimeMillis();
-        App app = null;
-        Endpoint endpoint = null;
+        CallHit hit = new CallHit();
+        hit.requestPath = requestPath;
         Map<String, Object> requestParams = Map.of();
         try {
-            int slash = appCodeAndPath.indexOf('/');
-            if (slash <= 0 || slash == appCodeAndPath.length() - 1) throw RuleException.coded(400, "没有这个接口");
-            String code = appCodeAndPath.substring(0, slash);
-            String endpointPath = appCodeAndPath.substring(slash);
-            App foundApp = apps.stream().filter(item -> item.code.equals(code)).findFirst().orElse(null);
-            if (foundApp == null) throw RuleException.coded(400, "没有这个接口");
-            app = foundApp;
-            List<Endpoint> matches = endpoints.stream().filter(item -> item.appId.equals(foundApp.id) && routePathMatches(item, endpointPath)).toList();
-            if (matches.isEmpty()) throw RuleException.coded(400, "没有这个接口");
-            List<Endpoint> live = matches.stream().filter(item -> item.published && item.publishedSnapshot != null).toList();
-            if (live.isEmpty()) {
-                if (matches.stream().anyMatch(item -> item.published)) throw RuleException.coded(400, "接口发布快照缺失，请重新发布。");
-                throw RuleException.coded(400, "接口还没发布，不能调用。");
+            resolveCall(hit, httpMethod, requestPath);
+            PublishedSnapshot snap = hit.snap;
+            if (rawBody != null && rawBody.getBytes(StandardCharsets.UTF_8).length > 1_000_000) {
+                throw RuleException.bad("请求过大");
             }
-            if (live.size() > 1) throw RuleException.coded(400, "有多条已发布接口，不能确定调用哪一条。");
-            endpoint = live.get(0);
-            PublishedSnapshot snap = endpoint.publishedSnapshot;
-            if (snap.stamp == null || !snap.stamp.equals(endpoint.publishedStamp)) {
-                throw RuleException.coded(400, "接口发布快照不一致，请重新发布。");
+            JsonNode node = parsed != null ? parsed : parseCallBody(rawBody);
+            if ("workflow".equals(snap.mode)) {
+                // 数据源和执行失败前记下 body 与 query。引擎仍接收原始 payload 与 query，不记录 headers。
+                Map<String, Object> captured = new LinkedHashMap<>();
+                captured.put("body", payload(node));
+                captured.put("query", rawQuery(queryString));
+                requestParams = maskParams(captured);
             }
-            if (!snap.method.equalsIgnoreCase(httpMethod)) throw RuleException.coded(400, "这个接口要用 " + snap.method + " 调用。");
             if (snap.datasourceId == null || snap.datasourceId.isBlank()) throw RuleException.coded(400, "请先选择数据源");
             Source source = snap.frozenSource != null ? sourceNode(snap.frozenSource) : sourceSnapshot(snap.datasourceId);
-            // 正式调用用生效数据源配置（active）；草稿编辑不污染此处（S02）
             if (!"connected".equals(activeStatus(source))) throw RuleException.coded(503, "数据库不可用：数据源还没连接成功");
-            if("workflow".equals(snap.mode)) {
-                long deadline=System.nanoTime()+snap.timeoutSec*1_000_000_000L;
-                var result=WorkflowEngine.execute(snap.frozenWorkflow,new WorkflowEngine.Request(payload(body),rawQuery(queryString),headers,workflowContext(requestId,httpMethod,"/api/open/"+appCodeAndPath)),new ScriptExecutor.Limits(snap.timeoutSec,snap.maxReturnRows,snap.maxAffectedRows),sessions.open(source,secrets,snap.timeoutSec),true,snap.responseEncoding,deadline);
-                if(!result.ok())throw new RuleException("TIMEOUT".equals(result.code())?504:"unknown".equals(result.transactionStatus())?500:400,result.error(),result.failedStep(),null,"unknown".equals(result.transactionStatus())?"未知":null,null,result.code());
-                recordOpenCall(app,endpoint,clientAddress,Map.of(),"success","0000",200,System.currentTimeMillis()-started,null,null,null);
-                return result.body();
+            Map<String, Object> safeHeaders = headers == null ? Map.of() : headers;
+            if ("workflow".equals(snap.mode)) {
+                long deadline = System.nanoTime() + snap.timeoutSec * 1_000_000_000L;
+                var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), sessions.open(source, secrets, snap.timeoutSec), true, snap.responseEncoding, deadline);
+                if (!result.ok()) throw new RuleException("TIMEOUT".equals(result.code()) ? 504 : "unknown".equals(result.transactionStatus()) ? 500 : 400, result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
+                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null);
+                return new InvocationResponse(snap.successHttpStatus, result.body());
             }
             Map<String, Object> payload;
-            if ("GET".equalsIgnoreCase(httpMethod)) {
-                // GET：参数来自 query（忽略 body），按声明类型从字符串转换
-                payload = ParamBinder.payloadFromQuery(snap.params, queryString);
-            } else {
-                payload = payload(body);
-            }
+            if ("GET".equalsIgnoreCase(httpMethod)) payload = ParamBinder.payloadFromQuery(snap.params, queryString);
+            else payload = payload(node);
             requestParams = maskParams(payload);
             Map<String, Object> values = ParamBinder.bind(snap.params, payload);
             try {
@@ -801,16 +1184,13 @@ public final class Platform implements AutoCloseable {
                 ParameterPolicy.validate(snap.sql, snap.method, snap.params);
                 try (SqlSession session = sessions.open(source, secrets, snap.timeoutSec)) {
                     session.setResponseEncoding(snap.responseEncoding);
-                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> renderer.render(responseConfig(snap),ResultSelector.select(r).rows()));
-                    if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) {
-                        throw openFault(report);
-                    }
+                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> renderer.render(responseConfig(snap), ResultSelector.select(r).rows()));
+                    if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw openFault(report);
                     List<Map<String, Object>> rows = ResultSelector.select(report).rows();
                     Object presented = renderer.render(responseConfig(snap), rows);
-                    String resultCode = resultCodeOf(presented, true, endpoint);
-                    recordOpenCall(app, endpoint, clientAddress, requestParams, "success", resultCode, 200, System.currentTimeMillis() - started, countOf(report, rows), null, null);
-                    note("endpoint.invoke", endpoint.name, "ok");
-                    return presented;
+                    recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null);
+                    note("endpoint.invoke", hit.endpoint.name, "ok");
+                    return new InvocationResponse(snap.successHttpStatus, presented);
                 }
             } catch (RuleException e) {
                 throw e.errorId == null ? e.withErrorId() : e;
@@ -819,12 +1199,141 @@ public final class Platform implements AutoCloseable {
                 logError(mapped.errorId, e);
                 throw mapped;
             }
-        } catch (RuleException e) {
-            RuleException err = e.errorId == null ? e.withErrorId() : e;
+        } catch (RuntimeException error) {
+            RuleException mapped = error instanceof RuleException rule ? rule : classifyUnexpected(error);
+            if (!(error instanceof RuleException)) logError(mapped.errorId, error);
+            RuleException err = mapped.errorId == null ? mapped.withErrorId() : mapped;
+            if (err.responseShell == null && hit.snap != null) err.responseShell = failureShell(hit.snap, err);
             String outcome = "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
-            recordOpenCall(app, endpoint, clientAddress, requestParams, outcome, endpoint == null ? null : shown(endpoint.failureCode, "9999"), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId);
-            if (endpoint != null) note("endpoint.invoke", endpoint.name, outcome);
+            if (hit.recordable) {
+                recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId);
+            }
+            if (hit.endpoint != null) note("endpoint.invoke", hit.endpoint.name, outcome);
             throw err;
+        }
+    }
+
+    private synchronized void resolveCall(CallHit hit, String httpMethod, String requestPath) {
+        String key = EndpointRoutePolicy.routingKey(requestPath);
+        if (key == null) throw RuleException.coded(400, "没有这个接口");
+        hit.requestPath = key;
+        List<Endpoint> methodHits = new ArrayList<>();
+        Endpoint wrongMethod = null;
+        for (Endpoint item : endpoints) {
+            if (!item.published || item.publishedSnapshot == null) continue;
+            PublishedSnapshot snap = item.publishedSnapshot;
+            App app = requireApp(item.appId);
+            String path = EndpointRoutePolicy.requestPath(app.code, snap.pathMode, snap.path);
+            if (!key.equals(path)) continue;
+            if (snap.method.equalsIgnoreCase(httpMethod)) methodHits.add(item);
+            else if (wrongMethod == null) wrongMethod = item;
+        }
+        if (methodHits.size() > 1) throw RuleException.coded(400, "有多条已发布接口，不能确定调用哪一条。");
+        if (methodHits.size() == 1) {
+            Endpoint endpoint = methodHits.get(0);
+            PublishedSnapshot snap = endpoint.publishedSnapshot;
+            hit.app = callApp(requireApp(endpoint.appId));
+            hit.endpoint = endpoint;
+            hit.snap = snap;
+            String fullPath = EndpointRoutePolicy.requestPath(hit.app.code, snap.pathMode, snap.path);
+            hit.requestPath = fullPath;
+            if (snap.stamp == null || !snap.stamp.equals(endpoint.publishedStamp)) {
+                throw RuleException.coded(400, "接口发布快照不一致，请重新发布。");
+            }
+            hit.recordable = true;
+            hit.appId = hit.app.id;
+            hit.appCode = hit.app.code;
+            hit.appName = hit.app.name;
+            hit.endpointId = endpoint.id;
+            hit.endpointName = endpoint.name;
+            hit.method = snap.method;
+            hit.path = fullPath;
+            hit.revisionId = snap.revisionId;
+            hit.revisionNumber = snap.revisionNumber;
+            return;
+        }
+        if (wrongMethod != null) {
+            PublishedSnapshot snap = wrongMethod.publishedSnapshot;
+            hit.app = callApp(requireApp(wrongMethod.appId));
+            hit.endpoint = wrongMethod;
+            hit.snap = snap;
+            hit.requestPath = EndpointRoutePolicy.requestPath(hit.app.code, snap.pathMode, snap.path);
+            throw RuleException.coded(400, "这个接口要用 " + snap.method + " 调用。");
+        }
+        boolean missingSnap = false;
+        Endpoint unpublished = null;
+        for (Endpoint item : endpoints) {
+            App app = requireApp(item.appId);
+            String draftPath = EndpointRoutePolicy.requestPath(app.code, item.pathMode, item.path);
+            String publishedPath = item.publishedSnapshot == null ? null : EndpointRoutePolicy.requestPath(app.code, item.publishedSnapshot.pathMode, item.publishedSnapshot.path);
+            if (!key.equals(draftPath) && !key.equals(publishedPath)) continue;
+            if (item.published && item.publishedSnapshot == null) missingSnap = true;
+            else if (!item.published && unpublished == null) unpublished = item;
+        }
+        if (missingSnap) throw RuleException.coded(400, "接口发布快照缺失，请重新发布。");
+        if (unpublished != null) {
+            hit.app = callApp(requireApp(unpublished.appId));
+            hit.endpoint = unpublished;
+            throw RuleException.coded(400, "接口还没发布，不能调用。");
+        }
+        throw RuleException.coded(400, "没有这个接口");
+    }
+
+    private static App callApp(App app) {
+        return new App(app.id, app.name, app.code, app.createdAt, app.updatedAt);
+    }
+
+    private JsonNode parseCallBody(String raw) {
+        if (raw == null || raw.isBlank()) return mapper.createObjectNode();
+        try {
+            JsonNode node = mapper.readTree(raw);
+            if (!node.isObject()) throw RuleException.coded(400, "无法按 JSON 解析");
+            return node;
+        } catch (RuleException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw RuleException.coded(400, "无法按 JSON 解析");
+        }
+    }
+
+    private Object failureShell(PublishedSnapshot snap, RuleException error) {
+        if (snap != null) {
+            try {
+                Object wrapped = renderer.failure(responseConfig(snap), error.getMessage(), error.errorId);
+                if (wrapped != null) return wrapped;
+            } catch (RuntimeException ignored) {
+            }
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", error.resolvedCode());
+        body.put("message", error.getMessage());
+        if (error.field != null) body.put("field", error.field);
+        if (error.errorId != null) body.put("errorId", error.errorId);
+        body.putAll(error.details);
+        return body;
+    }
+
+    private synchronized boolean publishedHit(String httpMethod, String rawPath) {
+        String key = EndpointRoutePolicy.routingKey(rawPath);
+        if (key == null || httpMethod == null) return false;
+        for (Endpoint item : endpoints) {
+            if (!item.published || item.publishedSnapshot == null) continue;
+            PublishedSnapshot snap = item.publishedSnapshot;
+            if (!snap.method.equalsIgnoreCase(httpMethod)) continue;
+            String path = EndpointRoutePolicy.requestPath(requireApp(item.appId).code, snap.pathMode, snap.path);
+            if (key.equals(path)) return true;
+        }
+        return false;
+    }
+
+    private void ensureRoutesUnique() {
+        Map<String, String> seen = new LinkedHashMap<>();
+        for (Endpoint endpoint : endpoints) {
+            if (!endpoint.published || endpoint.publishedSnapshot == null) continue;
+            PublishedSnapshot snap = endpoint.publishedSnapshot;
+            String key = snap.method.toUpperCase(java.util.Locale.ROOT) + " " + EndpointRoutePolicy.requestPath(requireApp(endpoint.appId).code, snap.pathMode, snap.path);
+            String previous = seen.put(key, endpoint.id);
+            if (previous != null) throw RuleException.conflict("已有接口占用 " + key);
         }
     }
 
@@ -944,6 +1453,7 @@ public final class Platform implements AutoCloseable {
         endpoint.publishedAt = null;
         endpoint.publishedStamp = null;
         endpoint.publishedRevisionId = null;
+        endpoint.publishedRevisionNumber = null;
         endpoint.publishedSnapshot = null;
     }
 
@@ -953,8 +1463,10 @@ public final class Platform implements AutoCloseable {
         to.publishedAt = from.publishedAt;
         to.publishedStamp = from.publishedStamp;
         to.publishedRevisionId = from.publishedRevisionId;
+        to.publishedRevisionNumber = from.publishedRevisionNumber;
         to.publishedSnapshot = from.publishedSnapshot;
         to.rowVersion = from.rowVersion;
+        to.revisionSeq = from.revisionSeq;
         to.revisionHistory = copyHistory(from.revisionHistory);
     }
 
@@ -965,7 +1477,7 @@ public final class Platform implements AutoCloseable {
 
     private static final int REVISION_HISTORY_CAP = 50;
 
-    /** 将某次配置归档进 revisionHistory（同 revisionId 不重复；不改写已有快照）。 */
+    /** 仅发布成功时归档。同 revisionId 不重复，也不改写已有快照。保存和回退不能调用。 */
     private void rememberRevision(Endpoint owner, Endpoint source) {
         if (owner.revisionHistory == null) owner.revisionHistory = new ArrayList<>();
         if (source == null || source.revisionId == null || source.revisionId.isBlank()) return;
@@ -988,17 +1500,17 @@ public final class Platform implements AutoCloseable {
         if (endpoint.publishedSnapshot != null && revisionId.equals(endpoint.publishedSnapshot.revisionId)) {
             return endpoint.publishedSnapshot;
         }
-        if (revisionId.equals(endpoint.revisionId)) {
-            return snapshotOf(endpoint);
-        }
         return null;
     }
 
     /** 历史快照 → 新草稿；不改 published*；测试状态重置。 */
     private void applySnapshotAsNewDraft(Endpoint endpoint, PublishedSnapshot snap) {
+        if (!Objects.equals(endpoint.datasourceId, snap.datasourceId)) endpoint.selectedTables = mapper.createArrayNode();
         endpoint.name = endpoint.name; // 名称保留
         endpoint.mode=snap.mode; endpoint.workflow=snap.workflow; endpoint.responseMapping=snap.responseMapping; endpoint.frozenWorkflow=snap.frozenWorkflow;
         endpoint.path = snap.path;
+        endpoint.pathMode = snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode;
+        endpoint.successHttpStatus = snap.successHttpStatus == 0 ? 200 : snap.successHttpStatus;
         endpoint.method = snap.method;
         endpoint.contentType = snap.contentType;
         endpoint.datasourceId = snap.datasourceId;
@@ -1024,13 +1536,17 @@ public final class Platform implements AutoCloseable {
         endpoint.lastTest = null;
     }
 
-    private Map<String, Object> revisionSummary(PublishedSnapshot snap, boolean published, boolean currentDraft) {
+    private Map<String, Object> revisionSummary(PublishedSnapshot snap, boolean published, boolean currentDraft, String appCode) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("revisionId", snap.revisionId);
+        row.put("revisionNumber", snap.revisionNumber);
         row.put("mode",snap.mode); row.put("workflow",snap.workflow); row.put("responseMapping",snap.responseMapping); row.put("frozenWorkflow",snap.frozenWorkflow);
         row.put("stamp", snap.stamp);
         row.put("method", snap.method);
         row.put("path", snap.path);
+        row.put("pathMode", snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode);
+        row.put("successHttpStatus", snap.successHttpStatus == 0 ? 200 : snap.successHttpStatus);
+        row.put("requestPath", EndpointRoutePolicy.requestPath(appCode, snap.pathMode, snap.path));
         row.put("sqlPreview", snap.sql == null ? "" : (snap.sql.length() > 120 ? snap.sql.substring(0, 120) + "…" : snap.sql));
         row.put("published", published);
         row.put("currentDraft", currentDraft);
@@ -1044,6 +1560,100 @@ public final class Platform implements AutoCloseable {
         if (node == null || node.isMissingNode() || node.isNull()) return null;
         if (!node.isNumber()) throw RuleException.bad("rowVersion 必须是整数", "rowVersion");
         return node.asLong();
+    }
+
+    private static final long MAX_SAFE_REVISION = 9007199254740991L;
+
+    private static Long validRevisionNumber(Long value) {
+        if (value == null || value < 1 || value > MAX_SAFE_REVISION) return null;
+        return value;
+    }
+
+    private static Long validRevisionNumber(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull() || !node.isIntegralNumber()) return null;
+        return validRevisionNumber(node.asLong());
+    }
+
+    private static void rememberExistingNumber(Map<String, Long> byId, Set<Long> used, String revisionId, Long number) {
+        if (revisionId == null || revisionId.isBlank() || byId.containsKey(revisionId)) return;
+        Long n = validRevisionNumber(number);
+        if (n == null || used.contains(n)) return;
+        byId.put(revisionId, n);
+        used.add(n);
+    }
+
+    private static void addRevisionOrder(List<String> order, String revisionId) {
+        if (revisionId == null || revisionId.isBlank() || order.contains(revisionId)) return;
+        order.add(revisionId);
+    }
+
+    private static void assignRevisionNumbers(Endpoint endpoint) {
+        Map<String, Long> byId = new LinkedHashMap<>();
+        Set<Long> used = new HashSet<>();
+        List<String> order = new ArrayList<>();
+        if (endpoint.revisionHistory != null) {
+            for (PublishedSnapshot snap : endpoint.revisionHistory) {
+                if (snap == null) continue;
+                rememberExistingNumber(byId, used, snap.revisionId, snap.revisionNumber);
+                addRevisionOrder(order, snap.revisionId);
+            }
+        }
+        if (endpoint.publishedSnapshot != null) {
+            rememberExistingNumber(byId, used, endpoint.publishedSnapshot.revisionId, endpoint.publishedSnapshot.revisionNumber);
+            rememberExistingNumber(byId, used, endpoint.publishedSnapshot.revisionId, endpoint.publishedRevisionNumber);
+            addRevisionOrder(order, endpoint.publishedSnapshot.revisionId);
+        } else {
+            rememberExistingNumber(byId, used, endpoint.publishedRevisionId, endpoint.publishedRevisionNumber);
+            addRevisionOrder(order, endpoint.publishedRevisionId);
+        }
+        rememberExistingNumber(byId, used, endpoint.testedRevisionId, endpoint.testedRevisionNumber);
+        addRevisionOrder(order, endpoint.testedRevisionId);
+        rememberExistingNumber(byId, used, endpoint.revisionId, endpoint.revisionNumber);
+        addRevisionOrder(order, endpoint.revisionId);
+        long maxKnown = Math.max(0L, endpoint.revisionSeq);
+        for (Long n : used) maxKnown = Math.max(maxKnown, n);
+        for (String id : order) {
+            if (byId.containsKey(id)) continue;
+            long n;
+            if (id.equals(endpoint.revisionId)) n = maxKnown + 1;
+            else {
+                n = 1;
+                while (used.contains(n)) n++;
+            }
+            byId.put(id, n);
+            used.add(n);
+            maxKnown = Math.max(maxKnown, n);
+        }
+        if (endpoint.revisionHistory != null) {
+            for (PublishedSnapshot snap : endpoint.revisionHistory) {
+                if (snap != null && snap.revisionId != null) snap.revisionNumber = byId.get(snap.revisionId);
+            }
+        }
+        if (endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.revisionId != null) {
+            endpoint.publishedSnapshot.revisionNumber = byId.get(endpoint.publishedSnapshot.revisionId);
+        }
+        endpoint.revisionNumber = endpoint.revisionId == null ? null : byId.get(endpoint.revisionId);
+        endpoint.testedRevisionNumber = endpoint.testedRevisionId == null || endpoint.testedRevisionId.isBlank() ? null : byId.get(endpoint.testedRevisionId);
+        endpoint.publishedRevisionNumber = endpoint.publishedRevisionId == null || endpoint.publishedRevisionId.isBlank() ? null : byId.get(endpoint.publishedRevisionId);
+        endpoint.revisionSeq = maxKnown;
+    }
+
+    private static long allocateNext(Endpoint endpoint) {
+        long max = Math.max(0L, endpoint.revisionSeq);
+        if (endpoint.revisionNumber != null) max = Math.max(max, endpoint.revisionNumber);
+        if (endpoint.testedRevisionNumber != null) max = Math.max(max, endpoint.testedRevisionNumber);
+        if (endpoint.publishedRevisionNumber != null) max = Math.max(max, endpoint.publishedRevisionNumber);
+        if (endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.revisionNumber != null) {
+            max = Math.max(max, endpoint.publishedSnapshot.revisionNumber);
+        }
+        if (endpoint.revisionHistory != null) {
+            for (PublishedSnapshot snap : endpoint.revisionHistory) {
+                if (snap != null && snap.revisionNumber != null) max = Math.max(max, snap.revisionNumber);
+            }
+        }
+        long next = max + 1;
+        endpoint.revisionSeq = next;
+        return next;
     }
 
     private PublishedSnapshot snapshotOf(Endpoint endpoint) { return snapshotOf(endpoint, configStamp(endpoint)); }
@@ -1071,6 +1681,9 @@ public final class Platform implements AutoCloseable {
                 endpoint.responseEncoding
         );
         snapshot.mode=endpoint.mode; snapshot.workflow=endpoint.workflow; snapshot.responseMapping=endpoint.responseMapping; snapshot.frozenWorkflow=endpoint.frozenWorkflow;
+        snapshot.pathMode = endpoint.pathMode == null || endpoint.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : endpoint.pathMode;
+        snapshot.successHttpStatus = endpoint.successHttpStatus == 0 ? 200 : endpoint.successHttpStatus;
+        snapshot.revisionNumber = endpoint.revisionNumber;
         if (endpoint.datasourceId != null) snapshot.frozenSource = mapper.valueToTree(sourceSnapshot(endpoint.datasourceId));
         return snapshot;
     }
@@ -1084,6 +1697,14 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload, int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response) {
+        return execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, 200);
+    }
+
+    private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload, int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response, int successStatus) {
+        return execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, successStatus, null);
+    }
+
+    private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload, int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response, int successStatus, RollbackProbe[] rollbackProbe) {
         try {
             ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(sql, method, secrets.decrypt(source.passwordCipher));
             requireReliableAffectedCount(prepared);
@@ -1094,14 +1715,14 @@ public final class Platform implements AutoCloseable {
                 }
             }
             Map<String, Object> values = ParamBinder.bind(params, payload);
-            try (SqlSession session = sessions.open(source, secrets, timeout)) {
+            try (SqlSession session = trackRollback(sessions.open(source, secrets, timeout), rollbackProbe)) {
                 session.setResponseEncoding(response.responseEncoding());
                 ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> renderer.render(response,ResultSelector.select(r).rows()));
                 Map<String, Object> result = toTestResponse(prepared, report);
                 Object previewBody;
                 int status;
                 if (report.ok()) {
-                    status = 200;
+                    status = successStatus;
                     previewBody = renderer.render(response, ResultSelector.select(report).rows());
                 } else {
                     RuleException error = openFault(report);
@@ -1260,7 +1881,9 @@ public final class Platform implements AutoCloseable {
     private Endpoint endpointFrom(String appId, String id, JsonNode body, Endpoint current) {
         String name = requiredName(body, "接口名称");
         String path = body.path("path").asString(current == null ? "" : current.path).trim();
-        if (!PATH.matcher(path).matches()) throw RuleException.bad("路径要以 / 开头，并且只含字母、数字、/、_、-", "path");
+        String pathMode = EndpointRoutePolicy.mode(body, current == null ? EndpointRoutePolicy.PREFIXED : current.pathMode);
+        int successHttpStatus = EndpointRoutePolicy.status(body, current == null ? 200 : current.successHttpStatus);
+        EndpointRoutePolicy.validatePath(pathMode, path);
         String method = body.path("method").asString(current == null ? "POST" : current.method).trim().toUpperCase();
         if (!method.equals("POST") && !method.equals("GET")) throw RuleException.bad("方法只能是 POST 或 GET", "method");
         String contentType = body.path("contentType").asString("application/json").trim();
@@ -1279,6 +1902,9 @@ public final class Platform implements AutoCloseable {
         int maxAffected = number(body, "maxAffectedRows", current == null ? 1 : current.maxAffectedRows, 1, 100_000, "影响行数");
         String now = now();
         Endpoint endpoint = new Endpoint(id, appId, name, path, method, contentType, datasourceId, jsonExample, params, sql, timeout, maxReturn, maxAffected, now);
+        endpoint.selectedTables = body.has("selectedTables") ? selectedTables(body.get("selectedTables"))
+                : current != null && Objects.equals(current.datasourceId, datasourceId) ? current.selectedTables.deepCopy() : mapper.createArrayNode();
+        if (datasourceId == null) endpoint.selectedTables = mapper.createArrayNode();
         endpoint.testInput = body.has("testInput") ? testInput(body.get("testInput"))
                 : current == null || current.testInput == null ? null : current.testInput.deepCopy();
         endpoint.mode=text(body,"mode",current==null?"script":current.mode);
@@ -1289,6 +1915,8 @@ public final class Platform implements AutoCloseable {
             if(datasourceId==null)throw RuleException.bad("流程必须选择数据源");
             endpoint.frozenWorkflow=WorkflowEngine.prepare(endpoint.workflow,endpoint.responseMapping,method,datasourceId,(code,rev)->SqlAssetLibrary.resolve(sqlAssets(),appId,code,rev));
         }
+        endpoint.pathMode = pathMode;
+        endpoint.successHttpStatus = successHttpStatus;
         endpoint.responseEncoding = responseEncoding(body, current);
         endpoint.responseShape = responseShape(body, current);
         endpoint.responseTemplate = responseTemplate(body, current);
@@ -1299,6 +1927,23 @@ public final class Platform implements AutoCloseable {
         ParameterPolicy.validate(sql, method, params);
         endpoint.updatedAt = now;
         return endpoint;
+    }
+
+    /** Selected table identifiers are editor-only context, not executable configuration. */
+    private ArrayNode selectedTables(JsonNode input) {
+        ArrayNode normalized = mapper.createArrayNode();
+        if (input == null || input.isNull()) return normalized;
+        if (!input.isArray() || input.size() > 100) throw RuleException.field("selectedTables", "数据表选择必须是数组，最多 100 张表");
+        Set<String> seen = new HashSet<>();
+        for (JsonNode table : input) {
+            if (!table.isObject() || !table.path("schema").isString() || !table.path("name").isString())
+                throw RuleException.field("selectedTables", "每张表需要 schema 和 name");
+            String schema = table.path("schema").asString(), name = table.path("name").asString();
+            if (schema.isEmpty() || name.isEmpty() || schema.length() > 256 || name.length() > 256 || schema.indexOf('\0') >= 0 || name.indexOf('\0') >= 0)
+                throw RuleException.field("selectedTables", "数据表标识不合法");
+            if (seen.add(schema + "\0" + name)) normalized.addObject().put("schema", schema).put("name", name);
+        }
+        return normalized;
     }
 
     /** Editor input is saved independently of executable configuration and public request examples. */
@@ -1374,6 +2019,24 @@ public final class Platform implements AutoCloseable {
         JsonNode value = node.path(field);
         if (!value.isString() || value.asString().isBlank()) return fallback;
         return value.asString().trim();
+    }
+
+    private static String storedMode(JsonNode node) {
+        if (node == null || !node.has("pathMode") || node.path("pathMode").isNull()) return EndpointRoutePolicy.PREFIXED;
+        return EndpointRoutePolicy.requireMode(node.get("pathMode"));
+    }
+
+    private static int storedStatus(JsonNode node) {
+        if (node == null || !node.has("successHttpStatus") || node.path("successHttpStatus").isNull()) return 200;
+        return EndpointRoutePolicy.requireStatus(node.get("successHttpStatus"));
+    }
+
+    private void putRoute(Map<String, Object> view, Endpoint endpoint) {
+        String mode = endpoint.pathMode == null || endpoint.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : endpoint.pathMode;
+        int status = endpoint.successHttpStatus == 0 ? 200 : endpoint.successHttpStatus;
+        view.put("pathMode", mode);
+        view.put("successHttpStatus", status);
+        view.put("requestPath", EndpointRoutePolicy.requestPath(requireApp(endpoint.appId).code, mode, endpoint.path));
     }
 
     private static Object scalarOrNull(JsonNode value, String name) {
@@ -1483,7 +2146,7 @@ public final class Platform implements AutoCloseable {
     private static boolean publishedConfigMatches(Endpoint endpoint) {
         PublishedSnapshot snap = endpoint.publishedSnapshot;
         return snap != null && configStamp(endpoint).equals(configStamp(snap.method, snap.path, snap.sql, snap.timeoutSec,
-                snap.maxReturnRows, snap.maxAffectedRows, snap.jsonExample, snap.datasourceId, snap.params) + "\n" + responseConfig(snap) + workflowStamp(snap.mode,snap.workflow,snap.responseMapping));
+                snap.maxReturnRows, snap.maxAffectedRows, snap.jsonExample, snap.datasourceId, snap.params) + "\n" + responseConfig(snap) + workflowStamp(snap.mode,snap.workflow,snap.responseMapping) + EndpointRoutePolicy.routeStamp(snap.pathMode, snap.successHttpStatus));
     }
 
     private static final ObjectMapper FINGERPRINT_JSON = new ObjectMapper();
@@ -1507,7 +2170,7 @@ public final class Platform implements AutoCloseable {
     }
 
     private static String configStamp(Endpoint endpoint) {
-        return configStamp(endpoint.method, endpoint.path, endpoint.sql, endpoint.timeoutSec, endpoint.maxReturnRows, endpoint.maxAffectedRows, endpoint.jsonExample, endpoint.datasourceId, endpoint.params) + "\n" + responseConfig(endpoint) + workflowStamp(endpoint.mode,endpoint.workflow,endpoint.responseMapping);
+        return configStamp(endpoint.method, endpoint.path, endpoint.sql, endpoint.timeoutSec, endpoint.maxReturnRows, endpoint.maxAffectedRows, endpoint.jsonExample, endpoint.datasourceId, endpoint.params) + "\n" + responseConfig(endpoint) + workflowStamp(endpoint.mode,endpoint.workflow,endpoint.responseMapping) + EndpointRoutePolicy.routeStamp(endpoint.pathMode, endpoint.successHttpStatus);
     }
 
     private static String configStamp(String method, String path, String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, String jsonExample, String datasourceId, List<Param> params) {
@@ -1527,9 +2190,11 @@ public final class Platform implements AutoCloseable {
 
     private String buildCallUrl(Endpoint endpoint) {
         App app = requireApp(endpoint.appId);
-        String method = endpoint.publishedSnapshot != null ? endpoint.publishedSnapshot.method : endpoint.method;
-        String path = endpoint.publishedSnapshot != null ? endpoint.publishedSnapshot.path : endpoint.path;
-        return method + " http://127.0.0.1:" + listenPort + "/api/open/" + app.code + path;
+        boolean live = endpoint.publishedSnapshot != null;
+        String method = live ? endpoint.publishedSnapshot.method : endpoint.method;
+        String mode = live ? endpoint.publishedSnapshot.pathMode : endpoint.pathMode;
+        String path = live ? endpoint.publishedSnapshot.path : endpoint.path;
+        return method + " http://127.0.0.1:" + listenPort + EndpointRoutePolicy.requestPath(app.code, mode, path);
     }
 
     private Map<String, Object> appView(App app) {
@@ -1576,6 +2241,7 @@ public final class Platform implements AutoCloseable {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", endpoint.id); view.put("appId", endpoint.appId); view.put("name", endpoint.name);
         view.put("path", endpoint.path); view.put("method", endpoint.method); view.put("datasourceId", endpoint.datasourceId);
+        putRoute(view, endpoint);
         String datasourceName = "";
         if (endpoint.datasourceId != null) {
             datasourceName = sources.stream().filter(source -> source.id.equals(endpoint.datasourceId)).map(source -> source.name).findFirst().orElse("");
@@ -1590,6 +2256,11 @@ public final class Platform implements AutoCloseable {
         view.put("hasTemplate", endpoint.responseTemplate != null && !endpoint.responseTemplate.isBlank());
         view.put("rowVersion", endpoint.rowVersion);
         view.put("revisionId", endpoint.revisionId);
+        view.put("revisionNumber", endpoint.revisionNumber);
+        view.put("testedRevisionId", endpoint.testedRevisionId);
+        view.put("testedRevisionNumber", endpoint.testedRevisionNumber);
+        view.put("publishedRevisionId", endpoint.publishedRevisionId);
+        view.put("publishedRevisionNumber", endpoint.publishedRevisionNumber);
         return view;
     }
 
@@ -1597,8 +2268,10 @@ public final class Platform implements AutoCloseable {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", endpoint.id); view.put("appId", endpoint.appId); view.put("name", endpoint.name);
         view.put("path", endpoint.path); view.put("method", endpoint.method); view.put("contentType", endpoint.contentType);
+        putRoute(view, endpoint);
         view.put("datasourceId", endpoint.datasourceId); view.put("jsonExample", endpoint.jsonExample);
         view.put("testInput", endpoint.testInput == null ? null : endpoint.testInput.deepCopy());
+        view.put("selectedTables", endpoint.selectedTables.deepCopy());
         view.put("mode",endpoint.mode); view.put("workflow",endpoint.workflow); view.put("responseMapping",endpoint.responseMapping);
         view.put("params", endpoint.params);
         view.put("sql", endpoint.sql); view.put("timeoutSec", endpoint.timeoutSec); view.put("maxReturnRows", endpoint.maxReturnRows); view.put("maxAffectedRows", endpoint.maxAffectedRows);
@@ -1614,11 +2287,14 @@ public final class Platform implements AutoCloseable {
         view.put("testedStamp", endpoint.testedStamp);
         view.put("testedAt", endpoint.testedAt);
         view.put("testedRevisionId", endpoint.testedRevisionId);
+        view.put("testedRevisionNumber", endpoint.testedRevisionNumber);
         view.put("revisionId", endpoint.revisionId);
+        view.put("revisionNumber", endpoint.revisionNumber);
         view.put("outputFields", endpoint.outputFields);
         view.put("published", endpoint.published);
         view.put("publishedAt", endpoint.publishedAt);
         view.put("publishedRevisionId", endpoint.publishedRevisionId);
+        view.put("publishedRevisionNumber", endpoint.publishedRevisionNumber);
         view.put("publishedContract", publishedContract(endpoint));
         view.put("draftDiffersFromPublished", endpoint.published && endpoint.publishedStamp != null && !publishedConfigMatches(endpoint));
         view.put("callUrl", endpoint.published ? buildCallUrl(endpoint) : null);
@@ -1634,9 +2310,13 @@ public final class Platform implements AutoCloseable {
         if (!endpoint.published || snapshot == null) return null;
         Map<String, Object> contract = new LinkedHashMap<>();
         contract.put("revisionId", snapshot.revisionId);
+        contract.put("revisionNumber", snapshot.revisionNumber);
         if("workflow".equals(snapshot.mode)) {contract.put("mode",snapshot.mode); contract.put("workflow",snapshot.workflow); contract.put("responseMapping",snapshot.responseMapping);}
         contract.put("method", snapshot.method);
         contract.put("path", snapshot.path);
+        contract.put("pathMode", snapshot.pathMode == null || snapshot.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snapshot.pathMode);
+        contract.put("successHttpStatus", snapshot.successHttpStatus == 0 ? 200 : snapshot.successHttpStatus);
+        contract.put("requestPath", EndpointRoutePolicy.requestPath(requireApp(endpoint.appId).code, snapshot.pathMode, snapshot.path));
         contract.put("contentType", snapshot.contentType);
         contract.put("jsonExample", snapshot.jsonExample);
         contract.put("params", mapper.valueToTree(snapshot.params));
@@ -1658,10 +2338,12 @@ public final class Platform implements AutoCloseable {
                 current.maxReturnRows,current.maxAffectedRows,current.createdAt);
         copy.mode=current.mode; copy.workflow=current.workflow; copy.responseMapping=current.responseMapping; copy.frozenWorkflow=current.frozenWorkflow;
         copy.revisionId=current.revisionId;
+        copy.revisionNumber=current.revisionNumber;
         copy.responseShape=current.responseShape; copy.responseTemplate=current.responseTemplate;
         copy.responseEncoding=current.responseEncoding;
         copy.successCode=current.successCode; copy.successMessage=current.successMessage;
         copy.failureCode=current.failureCode; copy.failureMessage=current.failureMessage;
+        copy.pathMode=current.pathMode; copy.successHttpStatus=current.successHttpStatus;
         return copy;
     }
 
@@ -1674,6 +2356,15 @@ public final class Platform implements AutoCloseable {
         copy.forceStale = current.forceStale;
         copy.invalidatedAt = current.invalidatedAt;
         return copy;
+    }
+
+    /** Detached authoritative credentials; auxiliary reads never hold the full catalog transaction or monitor. */
+    public com.lingye.server.metadata.MetadataSource metadataSource(String id) {
+        Source source = repository == null ? sourceSnapshot(id) : sourceNode(repository.readSource(id));
+        if (!"PostgreSQL".equalsIgnoreCase(source.dbType)) throw RuleException.bad("表结构读取只支持 PostgreSQL");
+        return new com.lingye.server.metadata.MetadataSource(source.id, source.configVersion,
+                source.host, source.port, source.database, source.schema, source.username,
+                secrets.decrypt(source.passwordCipher), parseOptions(source.options));
     }
 
     private Source requireSource(String id) { return sources.stream().filter(source -> source.id.equals(id)).findFirst().orElseThrow(() -> RuleException.notFound("数据源不存在")); }
@@ -1715,7 +2406,17 @@ public final class Platform implements AutoCloseable {
                         snap.datasourceId, snap.sql, snap.params, snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows,
                         snap.responseShape, snap.responseTemplate, endpoint.successCode, endpoint.successMessage,
                         endpoint.failureCode, endpoint.failureMessage, snap.jsonExample, snap.responseEncoding);
+                endpoint.publishedSnapshot.revisionNumber = snap.revisionNumber;
+                endpoint.publishedSnapshot.mode = snap.mode;
+                endpoint.publishedSnapshot.workflow = snap.workflow;
+                endpoint.publishedSnapshot.responseMapping = snap.responseMapping;
+                endpoint.publishedSnapshot.frozenWorkflow = snap.frozenWorkflow;
+                endpoint.publishedSnapshot.frozenSource = snap.frozenSource;
+                endpoint.publishedSnapshot.extensions = snap.extensions;
+                endpoint.publishedSnapshot.pathMode = snap.pathMode;
+                endpoint.publishedSnapshot.successHttpStatus = snap.successHttpStatus;
             }
+            assignRevisionNumbers(endpoint);
             endpoints.add(endpoint);
         }
     }
@@ -1735,6 +2436,7 @@ public final class Platform implements AutoCloseable {
         for (JsonNode item : node.path("outputFields")) fields.add(item.asString());
         Endpoint endpoint = new Endpoint(node.path("id").asString(), node.path("appId").asString(), node.path("name").asString(), node.path("path").asString(), node.path("method").asString(), node.path("contentType").asString(), node.path("datasourceId").isNull() ? null : node.path("datasourceId").asString(), node.path("jsonExample").asString(""), params, node.path("sql").asString(""), node.path("timeoutSec").asInt(), node.path("maxReturnRows").asInt(), node.path("maxAffectedRows").asInt(), node.path("createdAt").asString());
         endpoint.testInput = testInput(node.get("testInput"));
+        endpoint.selectedTables = selectedTables(node.get("selectedTables"));
         endpoint.mode=node.path("mode").asString("script"); endpoint.workflow=node.get("workflow"); endpoint.responseMapping=node.get("responseMapping"); endpoint.frozenWorkflow=node.get("frozenWorkflow");
         endpoint.extensions = node.isObject() ? ((ObjectNode)node).deepCopy() : null;
         endpoint.updatedAt = node.path("updatedAt").asString();
@@ -1743,7 +2445,10 @@ public final class Platform implements AutoCloseable {
         endpoint.testedStamp = node.path("testedStamp").isNull() || node.path("testedStamp").asString().isBlank() ? null : node.path("testedStamp").asString();
         endpoint.testedAt = node.path("testedAt").isNull() || node.path("testedAt").asString().isBlank() ? null : node.path("testedAt").asString();
         endpoint.testedRevisionId = node.path("testedRevisionId").isNull() || node.path("testedRevisionId").asString().isBlank() ? null : node.path("testedRevisionId").asString();
+        endpoint.testedRevisionNumber = validRevisionNumber(node.get("testedRevisionNumber"));
         endpoint.revisionId = node.path("revisionId").isNull() || node.path("revisionId").asString().isBlank() ? id() : node.path("revisionId").asString();
+        endpoint.revisionNumber = validRevisionNumber(node.get("revisionNumber"));
+        endpoint.revisionSeq = node.path("revisionSeq").isIntegralNumber() ? Math.max(0L, node.path("revisionSeq").asLong()) : 0L;
         endpoint.outputFields = fields;
         endpoint.lastTest = node.path("lastTest").isNull() ? null : node.path("lastTest").asString();
         endpoint.published = node.path("published").asBoolean(false);
@@ -1752,6 +2457,7 @@ public final class Platform implements AutoCloseable {
         JsonNode publishedStamp = node.path("publishedStamp");
         endpoint.publishedStamp = publishedStamp.isMissingNode() || publishedStamp.isNull() || publishedStamp.asString().isBlank() ? null : publishedStamp.asString();
         endpoint.publishedRevisionId = node.path("publishedRevisionId").isNull() || node.path("publishedRevisionId").asString().isBlank() ? null : node.path("publishedRevisionId").asString();
+        endpoint.publishedRevisionNumber = validRevisionNumber(node.get("publishedRevisionNumber"));
         endpoint.responseEncoding = node.path("responseEncoding").asString("legacy");
         endpoint.responseShape = storedShape(node);
         JsonNode template = node.path("responseTemplate");
@@ -1760,6 +2466,8 @@ public final class Platform implements AutoCloseable {
         endpoint.successMessage = storedResult(node, "successMessage", "成功");
         endpoint.failureCode = storedResult(node, "failureCode", "9999");
         endpoint.failureMessage = storedResult(node, "failureMessage", "失败");
+        endpoint.pathMode = storedMode(node);
+        endpoint.successHttpStatus = storedStatus(node);
         if (node.path("publishedSnapshot").isObject()) {
             endpoint.publishedSnapshot = readSnapshot(node.path("publishedSnapshot"));
         } else if (endpoint.published && endpoint.publishedStamp != null) {
@@ -1806,6 +2514,8 @@ public final class Platform implements AutoCloseable {
             pools.retainKeys(livePoolKeys);
             if (catalogSession != null) catalogSession.save(root);
             else Files.writeString(file, mapper.writeValueAsString(root));
+        } catch (RuleException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("无法保存目录", e);
         }
@@ -1820,8 +2530,12 @@ public final class Platform implements AutoCloseable {
         row.put("publishedStamp", endpoint.publishedStamp);
         row.put("publishedRevisionId", endpoint.publishedRevisionId);
         row.put("revisionId", endpoint.revisionId);
+        row.put("revisionNumber", endpoint.revisionNumber);
+        row.put("revisionSeq", endpoint.revisionSeq);
         row.put("testedAt", endpoint.testedAt);
         row.put("testedRevisionId", endpoint.testedRevisionId);
+        row.put("testedRevisionNumber", endpoint.testedRevisionNumber);
+        row.put("publishedRevisionNumber", endpoint.publishedRevisionNumber);
         row.put("frozenWorkflow",endpoint.frozenWorkflow);
         row.put("testedSourceVersion", endpoint.testedSourceVersion);
         row.put("rowVersion", endpoint.rowVersion);
@@ -1840,10 +2554,13 @@ public final class Platform implements AutoCloseable {
         Map<String, Object> row = snap.extensions == null ? new LinkedHashMap<>() : mapper.convertValue(snap.extensions, OBJECT_MAP);
         if (snap.frozenSource != null) row.put("frozenSource", snap.frozenSource);
         row.put("revisionId", snap.revisionId);
+        if (snap.revisionNumber != null) row.put("revisionNumber", snap.revisionNumber);
         row.put("mode",snap.mode); row.put("workflow",snap.workflow); row.put("responseMapping",snap.responseMapping); row.put("frozenWorkflow",snap.frozenWorkflow);
         row.put("stamp", snap.stamp);
         row.put("method", snap.method);
         row.put("path", snap.path);
+        row.put("pathMode", snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode);
+        row.put("successHttpStatus", snap.successHttpStatus == 0 ? 200 : snap.successHttpStatus);
         row.put("contentType", snap.contentType);
         row.put("datasourceId", snap.datasourceId);
         row.put("sql", snap.sql);
@@ -1886,12 +2603,18 @@ public final class Platform implements AutoCloseable {
                 node.path("responseEncoding").asString("legacy")
         );
         snapshot.mode=node.path("mode").asString("script"); snapshot.workflow=node.get("workflow"); snapshot.responseMapping=node.get("responseMapping"); snapshot.frozenWorkflow=node.get("frozenWorkflow");
+        snapshot.pathMode = storedMode(node);
+        snapshot.successHttpStatus = storedStatus(node);
+        snapshot.revisionNumber = validRevisionNumber(node.get("revisionNumber"));
         snapshot.extensions = ((ObjectNode)node).deepCopy();
         if (node.path("frozenSource").isObject()) snapshot.frozenSource = ((ObjectNode) node.path("frozenSource")).deepCopy();
         return snapshot;
     }
 
     public Map<String, Object> listCalls(String appId, String endpointId, int limit, int offset) { return catalogOperation(() -> listCallsLocal(appId, endpointId, limit, offset)); }
+    public Map<String, Object> listCallLogs(String appId, String endpointId, String outcome, String limit, String offset) {
+        return catalogOperation(() -> listCallLogsLocal(appId, endpointId, outcome, limit, offset));
+    }
     public List<Map<String, Object>> listApps() { return catalogOperation(() -> listAppsLocal()); }
     public Map<String, Object> getApp(String id) { return catalogOperation(() -> getAppLocal(id)); }
     public Map<String, Object> createApp(JsonNode body) { return catalogOperation(() -> createAppLocal(body)); }
@@ -1941,6 +2664,20 @@ public final class Platform implements AutoCloseable {
     public Map<String, Object> offline(String appId, String id) { return catalogOperation(() -> offlineLocal(appId, id)); }
     public Map<String, Object> rollback(String appId, String id, JsonNode body) { return catalogOperation(() -> rollbackLocal(appId, id, body)); }
     public List<Map<String, Object>> listRevisions(String appId, String id) { return catalogOperation(() -> listRevisionsLocal(appId, id)); }
+
+    /** 只读取已保留快照。当前草稿没有快照时返回 404，不为它临时构造可测试历史。 */
+    public Map<String, Object> getRevision(String appId, String endpointId, String revisionId) {
+        return catalogOperation(() -> getRevisionLocal(appId, endpointId, revisionId));
+    }
+
+    public Map<String, Object> testRevision(String appId, String endpointId, String revisionId, JsonNode body) {
+        return testRevision(appId, endpointId, revisionId, body, null);
+    }
+
+    /** 捕获快照后释放目录锁再执行。固定回滚，不写调用日志，也不回写草稿或发布证明。 */
+    public Map<String, Object> testRevision(String appId, String endpointId, String revisionId, JsonNode body, String requestId) {
+        return executionOperation(request -> request.testRevisionLocal(appId, endpointId, revisionId, body, requestId));
+    }
     private ArrayNode sqlAssets() {
         if(catalogExtras==null)catalogExtras=mapper.createObjectNode();
         if(!catalogExtras.path("sqlAssets").isArray())catalogExtras.putArray("sqlAssets");
@@ -1975,8 +2712,8 @@ public final class Platform implements AutoCloseable {
         Map<String,Object> result=new LinkedHashMap<>();if(query==null||query.isBlank())return result;
         for(String pair:query.split("&")){String[] kv=pair.split("=",2);String key=java.net.URLDecoder.decode(kv[0],StandardCharsets.UTF_8);if(result.containsKey(key))throw RuleException.bad("查询参数不可重复："+key);result.put(key,java.net.URLDecoder.decode(kv.length==2?kv[1]:"",StandardCharsets.UTF_8));}return result;
     }
-    private Map<String,Object> workflowTestResult(WorkflowEngine.Result r) {
-        Map<String,Object> out=new LinkedHashMap<>();out.put("committed",r.committed());out.put("rolledBack",r.rolledBack());out.put("transactionStatus",r.transactionStatus());out.put("outcome",r.ok()?"passed":"unknown".equals(r.transactionStatus())?"unknown":"failed");out.put("testedAt",now());out.put("limitExceeded",null);out.put("statements",List.of());out.put("outputFields",List.of());out.put("workflowSteps",r.steps());out.put("failedStep",r.failedStep());out.put("code",r.code());out.put("message",r.error());out.put("responsePreview",renderer.preview(r.ok()?200:"TIMEOUT".equals(r.code())?504:"unknown".equals(r.transactionStatus())?500:400,r.ok()?r.body():Map.of("message",r.error()==null?"执行失败":r.error())));return out;
+    private Map<String,Object> workflowTestResult(WorkflowEngine.Result r, int successStatus) {
+        Map<String,Object> out=new LinkedHashMap<>();out.put("committed",r.committed());out.put("rolledBack",r.rolledBack());out.put("transactionStatus",r.transactionStatus());out.put("outcome",r.ok()?"passed":"unknown".equals(r.transactionStatus())?"unknown":"failed");out.put("testedAt",now());out.put("limitExceeded",null);out.put("statements",List.of());out.put("outputFields",List.of());out.put("workflowSteps",r.steps());out.put("failedStep",r.failedStep());out.put("code",r.code());out.put("message",r.error());out.put("responsePreview",renderer.preview(r.ok()?successStatus:"TIMEOUT".equals(r.code())?504:"unknown".equals(r.transactionStatus())?500:400,r.ok()?r.body():Map.of("message",r.error()==null?"执行失败":r.error())));return out;
     }
     private static Map<String,Object> workflowContext(String requestId,String method,String path) {
         return Map.of("requestId",com.lingye.server.support.RequestIds.resolve(requestId),"method",method,"path",path,"serverTime",Instant.now().toString());
@@ -1986,11 +2723,12 @@ public final class Platform implements AutoCloseable {
         Endpoint temporary=endpointFrom(appId,id,merged,saved);Source source=sourceSnapshot(temporary.datasourceId);long version=source.configVersion;
         Map<String,Object> requestBody=payload(body.path("payload"));Map<String,Object> query=body.path("query").isObject()?payload(body.path("query")):"GET".equals(temporary.method)?requestBody:Map.of();
         long deadline=System.nanoTime()+temporary.timeoutSec*1_000_000_000L;
-        var result=workflowTestResult(WorkflowEngine.execute(temporary.frozenWorkflow,new WorkflowEngine.Request(requestBody,query,payload(body.path("headers")),workflowContext(requestId,temporary.method,"/api/open/"+requireApp(appId).code+temporary.path)),new ScriptExecutor.Limits(temporary.timeoutSec,temporary.maxReturnRows,temporary.maxAffectedRows),sessions.open(source,secrets,temporary.timeoutSec),false,temporary.responseEncoding,deadline));
+        String requestPath=EndpointRoutePolicy.requestPath(requireApp(appId).code,temporary.pathMode,temporary.path);
+        var result=workflowTestResult(WorkflowEngine.execute(temporary.frozenWorkflow,new WorkflowEngine.Request(requestBody,query,payload(body.path("headers")),workflowContext(requestId,temporary.method,requestPath)),new ScriptExecutor.Limits(temporary.timeoutSec,temporary.maxReturnRows,temporary.maxAffectedRows),sessions.open(source,secrets,temporary.timeoutSec),false,temporary.responseEncoding,deadline),temporary.successHttpStatus);
         return catalogOperation(()->{synchronized(this){Endpoint current=requireEndpoint(appId,id);
             boolean matches=Objects.equals(current.revisionId,saved.revisionId)&&configStamp(temporary).equals(configStamp(current))&&!body.path("draft").asBoolean(false)&&(!body.has("revisionId")||saved.revisionId.equals(body.path("revisionId").asString()))&&sources.stream().anyMatch(s->s.id.equals(temporary.datasourceId)&&s.configVersion==version&&"connected".equals(s.status));
-            result.put("draft",!matches);result.put("revisionId",saved.revisionId);result.put("testedRevisionId",matches?current.revisionId:null);
-            if(matches){current.testStatus=String.valueOf(result.get("outcome"));current.testedAt=String.valueOf(result.get("testedAt"));current.testedRevisionId=current.revisionId;current.testedStamp=current.revisionId;current.testedSourceVersion=version;
+            result.put("draft",!matches);result.put("revisionId",saved.revisionId);result.put("revisionNumber",saved.revisionNumber);result.put("testedRevisionId",matches?current.revisionId:null);result.put("testedRevisionNumber",matches?current.revisionNumber:null);
+            if(matches){current.testStatus=String.valueOf(result.get("outcome"));current.testedAt=String.valueOf(result.get("testedAt"));current.testedRevisionId=current.revisionId;current.testedRevisionNumber=current.revisionNumber;current.testedStamp=current.revisionId;current.testedSourceVersion=version;
                 Map<String,Object> summary=new LinkedHashMap<>(result);summary.remove("responsePreview");summary.remove("workflowSteps");current.lastTest=mapper.writeValueAsString(summary);save();}
             return result;
         }});
@@ -2004,6 +2742,29 @@ public final class Platform implements AutoCloseable {
     public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress, String queryString) { return executionOperation(request -> request.openInvokeLocal(httpMethod, appCodeAndPath, body, clientAddress, queryString)); }
     public Object openFailure(String appCodeAndPath, String reason) { return catalogOperation(() -> openFailureLocal(appCodeAndPath, reason)); }
     public Object openFailure(String appCodeAndPath, String reason, String errorId) { return catalogOperation(() -> openFailureLocal(appCodeAndPath, reason, errorId)); }
+    public InvocationResponse openHttp(String method, String rawPath, String rawBody, String query, Map<String, Object> headers, String address, String requestId) {
+        return executionOperation(p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId));
+    }
+    public InvocationResponse openPrepared(String method, String rawPath, JsonNode body, String query, Map<String, Object> headers, String address, String requestId) {
+        return executionOperation(p -> {
+            try {
+                return p.dispatch(method, rawPath, body == null ? p.mapper.createObjectNode() : body, null, address, query, headers, requestId);
+            } catch (RuleException e) {
+                RuleException err = e.errorId == null ? e.withErrorId() : e;
+                Object shell = err.responseShell != null ? err.responseShell : p.failureShell(null, err);
+                return new InvocationResponse(err.status, shell);
+            }
+        });
+    }
+    public boolean hasPublishedRoute(String method, String rawPath) {
+        try { return Boolean.TRUE.equals(catalogOperation(() -> publishedHit(method, rawPath))); }
+        catch (RuleException error) { throw error; }
+        catch (RuntimeException error) {
+            RuleException mapped = classifyUnexpected(error);
+            logError(mapped.errorId, error);
+            throw mapped;
+        }
+    }
 
     public static final class App {
         public final String id; public String name; public String code; public final String createdAt; public String updatedAt;
@@ -2045,12 +2806,56 @@ public final class Platform implements AutoCloseable {
     }
     private record Draft(String name, String dbType, String host, int port, String database, String schema, String username, String password, String options) {}
     private record Proof(String fingerprint, Instant at) {}
+    /** 只在 Java 传输层使用，禁止写进业务响应。 */
+    public record InvocationResponse(int status, Object body) {}
+    private static final class CallHit {
+        boolean recordable;
+        String appId;
+        String appCode;
+        String appName;
+        String endpointId;
+        String endpointName;
+        String method;
+        String path;
+        String revisionId;
+        Long revisionNumber;
+        App app; Endpoint endpoint; PublishedSnapshot snap; String requestPath;
+    }
+    private static final class PublishedMemory {
+        final boolean published;
+        final String publishedAt, publishedStamp, publishedRevisionId, updatedAt;
+        final Long publishedRevisionNumber;
+        final PublishedSnapshot publishedSnapshot;
+        final List<PublishedSnapshot> revisionHistory;
+        private PublishedMemory(Endpoint endpoint) {
+            published = endpoint.published;
+            publishedAt = endpoint.publishedAt;
+            publishedStamp = endpoint.publishedStamp;
+            publishedRevisionId = endpoint.publishedRevisionId;
+            publishedRevisionNumber = endpoint.publishedRevisionNumber;
+            publishedSnapshot = endpoint.publishedSnapshot;
+            updatedAt = endpoint.updatedAt;
+            revisionHistory = copyHistory(endpoint.revisionHistory);
+        }
+        static PublishedMemory capture(Endpoint endpoint) { return new PublishedMemory(endpoint); }
+        void restore(Endpoint endpoint) {
+            endpoint.published = published;
+            endpoint.publishedAt = publishedAt;
+            endpoint.publishedStamp = publishedStamp;
+            endpoint.publishedRevisionId = publishedRevisionId;
+            endpoint.publishedRevisionNumber = publishedRevisionNumber;
+            endpoint.publishedSnapshot = publishedSnapshot;
+            endpoint.updatedAt = updatedAt;
+            endpoint.revisionHistory = copyHistory(revisionHistory);
+        }
+    }
 
     public static final class Endpoint {
+        public ArrayNode selectedTables = new ObjectMapper().createArrayNode();
         public ObjectNode testInput;
         public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
         private ObjectNode extensions;
-        public final String id; public final String appId; public String name; public String path; public String method; public String contentType; public String datasourceId; public String jsonExample; public List<Param> params; public String sql; public int timeoutSec; public int maxReturnRows; public int maxAffectedRows; public String testStatus = "untested"; public String testedStamp; public String testedAt; public Long testedSourceVersion; public String testedRevisionId; public String revisionId; public List<String> outputFields = List.of(); public String lastTest; public boolean published; public String publishedAt; public String publishedStamp; public String publishedRevisionId; public PublishedSnapshot publishedSnapshot; public String responseEncoding = "legacy"; public String responseShape = "rows"; public String responseTemplate = ""; public String successCode = "0000"; public String successMessage = "成功"; public String failureCode = "9999"; public String failureMessage = "失败"; public String createdAt; public String updatedAt; public long rowVersion = 1L; public List<PublishedSnapshot> revisionHistory = new ArrayList<>();
+        public final String id; public final String appId; public String name; public String path; public String pathMode = EndpointRoutePolicy.PREFIXED; public int successHttpStatus = 200; public String method; public String contentType; public String datasourceId; public String jsonExample; public List<Param> params; public String sql; public int timeoutSec; public int maxReturnRows; public int maxAffectedRows; public String testStatus = "untested"; public String testedStamp; public String testedAt; public Long testedSourceVersion; public String testedRevisionId; public Long testedRevisionNumber; public String revisionId; public Long revisionNumber; public long revisionSeq; public List<String> outputFields = List.of(); public String lastTest; public boolean published; public String publishedAt; public String publishedStamp; public String publishedRevisionId; public Long publishedRevisionNumber; public PublishedSnapshot publishedSnapshot; public String responseEncoding = "legacy"; public String responseShape = "rows"; public String responseTemplate = ""; public String successCode = "0000"; public String successMessage = "成功"; public String failureCode = "9999"; public String failureMessage = "失败"; public String createdAt; public String updatedAt; public long rowVersion = 1L; public List<PublishedSnapshot> revisionHistory = new ArrayList<>();
         Endpoint(String id, String appId, String name, String path, String method, String contentType, String datasourceId, String jsonExample, List<Param> params, String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, String createdAt) { this.id = id; this.appId = appId; this.name = name; this.path = path; this.method = method; this.contentType = contentType; this.datasourceId = datasourceId; this.jsonExample = jsonExample; this.params = params; this.sql = sql; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.createdAt = createdAt; this.updatedAt = createdAt; this.revisionId = java.util.UUID.randomUUID().toString(); this.rowVersion = 1L; this.revisionHistory = new ArrayList<>(); }
     }
 
@@ -2059,9 +2864,128 @@ public final class Platform implements AutoCloseable {
         public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
         private ObjectNode frozenSource;
         private ObjectNode extensions;
+        public Long revisionNumber;
+        public String pathMode = EndpointRoutePolicy.PREFIXED;
+        public int successHttpStatus = 200;
         public final String revisionId; public final String stamp; public final String method; public final String path; public final String contentType; public final String datasourceId; public final String sql; public final List<Param> params; public final int timeoutSec; public final int maxReturnRows; public final int maxAffectedRows; public final String responseEncoding; public final String responseShape; public final String responseTemplate; public final String successCode; public final String successMessage; public final String failureCode; public final String failureMessage; public final String jsonExample;
         public PublishedSnapshot(String revisionId, String stamp, String method, String path, String contentType, String datasourceId, String sql, List<Param> params, int timeoutSec, int maxReturnRows, int maxAffectedRows, String responseShape, String responseTemplate, String successCode, String successMessage, String failureCode, String failureMessage, String jsonExample, String responseEncoding) {
             this.revisionId = revisionId; this.stamp = stamp; this.method = method; this.path = path; this.contentType = contentType; this.datasourceId = datasourceId; this.sql = sql; this.params = params; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.responseShape = responseShape; this.responseTemplate = responseTemplate; this.successCode = successCode; this.successMessage = successMessage; this.failureCode = failureCode; this.failureMessage = failureMessage; this.jsonExample = jsonExample; this.responseEncoding = responseEncoding;
+        }
+    }
+
+    private record TrialRequest(Map<String, Object> payload, Map<String, Object> headers, Map<String, Object> query) {}
+
+    /** 试运行开始前复制的快照。执行期间草稿、发布和路由可以变化，这份副本不变。 */
+    private static final class RevisionTrial {
+        final String revisionId;
+        final Long revisionNumber;
+        final boolean published;
+        final boolean currentDraft;
+        final String mode;
+        final String method;
+        final String path;
+        final String pathMode;
+        final int successHttpStatus;
+        final String requestPath;
+        final String contentType;
+        final String datasourceId;
+        final String datasourceName;
+        final String jsonExample;
+        final List<Param> params;
+        final String responseEncoding;
+        final String responseShape;
+        final String responseTemplate;
+        final String successCode;
+        final String successMessage;
+        final String failureCode;
+        final String failureMessage;
+        final String createdAt;
+        final String publishedAt;
+        final String sql;
+        final int timeoutSec;
+        final int maxReturnRows;
+        final int maxAffectedRows;
+        final JsonNode plan;
+        final String planProblem;
+        final Source source;
+        final String sourceProblem;
+        final ResponseRenderer.Config response;
+
+        RevisionTrial(String revisionId, Long revisionNumber, boolean published, boolean currentDraft, String mode, String method, String path,
+                      String pathMode, int successHttpStatus, String requestPath, String contentType, String datasourceId, String datasourceName,
+                      String jsonExample, List<Param> params, String responseEncoding, String responseShape, String responseTemplate,
+                      String successCode, String successMessage, String failureCode, String failureMessage, String createdAt, String publishedAt,
+                      String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, JsonNode plan, String planProblem, Source source, String sourceProblem) {
+            this.revisionId = revisionId;
+            this.revisionNumber = revisionNumber;
+            this.published = published;
+            this.currentDraft = currentDraft;
+            this.mode = mode;
+            this.method = method;
+            this.path = path;
+            this.pathMode = pathMode;
+            this.successHttpStatus = successHttpStatus;
+            this.requestPath = requestPath;
+            this.contentType = contentType;
+            this.datasourceId = datasourceId;
+            this.datasourceName = datasourceName;
+            this.jsonExample = jsonExample;
+            this.params = params;
+            this.responseEncoding = responseEncoding;
+            this.responseShape = responseShape;
+            this.responseTemplate = responseTemplate;
+            this.successCode = successCode;
+            this.successMessage = successMessage;
+            this.failureCode = failureCode;
+            this.failureMessage = failureMessage;
+            this.createdAt = createdAt;
+            this.publishedAt = publishedAt;
+            this.sql = sql;
+            this.timeoutSec = timeoutSec;
+            this.maxReturnRows = maxReturnRows;
+            this.maxAffectedRows = maxAffectedRows;
+            this.plan = plan;
+            this.planProblem = planProblem;
+            this.source = source;
+            this.sourceProblem = sourceProblem;
+            String shape = responseShape == null || responseShape.isBlank() ? "rows" : responseShape;
+            String encoding = responseEncoding == null || responseEncoding.isBlank() ? "legacy" : responseEncoding;
+            this.response = new ResponseRenderer.Config(shape, responseTemplate == null ? "" : responseTemplate, successCode, successMessage, failureCode, failureMessage, encoding);
+        }
+    }
+
+    /** 观察试运行事务有没有真正回滚。commit 被拒绝，避免内部测试留下业务写入。 */
+    private static final class RollbackProbe implements SqlSession {
+        private final SqlSession delegate;
+        private boolean closed;
+        boolean attempted;
+        boolean ok = true;
+
+        RollbackProbe(SqlSession delegate) { this.delegate = delegate; }
+
+        public void setResponseEncoding(String encoding) { delegate.setResponseEncoding(encoding); }
+        public void begin(int timeoutSeconds) { delegate.begin(timeoutSeconds); }
+        public SqlSession.QueryResult execute(String sql, List<Object> params, int timeoutSeconds, int maxRows) { return delegate.execute(sql, params, timeoutSeconds, maxRows); }
+        public void commit() {
+            attempted = true;
+            ok = false;
+            try { delegate.rollback(); } catch (RuntimeException ignored) {}
+            throw new com.lingye.server.sql.SqlFault(com.lingye.server.sql.SqlFault.Kind.COMMIT_UNCONFIRMED, "版本试运行不能提交");
+        }
+        public boolean rollback() {
+            attempted = true;
+            try {
+                ok = delegate.rollback();
+            } catch (RuntimeException error) {
+                ok = false;
+                throw error;
+            }
+            return ok;
+        }
+        public void close() {
+            if (closed) return;
+            closed = true;
+            delegate.close();
         }
     }
 }

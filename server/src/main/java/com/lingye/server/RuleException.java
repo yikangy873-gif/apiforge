@@ -14,6 +14,8 @@ public final class RuleException extends RuntimeException {
     /** 契约错误码，如 VERSION_CONFLICT；可空，由 resolvedCode() 推导。 */
     public final String code;
     public final Map<String, Object> details = new LinkedHashMap<>();
+    /** 正式调用已按发布快照渲染的错误外壳。不进入 details，也不写入业务成功响应。 */
+    public Object responseShell;
 
     public RuleException(int status, String message, String field, String limit, String outcome) {
         this(status, message, field, limit, outcome, null, null);
@@ -91,6 +93,7 @@ public final class RuleException extends RuntimeException {
         if (errorId != null) return this;
         RuleException copy = new RuleException(status, getMessage(), field, limit, outcome, newErrorId(), code);
         copy.details.putAll(details);
+        copy.responseShell = responseShell;
         return copy;
     }
 

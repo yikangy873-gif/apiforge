@@ -1,0 +1,197 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "A08 real browser save sends and persists custom path and201",
+      "status": "passed",
+      "detail": {
+        "sent": {
+          "path": "/acceptance/browser/recheck",
+          "pathMode": "custom",
+          "successHttpStatus": 201
+        },
+        "revisionId": "9902e512-23a2-400c-acd6-b3d15bd60dde"
+      }
+    },
+    {
+      "name": "A08 refresh preserves mode path and status",
+      "status": "passed"
+    },
+    {
+      "name": "A07 browser refuses 204 before network mutation",
+      "status": "passed"
+    },
+    {
+      "name": "A07 browser refuses 205 before network mutation",
+      "status": "passed"
+    },
+    {
+      "name": "A15 browser test management200 previews interface201 with body",
+      "status": "passed",
+      "detail": {
+        "status": 201,
+        "body": {
+          "rows": [
+            {
+              "n": 1
+            }
+          ]
+        },
+        "omitted": false
+      }
+    },
+    {
+      "name": "A05/A19 browser publishes exact full URL without fixed prefix",
+      "status": "passed"
+    },
+    {
+      "name": "A05/A20 browser same-origin custom path returns real201 and intactJSON",
+      "status": "passed",
+      "detail": {
+        "path": "/acceptance/browser/recheck",
+        "status": 201,
+        "body": {
+          "rows": [
+            {
+              "n": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "A19 published docs show actual full path and status",
+      "status": "passed"
+    },
+    {
+      "name": "A19 proxy forwards literal custom route /acceptance/result.json",
+      "status": "passed"
+    },
+    {
+      "name": "A19 proxy forwards literal custom route /__report/query",
+      "status": "passed"
+    },
+    {
+      "name": "A19 proxy forwards literal custom route /apps-extra/query",
+      "status": "passed"
+    },
+    {
+      "name": "A20 UI displays HTTP202 success and full JSON",
+      "status": "passed"
+    },
+    {
+      "name": "A20 UI displays HTTP207 success and full JSON",
+      "status": "passed"
+    },
+    {
+      "name": "A20 UI displays HTTP299 success and full JSON",
+      "status": "passed"
+    },
+    {
+      "name": "A19 SPA refresh Vite modules HMR connection and management API remain accessible",
+      "status": "passed",
+      "detail": [
+        {
+          "connected": true,
+          "path": "/"
+        },
+        {
+          "connected": true,
+          "path": "/"
+        },
+        {
+          "connected": true,
+          "path": "/"
+        },
+        {
+          "connected": true,
+          "path": "/"
+        },
+        {
+          "connected": true,
+          "path": "/"
+        },
+        {
+          "connected": true,
+          "path": "/"
+        },
+        {
+          "connected": true,
+          "path": "/"
+        }
+      ]
+    },
+    {
+      "name": "A20 browser runtime has no page errors",
+      "status": "passed"
+    }
+  ],
+  "errors": [],
+  "mutations": [
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/17350483-dc93-473b-9eab-ebd8b7c67d0e",
+      "body": "{\"mode\":\"script\",\"workflow\":{},\"responseMapping\":null,\"name\":\"browser_recheck\",\"path\":\"/acceptance/browser/recheck\",\"method\":\"POST\",\"pathMode\":\"custom\",\"successHttpStatus\":201,\"datasourceId\":\"1f21eb23-1175-458f-9312-44ea14c22fe5\",\"jsonExample\":\"\",\"params\":[],\"sql\":\"SELECT 1 AS n\",\"timeoutSec\":5,\"maxReturnRows\":1000,\"maxAffectedRows\":1,\"responseEncoding\":\"legacy\",\"responseShape\":\"rows\",\"responseTemplate\":\"\",\"successCode\":\"0000\",\"successMessage\":\"成功\",\"failureCode\":\"9999\",\"failureMessage\":\"失败\",\"testInput\":{\"payload\":{},\"headers\":{},\"query\":{}},\"rowVersion\":1}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/17350483-dc93-473b-9eab-ebd8b7c67d0e/test",
+      "body": "{\"mode\":\"script\",\"workflow\":{},\"responseMapping\":null,\"method\":\"POST\",\"datasourceId\":\"1f21eb23-1175-458f-9312-44ea14c22fe5\",\"sql\":\"SELECT 1 AS n\",\"params\":[],\"payload\":{},\"timeoutSec\":5,\"maxReturnRows\":1000,\"maxAffectedRows\":1,\"responseEncoding\":\"legacy\",\"responseShape\":\"rows\",\"responseTemplate\":\"\",\"successCode\":\"0000\",\"successMessage\":\"成功\",\"failureCode\":\"9999\",\"failureMessage\":\"失败\",\"pathMode\":\"custom\",\"path\":\"/acceptance/browser/recheck\",\"successHttpStatus\":201,\"draft\":false,\"revisionId\":\"9902e512-23a2-400c-acd6-b3d15bd60dde\"}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/17350483-dc93-473b-9eab-ebd8b7c67d0e/publish",
+      "body": "{\"expectedRevisionId\":\"9902e512-23a2-400c-acd6-b3d15bd60dde\"}"
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/browser/recheck",
+      "body": "{}"
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/browser/recheck",
+      "body": "{}"
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/browser/recheck",
+      "body": "{}"
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/browser/recheck",
+      "body": "{}"
+    }
+  ],
+  "hmr": [
+    {
+      "connected": true,
+      "path": "/"
+    },
+    {
+      "connected": true,
+      "path": "/"
+    },
+    {
+      "connected": true,
+      "path": "/"
+    },
+    {
+      "connected": true,
+      "path": "/"
+    },
+    {
+      "connected": true,
+      "path": "/"
+    },
+    {
+      "connected": true,
+      "path": "/"
+    },
+    {
+      "connected": true,
+      "path": "/"
+    }
+  ]
+}

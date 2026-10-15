@@ -39,7 +39,7 @@ class PostgresCatalogTest {
                     latch.countDown();int winners=0;for(var task:tasks)if(task.get())winners++;assertEquals(1,winners);
                 }
                 assertEquals(2L,((Number)b.getEndpoint(app,ep).get("rowVersion")).longValue());
-                try(var c=pg.connection();var q=c.prepareStatement("UPDATE ly_endpoint_revision SET sql_text='SELECT 3 AS n' WHERE id=(SELECT revision_id FROM ly_endpoint_draft WHERE endpoint_id=?)")){q.setObject(1,java.util.UUID.fromString(ep));q.executeUpdate();}
+                try(var c=pg.connection();var q=c.prepareStatement("UPDATE ly_endpoint_draft_state SET sql_text='SELECT 3 AS n' WHERE endpoint_id=?")){q.setObject(1,java.util.UUID.fromString(ep));q.executeUpdate();}
                 assertEquals("SELECT 3 AS n",a.getEndpoint(app,ep).get("sql"));
             }
         }

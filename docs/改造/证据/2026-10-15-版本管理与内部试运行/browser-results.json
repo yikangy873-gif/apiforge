@@ -1,0 +1,18 @@
+{
+  "status": "passed",
+  "checks": [
+    "only retained snapshots, no SQL preview or formal invocation control",
+    "real HTTP version result shown; historical test cannot unlock publish",
+    "version switch cancels old UI result and clears busy",
+    "single confirmation restore creates untested draft; live version unchanged",
+    "late version detail cannot overwrite new selection",
+    "late trial response cannot overwrite another route",
+    "GET example binds query and runs successfully",
+    "invalid header value rejected locally",
+    "404 displayed honestly with no formal/workbench/rollback fallback",
+    "unknown transaction and zero-ms result displayed without treating as success",
+    "list load error shown and explicit retry recovers"
+  ],
+  "failures": [],
+  "pageErrors": []
+}

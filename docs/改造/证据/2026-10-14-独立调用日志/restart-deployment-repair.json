@@ -1,0 +1,6 @@
+{
+  "firstAttempt": "staging rename rejected because source root directory was made read-only before rename on macOS",
+  "servicesChangedOnFirstAttempt": false,
+  "repair": "rename task-owned staging before making release root read-only",
+  "failedStagingValidatedAndRemoved": true
+}

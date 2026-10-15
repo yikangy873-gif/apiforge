@@ -107,11 +107,31 @@ public class AdminCompatController {
         return platform.listRevisions(appId, id);
     }
 
+    @GetMapping("/api/apps/{appId}/endpoints/{id}/revisions/{revisionId}")
+    public Map<String, Object> getRevision(@PathVariable String appId, @PathVariable String id, @PathVariable String revisionId) {
+        return platform.getRevision(appId, id, revisionId);
+    }
+
+    @PostMapping("/api/apps/{appId}/endpoints/{id}/revisions/{revisionId}/test")
+    public Map<String, Object> testRevision(@PathVariable String appId, @PathVariable String id, @PathVariable String revisionId,
+                                            @RequestBody(required = false) JsonNode body, jakarta.servlet.http.HttpServletRequest request) {
+        return platform.testRevision(appId, id, revisionId, body, com.lingye.server.bootstrap.web.RequestIdFilter.current(request));
+    }
+
     @GetMapping("/api/apps/{appId}/endpoints/{id}/calls")
     public Map<String, Object> calls(@PathVariable String appId, @PathVariable String id,
                                     @RequestParam(defaultValue = "50") int limit,
                                     @RequestParam(defaultValue = "0") int offset) {
         return platform.listCalls(appId, id, limit, offset);
+    }
+
+    @GetMapping("/api/admin/call-logs")
+    public Map<String, Object> callLogs(@RequestParam(required = false) String appId,
+                                        @RequestParam(required = false) String endpointId,
+                                        @RequestParam(required = false) String outcome,
+                                        @RequestParam(required = false) String limit,
+                                        @RequestParam(required = false) String offset) {
+        return platform.listCallLogs(appId, endpointId, outcome, limit, offset);
     }
 
     @GetMapping("/api/datasources")

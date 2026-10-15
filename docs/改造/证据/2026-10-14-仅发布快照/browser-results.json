@@ -1,0 +1,10 @@
+{
+  "status": "passed",
+  "checks": [
+    "publish-only-description",
+    "authoritative-history-count",
+    "draft-cannot-rollback",
+    "rollback-navigation-stale-response"
+  ],
+  "pageErrors": []
+}

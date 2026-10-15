@@ -1,0 +1,496 @@
+{
+  "status": "passed",
+  "classes": 39,
+  "totals": {
+    "tests": 133,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "reports": [
+    {
+      "class": "com.lingye.server.store.PostgresCatalogTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "simultaneousSameVersionUpdatesHaveOneWinnerAndRelationalDraftIsAuthoritative",
+        "twoPlatformsShareCommittedCatalogWithoutFileCopies",
+        "businessTestReleasesMetadataLockAndRejectsProofForConcurrentEdit"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.CustomRouteReviewRegressionTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "sqlRunsOutsideTheMetadataLockAndKeepsTheCapturedAppIdentity(Path)",
+        "routeCaptureWaitsForTheMetadataCommit(Path)",
+        "workflowAcquisitionFailureUsesTheCapturedShellAndCallLog(Path)",
+        "oversizedBodyIsRejectedAfterCapturingThePublishedContract(Path)",
+        "oldPrefixedPathsMatchExactlyWithoutAllowingEncodedAliases(Path)",
+        "unavailableCatalogIsNotReportedAsAnAbsentPublishedRoute(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.sql.PreCommitResponseTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "responseFailureRollsBackBeforeFormalCommit"
+      ]
+    },
+    {
+      "class": "com.lingye.server.api.HttpApiTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "httpKeepsFieldsOnFailureAndHidesPassword(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.sql.ParameterPolicyTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "directParameterCastsCannotHideMismatchInParenthesesOrQuotedTypes",
+        "redundantParenthesesAndBuiltinQualifiedTypesRemainSupported"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.GetTransportContractTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "queryDecodedExactlyOnceAndExplicitNullTestRejected(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.sql.UnknownTransactionTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "testModeRollbackFailsYieldsUnknown",
+        "formalCommitUnconfirmedYieldsUnknown"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.NestedRequestPathTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "httpSaveAndFormalCallUsePayloadOnlyForTest(Path)",
+        "absentBlankAndNullPathsDoNotCreateRevision(Path)",
+        "publishedNestedCallStaysStableAcrossDraftReloadAndRestart(Path)",
+        "publishedLegacyRecordKeepsQualificationAndFlatCall(Path)",
+        "postgresMetaKeepsPublishedPathAcrossReopenSecondInstanceAndRollback(Path)",
+        "definitionRejectsBadPathsGetAndWorkflow(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.CustomRouteConfigurationTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "routeChangeBumpsRevisionWhileExplicitDefaultsDoNot(Path)",
+        "defaultsCustomRoundTripAndAcceptedStatuses(Path)",
+        "rejectsModeStatusAndReservedOrIllegalPaths(Path)",
+        "workflowRouteChangeClearsProofAndDefaultStampStillPublishes(Path)",
+        "legacyProofSurvivesMissingRouteFieldsAndHistoryRestoresThem(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.sqlasset.SqlAssetLibraryTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "duplicateCodeAndUnsafeSqlAreRejected",
+        "revisionsAreImmutableAndScopedToApplication"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.ContractFlowTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "pageContractCoversSourcesEndpointsPublishAndScriptRules(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.ParameterContractTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "invalidDefaultAndContradictoryDefinitionsFailBeforeSave(Path)",
+        "saveValidatesAsciiNamesAndMissingSqlDeclarations(Path)",
+        "defaultsPersistAndOnlyApplyToMissingKeys(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.RevisionNumberTest",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "historyTrimContinuesIncrementingAndClientCreateForgeIsIgnored(Path)",
+        "createSaveTestPublishRollbackAssignsStableNumbers(Path)",
+        "fileReopenKeepsNumbersAndOldCatalogBackfillIsStable(Path)",
+        "existingNumbersAreKeptGapsFilledAndDraftGetsMaxPlusOne(Path)",
+        "repeatSaveTestInputPublishOfflineAndReadDoNotAllocate(Path)",
+        "twoEndpointsNumberIndependentlyAndWorkflowFollowsSameRules(Path)",
+        "postgresTwoInstancesHttpConflictRollbackAndPublish(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.CrudPgTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "httpCrudSeparatesTestRollbackFromPublishedCommitsAndRollsBackDeleteLimit(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.TestInputPersistenceTest",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "omittedChildrenNormalizeAndExplicitEmptyPayloadStaysEmpty",
+        "malformedInputReturns400AndDoesNotChangeStoredInput",
+        "httpCreateUpdateAndGetRoundTripTypedInput",
+        "fileCatalogReopenRestoresInputAndExplicitClear",
+        "oldClientsPreserveInputNullClearsAndStaleVersionCannotOverwrite",
+        "postgresReopenAndSecondInstanceReadPersistedInput",
+        "inputOnlySaveKeepsProofRevisionAndPublishedContractOutOfTestMetadata"
+      ]
+    },
+    {
+      "class": "com.lingye.server.sql.ScriptExecutorTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "withSampleBindsRequestValuesNotExamplesAndRunsOnce",
+        "testDoesNotCommitAndFormalDoes",
+        "oneFailureRollsBackAndDoesNotRunTheRest",
+        "limitsNameTheRuleAndUnknownDoesNotRetry"
+      ]
+    },
+    {
+      "class": "com.lingye.server.sql.SqlAnalysisTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "nestedCommentsCannotIntroduceParametersOrStatements",
+        "doesNotInventUnaliasedExpressionLabels",
+        "writingCteWithOuterWriteCannotUseOuterCount"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.WorkflowIntegrationTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "frozenAssetsSurviveChangesAndRestart(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.datasource.PgLocalTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "livePostgres16IsNotTreatedAs12AndWithSampleRuns(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.store.StageAMigrationTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "legacyMissingDefaultsMigrateAcrossDraftPublishedAndHistory",
+        "migrationActuallyValidatesDryRunAndPreservesPublishedDraftAndHistory",
+        "jdbcSessionDoesNotLeakSearchPathAfterTransaction"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.PublishRevisionGuardTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "successReceiptContainsPublishedSnapshotAndKeepsTestGate(Path)",
+        "rejectsMissingMalformedAndStaleRevisionWithoutChangingOnline(Path)",
+        "postgresSecondInstanceCannotPublishAnotherEditorsTestedRevision(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.OptimisticLockAndRollbackTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "rowVersionConflictReturns409(Path)",
+        "historicalRevisionRollbackBecomesNewDraft(Path)",
+        "dualPublishSameRevisionIdempotent(Path)",
+        "concurrentPutWithSameRowVersionOneWinsOneConflicts(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.WorkflowContextBudgetTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "testAndHttpInvocationExposeContextWithSameResponseRequestId(Path)",
+        "postQueryBindingsUseTheirDeclaredTypes(Path)",
+        "connectionAcquisitionConsumesTheSameDeadline(Path)",
+        "formalErrorsPreserveBusinessCodeAndTimeoutStatus(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.sql.SqlTextTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "parameterInsideStringOrCommentIsNotBound",
+        "semicolonInsideStringCommentAndDollarQuoteDoesNotSplit",
+        "castAfterNamedParameterIsNotAnotherParameter",
+        "withSampleIsOneStatementAndKeepsCast"
+      ]
+    },
+    {
+      "class": "com.lingye.server.api.BackendFlowTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "dataSourceRoundTripDoesNotLeakPasswordOrSkipRetest(Path)",
+        "deleteNamesReferencesAndBlankApiTracksTestPublish(Path)",
+        "rejectsBadJsonTypesGetWritesAndNestedValues(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.ContractOptimizeTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "shapeTemplateErrorsCallsAndSummary(Path)",
+        "getQueryBindingAndRequestIdHeader(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.ProofIsolationTest",
+      "tests": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "staticFailurePreviewUsesConfiguredShell(Path)",
+        "publishedParameterProjectionDoesNotExposeMutableSnapshotValues(Path)",
+        "lateTestCannotQualifyDifferentRevision(Path)",
+        "datasourceChangeInvalidatesTestEvenWhenConnectionRetested(Path)",
+        "legacyEffectiveCodesMigrateOnceWithoutChangingHistory(Path)",
+        "legacyPublishedCatalogWithoutSnapshotKeepsServing(Path)",
+        "rollbackDuringTestCannotQualifyNewEquivalentRevision(Path)",
+        "responseChangesNeedFreshProofAndKeepPublishedSnapshot(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.sql.ScriptPolicyTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "rejectsDdlTransactionGroovyMissingWhereStarAndBareInsert",
+        "withSampleIsReadOnlyWithOneOutputColumn",
+        "stringGroovyWordIsDataNotAScript",
+        "setOperationsKeepFirstColumnNames"
+      ]
+    },
+    {
+      "class": "com.lingye.server.engine.ParamBinderTest",
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "queryUrlDecoded",
+        "queryBindsStringAndInteger",
+        "blankPathMatchesHistoricalFingerprintAndIllegalPathsFail",
+        "stringMustBeString",
+        "leafTypeIsCheckedAndFalseZeroEmptyStayPresent",
+        "ownKeysOnlyAndSharedOrOverlappingPaths",
+        "brokenParentIsStructureErrorEvenWhenOptional",
+        "explicitNullDoesNotUseDefaultButMissingDoes",
+        "unsetPathStillReadsTopLevelNameAndIgnoresSourceKey",
+        "bindsOk",
+        "queryMissingRequired",
+        "requiredNullRejectedSameForTestAndFormal",
+        "queryBadInteger",
+        "configuredPathReadsNestedValueWithoutTopLevelFallback"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.CustomRoutePostgresTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "fileAndPostgresConflictsStayCallable(Path)",
+        "v3RowsKeepIdentityAndReject204(Path)",
+        "persistedRouteKeysFollowAppCodeAndRejectContradictoryRows(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.ProofConcurrencyTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "sourceSnapshotRemainsStableWhileAnotherThreadSaves(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.ContractPgTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "httpTestRunsSectionEightWithAndDoesNotCommit(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.ComplexSqlPgTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "verifiedDialectMatrixAndWriteCteGuard(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.sql.AffectedRowsGuardTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "plainDmlUsesJdbcCountAndBlocksOverLimit",
+        "writeCteIsUnreliableAndFormalMustNotCommit",
+        "returningUsesResultRowsWhenJdbcCountMissing",
+        "neverInferAffectedFromRowsSizeForUnreliable"
+      ]
+    },
+    {
+      "class": "com.lingye.server.workflow.WorkflowEngineTest",
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "skippedOutputUsesExplicitDefault",
+        "nestedBindingAndStepResultsAreTypedAndCommittedOnce",
+        "assertionAfterWriteRollsBackWholeCall",
+        "skippedOutputRequiresExplicitDefault",
+        "responseMappingFailureBeforeCommitRollsBack",
+        "testsNeverCommitAndSkippedStepsAreVisible",
+        "getQueryCoercesDeclaredTypeAndHeadersStayAllowlisted",
+        "oneOutputRejectsMultipleRows",
+        "optionalSqlBindingCannotSilentlyConsumeSkippedOutputWithoutDefault",
+        "rejectsForwardReferenceDuplicateNamesAndDifferentDatasourceBeforeExecution",
+        "missingAndExplicitNullRemainDifferent",
+        "cumulativeWritesExceedingLimitAreRolledBack",
+        "freezesReferencedSqlAndEnforcesGetReadOnly"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.CustomRouteHttpTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "bothEntriesReturnConfiguredJsonAndKeepRealErrors(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.StructuredParamPgTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "arraysJsonAndEncodingRemainTypedAndVersioned(Path)"
+      ]
+    },
+    {
+      "class": "com.lingye.server.store.BusinessPoolLifecycleTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "retiringPoolDrainsExistingBorrowerAndReleasesConnection"
+      ]
+    },
+    {
+      "class": "com.lingye.server.contract.SqlAnalyzeContractTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "cases": [
+        "analyzeIsReadOnlyAndDoesNotNeedDatasource(Path)"
+      ]
+    }
+  ]
+}

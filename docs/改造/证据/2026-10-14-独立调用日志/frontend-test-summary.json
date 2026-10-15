@@ -1,0 +1,113 @@
+{
+  "exitCode": 0,
+  "success": true,
+  "testFiles": 20,
+  "tests": 287,
+  "passed": 287,
+  "failed": 0,
+  "skipped": 0,
+  "buildExitCode": 0,
+  "buildCommand": "npm --prefix frontend run build",
+  "files": [
+    {
+      "file": "frontend/src/callLogsState.test.ts",
+      "status": "passed",
+      "assertions": 15
+    },
+    {
+      "file": "frontend/src/editorText.test.ts",
+      "status": "passed",
+      "assertions": 19
+    },
+    {
+      "file": "frontend/src/endpointRoute.test.ts",
+      "status": "passed",
+      "assertions": 16
+    },
+    {
+      "file": "frontend/src/flowConfig.test.ts",
+      "status": "passed",
+      "assertions": 6
+    },
+    {
+      "file": "frontend/src/nestedRequestPath.test.ts",
+      "status": "passed",
+      "assertions": 17
+    },
+    {
+      "file": "frontend/src/parameterDrafts.test.ts",
+      "status": "passed",
+      "assertions": 1
+    },
+    {
+      "file": "frontend/src/publishedContract.test.ts",
+      "status": "passed",
+      "assertions": 12
+    },
+    {
+      "file": "frontend/src/publishedState.test.ts",
+      "status": "passed",
+      "assertions": 26
+    },
+    {
+      "file": "frontend/src/revisionNumber.test.ts",
+      "status": "passed",
+      "assertions": 13
+    },
+    {
+      "file": "frontend/src/routeFlow.test.ts",
+      "status": "passed",
+      "assertions": 17
+    },
+    {
+      "file": "frontend/src/testInput.test.ts",
+      "status": "passed",
+      "assertions": 15
+    },
+    {
+      "file": "frontend/src/testResult.test.ts",
+      "status": "passed",
+      "assertions": 5
+    },
+    {
+      "file": "frontend/src/workflow.test.ts",
+      "status": "passed",
+      "assertions": 35
+    },
+    {
+      "file": "frontend/src/json/params.test.ts",
+      "status": "passed",
+      "assertions": 18
+    },
+    {
+      "file": "frontend/src/json/requestPath.test.ts",
+      "status": "passed",
+      "assertions": 9
+    },
+    {
+      "file": "frontend/src/open/call.test.ts",
+      "status": "passed",
+      "assertions": 39
+    },
+    {
+      "file": "frontend/src/api/client.test.ts",
+      "status": "passed",
+      "assertions": 11
+    },
+    {
+      "file": "frontend/src/sql/checks.test.ts",
+      "status": "passed",
+      "assertions": 8
+    },
+    {
+      "file": "frontend/src/views/CallLogsView.test.ts",
+      "status": "passed",
+      "assertions": 1
+    },
+    {
+      "file": "frontend/src/components/editor/ResponseConfigPanel.test.ts",
+      "status": "passed",
+      "assertions": 4
+    }
+  ]
+}

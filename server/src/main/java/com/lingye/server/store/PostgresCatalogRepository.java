@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 /** PostgreSQL catalog; transaction-scoped advisory lock serializes read/validate/write across processes. */
 public final class PostgresCatalogRepository implements CatalogRepository {
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final java.util.concurrent.Semaphore METADATA_SOURCE_READS = new java.util.concurrent.Semaphore(2);
     private final String url, user, password;
     public PostgresCatalogRepository(String url, String user, String password) {
         this.url=url; this.user=user; this.password=password;
@@ -21,10 +22,77 @@ public final class PostgresCatalogRepository implements CatalogRepository {
         try { return new Transaction(DriverManager.getConnection(url,user,password)); }
         catch(SQLException e) { throw new IllegalStateException("元库连接失败", e); }
     }
+
+    /** One MVCC snapshot of the active revision, without hydrating or locking the whole catalog. */
+    @Override public ObjectNode readSource(String id) {
+        UUID sourceId;
+        try { sourceId = UUID.fromString(id); }
+        catch (IllegalArgumentException | NullPointerException error) { throw RuleException.notFound("数据源不存在"); }
+        String query = """
+                SELECT d.id::text, d.db_type, r.id, r.revision_no, r.host, r.port, r.database_name,
+                    r.schema_name, r.username, r.options,
+                    r.runtime_json->>'passwordCipher'
+                FROM ly_datasource d
+                LEFT JOIN ly_datasource_active a ON a.datasource_id=d.id
+                LEFT JOIN ly_datasource_revision r ON r.id=a.revision_id AND r.datasource_id=d.id
+                WHERE d.id=?
+                """;
+        if (!METADATA_SOURCE_READS.tryAcquire())
+            throw new RuleException(429, "数据源配置正在读取，请稍后重试", null, null, null, null, "METADATA_BUSY");
+        try (Connection connection = metadataSourceConnection(); PreparedStatement statement = connection.prepareStatement(query)) {
+            statement.setQueryTimeout(1);
+            statement.setObject(1, sourceId);
+            try (ResultSet row = statement.executeQuery()) {
+                if (!row.next()) throw RuleException.notFound("数据源不存在");
+                if (row.getObject(3) == null || row.getString(11) == null || row.getString(11).isBlank())
+                    throw new RuleException(503, "无法读取数据源当前修订", null, null, null, null, "METADATA_UNAVAILABLE");
+                return JSON.createObjectNode().put("id", row.getString(1)).put("dbType", row.getString(2))
+                        .put("configVersion", row.getLong(4)).put("host", row.getString(5)).put("port", row.getInt(6))
+                        .put("database", row.getString(7)).put("schema", row.getString(8)).put("username", row.getString(9))
+                        .put("options", row.getString(10)).put("passwordCipher", row.getString(11));
+            }
+        } catch (SQLException error) { throw metadataSourceFailure(error); }
+        finally { METADATA_SOURCE_READS.release(); }
+    }
+
+    private Connection metadataSourceConnection() throws SQLException {
+        // Parse URL settings first, then override deadlines: URL query parameters otherwise win over Properties.
+        var source = new org.postgresql.ds.PGSimpleDataSource();
+        source.setUrl(url);
+        source.setUser(user);
+        source.setPassword(password);
+        source.setConnectTimeout(3);
+        source.setLoginTimeout(3);
+        source.setSocketTimeout(4);
+        source.setCancelSignalTimeout(1);
+        source.setApplicationName("lingye-metadata-source");
+        source.setReadOnly(true);
+        source.setReadOnlyMode("always");
+        String options = source.getOptions();
+        source.setOptions((options == null || options.isBlank() ? "" : options + " ")
+                + "-c statement_timeout=1000 -c lock_timeout=250 -c idle_in_transaction_session_timeout=2000");
+        return source.getConnection();
+    }
+
+    private static RuleException metadataSourceFailure(SQLException error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLTimeoutException || cause instanceof java.net.SocketTimeoutException
+                    || cause instanceof java.util.concurrent.TimeoutException
+                    || cause instanceof SQLException sql && ("57014".equals(sql.getSQLState()) || "55P03".equals(sql.getSQLState())
+                    || "08001".equals(sql.getSQLState()) && org.postgresql.util.GT.tr("Connection attempt timed out.").equals(sql.getMessage()))) {
+                return new RuleException(504, "读取数据源配置超时，请稍后重试", null, null, null, null, "METADATA_TIMEOUT");
+            }
+        }
+        return new RuleException(503, "无法读取数据源配置，请稍后重试", null, null, null, null, "METADATA_UNAVAILABLE");
+    }
+
     public static UUID key(String raw) { return UUID.nameUUIDFromBytes(raw.getBytes(StandardCharsets.UTF_8)); }
     public static UUID sourceRevision(JsonNode source) { return key(source.path("id").asString()+"@"+source.path("configVersion").asLong(1)); }
     private static UUID uuid(JsonNode node, String field) { String raw=node.path(field).asString(""); return raw.isBlank()?null:UUID.fromString(raw); }
     private static String str(JsonNode node,String key,String fallback){return node.path(key).asString(fallback);}
+    private static String requestPath(String appCode, JsonNode snapshot) {
+        return com.lingye.server.contract.EndpointRoutePolicy.requestPath(appCode, str(snapshot,"pathMode","prefixed"), str(snapshot,"path","/"));
+    }
 
     private static final class Transaction implements Session {
         private final Connection c;
@@ -58,7 +126,8 @@ public final class PostgresCatalogRepository implements CatalogRepository {
             Map.entry("timeoutSec","timeout_sec"),Map.entry("maxReturnRows","max_return_rows"),Map.entry("maxAffectedRows","max_affected_rows"),
             Map.entry("responseShape","response_shape"),Map.entry("responseTemplate","response_template"),
             Map.entry("successCode","success_code"),Map.entry("successMessage","success_message"),Map.entry("failureCode","failure_code"),Map.entry("failureMessage","failure_message"),
-            Map.entry("mode","mode"),Map.entry("workflow","workflow_json"),Map.entry("responseEncoding","response_encoding"));
+            Map.entry("mode","mode"),Map.entry("workflow","workflow_json"),Map.entry("responseEncoding","response_encoding"),
+            Map.entry("pathMode","path_mode"),Map.entry("successHttpStatus","success_http_status"));
         private void overlayRevision(ObjectNode target, JsonNode row) {
             for(var field:CONFIG_COLUMNS.entrySet()) if(row.has(field.getValue()) && (target.has(field.getKey()) || !Set.of("mode","workflow").contains(field.getKey()))) target.set(field.getKey(),row.get(field.getValue()));
         }
@@ -85,24 +154,40 @@ public final class PostgresCatalogRepository implements CatalogRepository {
             }
             for(JsonNode item:root.path("endpoints")) {
                 ObjectNode ep=(ObjectNode)item;UUID id=uuid(ep,"id");
-                JsonNode draft=one("SELECT to_jsonb(r)::text FROM ly_endpoint_draft d JOIN ly_endpoint_revision r ON r.id=d.revision_id WHERE d.endpoint_id=?",id);
+                JsonNode draft=one("SELECT to_jsonb(s)::text FROM ly_endpoint_draft_state s WHERE s.endpoint_id=?",id);
+                if(draft==null) draft=one("SELECT to_jsonb(r)::text FROM ly_endpoint_draft d JOIN ly_endpoint_revision r ON r.id=d.revision_id WHERE d.endpoint_id=?",id);
                 if(draft==null)throw new IllegalStateException("接口草稿修订缺失");
                 overlayRevision(ep,draft);
                 if(draft.path("runtime_json").has("revisionId"))ep.set("revisionId",draft.path("runtime_json").get("revisionId"));
+                if(draft.path("runtime_json").has("revisionNumber"))ep.set("revisionNumber",draft.path("runtime_json").get("revisionNumber"));
+                if(draft.path("runtime_json").has("revisionSeq"))ep.set("revisionSeq",draft.path("runtime_json").get("revisionSeq"));
+                if(draft.path("runtime_json").has("testedRevisionNumber"))ep.set("testedRevisionNumber",draft.path("runtime_json").get("testedRevisionNumber"));
+                if(draft.path("runtime_json").has("publishedRevisionNumber"))ep.set("publishedRevisionNumber",draft.path("runtime_json").get("publishedRevisionNumber"));
                 JsonNode entity=one("SELECT to_jsonb(e)::text FROM ly_endpoint e WHERE id=?",id);
                 ep.set("name",entity.get("name"));ep.set("rowVersion",entity.get("row_version"));
                 for(JsonNode h:ep.path("revisionHistory")) {
                     JsonNode row=one("SELECT to_jsonb(r)::text FROM ly_endpoint_revision r WHERE endpoint_id=? AND runtime_json->>'revisionId'=? ORDER BY revision_no LIMIT 1",id,str(h,"revisionId",""));
-                    if(row!=null)overlayRevision((ObjectNode)h,row);
+                    if(row!=null){
+                        overlayRevision((ObjectNode)h,row);
+                        if(row.path("runtime_json").has("revisionNumber"))((ObjectNode)h).set("revisionNumber",row.path("runtime_json").get("revisionNumber"));
+                    }
                 }
                 JsonNode route=one("SELECT to_jsonb(a)::text FROM ly_active_route a WHERE endpoint_id=?",id);
                 if(route==null) {
-                    if(ep.path("published").asBoolean(false)){ep.put("published",false);ep.remove("publishedSnapshot");ep.putNull("publishedAt");ep.putNull("publishedStamp");ep.putNull("publishedRevisionId");}
+                    if(ep.path("published").asBoolean(false)){ep.put("published",false);ep.remove("publishedSnapshot");ep.putNull("publishedAt");ep.putNull("publishedStamp");ep.putNull("publishedRevisionId");ep.putNull("publishedRevisionNumber");}
                 } else {
                     ObjectNode snapshot=((ObjectNode)route.path("snapshot_json")).deepCopy();
                     JsonNode published=one("SELECT to_jsonb(r)::text FROM ly_endpoint_revision r WHERE id=?",UUID.fromString(route.path("revision_id").asString()));
                     overlayRevision(snapshot,published);snapshot.set("method",route.get("method"));snapshot.set("path",route.get("path_normalized"));
+                    String appCode="";
+                    for(JsonNode app:root.path("apps"))if(str(app,"id","").equals(str(ep,"appId","")))appCode=str(app,"code","");
+                    String expectedPath=requestPath(appCode,snapshot);
+                    if(!expectedPath.equals(str(route,"request_path",""))) {
+                        throw new IllegalStateException("生效路由路径不一致：endpoint="+id+", stored="+str(route,"request_path","")+", expected="+expectedPath);
+                    }
+                    if(!snapshot.has("revisionNumber") && published.path("runtime_json").has("revisionNumber"))snapshot.set("revisionNumber",published.path("runtime_json").get("revisionNumber"));
                     ep.put("published",true);ep.set("publishedSnapshot",snapshot);ep.set("publishedStamp",snapshot.get("stamp"));ep.set("publishedRevisionId",snapshot.get("revisionId"));
+                    if(snapshot.has("revisionNumber"))ep.set("publishedRevisionNumber",snapshot.get("revisionNumber"));
                 }
             }
         }
@@ -130,6 +215,7 @@ public final class PostgresCatalogRepository implements CatalogRepository {
                 Set<UUID> dsIds=new HashSet<>();for(JsonNode source:root.path("sources"))dsIds.add(uuid(source,"id"));
                 for(UUID id:ids("ly_datasource"))if(!dsIds.contains(id)) {
                     exec("UPDATE ly_endpoint_revision SET datasource_id=NULL,datasource_rev_id=NULL WHERE datasource_id=?",id);
+                    exec("UPDATE ly_endpoint_draft_state SET datasource_id=NULL,datasource_rev_id=NULL WHERE datasource_id=?",id);
                     exec("DELETE FROM ly_datasource_active WHERE datasource_id=?",id);
                     exec("DELETE FROM ly_datasource WHERE id=?",id);
                 }
@@ -141,10 +227,21 @@ public final class PostgresCatalogRepository implements CatalogRepository {
         private List<UUID> ids(String table)throws SQLException {List<UUID> ids=new ArrayList<>();try(var s=c.createStatement();var r=s.executeQuery("SELECT id FROM "+table)){while(r.next())ids.add(r.getObject(1,UUID.class));}return ids;}
         private void deleteEndpoint(UUID id)throws SQLException {
             exec("DELETE FROM ly_active_route WHERE endpoint_id=?",id);exec("DELETE FROM ly_release WHERE endpoint_id=?",id);
+            exec("DELETE FROM ly_endpoint_draft_state WHERE endpoint_id=?",id);
             exec("DELETE FROM ly_endpoint_draft WHERE endpoint_id=?",id);exec("DELETE FROM ly_endpoint WHERE id=?",id);
         }
+        private UUID persistedSourceRevision(JsonNode source)throws SQLException {
+            try (var query=c.prepareStatement("SELECT id FROM ly_datasource_revision WHERE datasource_id=? AND revision_no=?")) {
+                query.setObject(1,uuid(source,"id"));
+                query.setLong(2,source.path("configVersion").asLong(1));
+                try (var rows=query.executeQuery()) {
+                    if(rows.next()) return rows.getObject(1,UUID.class);
+                }
+            }
+            return sourceRevision(source);
+        }
         private void saveSource(JsonNode src)throws SQLException {
-            UUID id=uuid(src,"id"),rev=sourceRevision(src),cred=key(rev+":credential");
+            UUID id=uuid(src,"id"),rev=persistedSourceRevision(src),cred=key(rev+":credential");
             exec("INSERT INTO ly_credential(id,kind,name,secret_ref) VALUES (?,'db_password',?,?) ON CONFLICT(id) DO NOTHING",cred,"ds-"+rev,"meta-revision:"+rev);
             exec("INSERT INTO ly_datasource(id,name,db_type,row_version,runtime_json) VALUES (?,?,?,?,?::jsonb) ON CONFLICT(id) DO UPDATE SET name=excluded.name,db_type=excluded.db_type,row_version=excluded.row_version,runtime_json=excluded.runtime_json,updated_at=now()",id,str(src,"name",""),str(src,"dbType","postgresql"),src.path("configVersion").asLong(1),src.toString());
             exec("INSERT INTO ly_datasource_revision(id,datasource_id,revision_no,host,port,database_name,schema_name,username,options,credential_id,status,runtime_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(id) DO NOTHING",rev,id,src.path("configVersion").asLong(1),str(src,"host",""),src.path("port").asInt(5432),str(src,"database",""),str(src,"schema","public"),str(src,"username",""),str(src,"options",""),cred,str(src,"status","untested"),src.toString());
@@ -154,22 +251,24 @@ public final class PostgresCatalogRepository implements CatalogRepository {
             UUID id=uuid(ep,"id"),app=uuid(ep,"appId");
             exec("INSERT INTO ly_endpoint(id,app_id,name,row_version,runtime_json) VALUES (?,?,?,?,?::jsonb) ON CONFLICT(id) DO UPDATE SET name=excluded.name,row_version=excluded.row_version,runtime_json=excluded.runtime_json,updated_at=now()",id,app,str(ep,"name",""),ep.path("rowVersion").asLong(1),ep.toString());
             for(JsonNode history:ep.path("revisionHistory")){UUID r=saveRevision(id,history,sources);saveReferences(id,r,ep,history,root);}
-            UUID draft=saveRevision(id,ep,sources);saveReferences(id,draft,ep,ep,root);
-            exec("INSERT INTO ly_endpoint_draft(endpoint_id,revision_id,row_version) VALUES (?,?,?) ON CONFLICT(endpoint_id) DO UPDATE SET revision_id=excluded.revision_id,row_version=excluded.row_version,updated_at=now()",id,draft,ep.path("rowVersion").asLong(1));
+            saveDraft(id,ep,sources,root);
             if(ep.path("testedAt").isString() && !ep.path("testedAt").asString().isBlank()) {
                 UUID test=key(id+":test:"+str(ep,"testedAt",""));
-                exec("INSERT INTO ly_test_run(id,revision_id,outcome,transaction_status,message,output_fields_json) VALUES (?,?,?,'unknown',?,?::jsonb) ON CONFLICT(id) DO NOTHING",test,draft,str(ep,"testStatus","untested"),str(ep,"lastTest",""),ep.path("outputFields").isArray()?ep.path("outputFields").toString():"[]");
+                UUID logical=uuid(ep,"revisionId"); if(logical==null) logical=key(id+":draft");
+                exec("INSERT INTO ly_test_run(id,revision_id,logical_revision_id,endpoint_id,outcome,transaction_status,message,output_fields_json) VALUES (?,NULL,?,?,?,'unknown',?,?::jsonb) ON CONFLICT(id) DO NOTHING",test,logical,id,str(ep,"testStatus","untested"),str(ep,"lastTest",""),ep.path("outputFields").isArray()?ep.path("outputFields").toString():"[]");
             }
             if(!ep.path("published").asBoolean(false)){exec("DELETE FROM ly_active_route WHERE endpoint_id=?",id);return;}
             JsonNode snap=ep.path("publishedSnapshot").isObject()?ep.path("publishedSnapshot"):ep;
             UUID revision=saveRevision(id,snap,sources);saveReferences(id,revision,ep,snap,root);
             UUID release=key(id+":release:"+revision+":"+str(ep,"publishedAt",""));
             UUID test=key(release+":proof");
-            exec("INSERT INTO ly_test_run(id,revision_id,outcome,transaction_status,message) VALUES (?,?,?,'unknown',?) ON CONFLICT(id) DO NOTHING",test,revision,str(ep,"testStatus","migrated_needs_retest"),"发布快照对应的历史测试证明");
+            exec("INSERT INTO ly_test_run(id,revision_id,logical_revision_id,endpoint_id,outcome,transaction_status,message) VALUES (?,?,?,?,?,'unknown',?) ON CONFLICT(id) DO NOTHING",test,revision,uuid(snap,"revisionId"),id,str(ep,"testStatus","migrated_needs_retest"),"发布快照对应的历史测试证明");
             exec("INSERT INTO ly_release(id,endpoint_id,revision_id,test_run_id,action,result) VALUES (?,?,?,?,'publish','success') ON CONFLICT(id) DO NOTHING",release,id,revision,test);
             String appCode="";for(JsonNode a:root.path("apps"))if(uuid(a,"id").equals(app))appCode=str(a,"code","");
+            String configured=str(snap,"path","/");
+            String requestPath=requestPath(appCode,snap);
             exec("DELETE FROM ly_active_route WHERE endpoint_id=?",id);
-            exec("INSERT INTO ly_active_route(id,app_id,app_code,method,path_normalized,endpoint_id,release_id,revision_id,snapshot_json) VALUES (?,?,?,?,?,?,?,?,?::jsonb)",key(id+":route"),app,appCode,str(snap,"method","POST"),str(snap,"path","/"),id,release,revision,snap.toString());
+            exec("INSERT INTO ly_active_route(id,app_id,app_code,method,path_normalized,endpoint_id,release_id,revision_id,snapshot_json,request_path) VALUES (?,?,?,?,?,?,?,?,?::jsonb,?)",key(id+":route"),app,appCode,str(snap,"method","POST"),configured,id,release,revision,snap.toString(),requestPath);
         }
         private void saveReferences(UUID endpoint,UUID revision,JsonNode ep,JsonNode snapshot,JsonNode root)throws SQLException {
             JsonNode workflow=snapshot.path("frozenWorkflow").isObject()?snapshot.path("frozenWorkflow"):snapshot.path("workflow");
@@ -182,20 +281,97 @@ public final class PostgresCatalogRepository implements CatalogRepository {
                 exec("INSERT INTO ly_endpoint_sql_ref(endpoint_id,revision_id,asset_id,asset_revision,step_name) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",endpoint,revision,assetId,number,str(step,"name",""));
             }
         }
-        private UUID saveRevision(UUID ep,JsonNode n,Map<String,JsonNode> sources)throws SQLException {
-            ObjectNode revisionConfig=((ObjectNode)n).deepCopy();revisionConfig.remove("testInput");n=revisionConfig;
+        /** Configuration identity only. Omits the endpoint envelope so snapshots do not nest revisionHistory. */
+        private ObjectNode configSnapshot(JsonNode n) {
+            ObjectNode copy=JSON.createObjectNode();
+            for(String field:List.of("revisionId","revisionNumber","revisionSeq","testedRevisionNumber","publishedRevisionNumber","mode","workflow","responseMapping","frozenWorkflow","frozenSource","method","path","pathMode","successHttpStatus","contentType","datasourceId","sql","params","timeoutSec","maxReturnRows","maxAffectedRows","responseEncoding","responseShape","responseTemplate","successCode","successMessage","failureCode","failureMessage","jsonExample","stamp"))
+                if(n.has(field) && !n.get(field).isNull()) copy.set(field, n.get(field).deepCopy());
+            return copy;
+        }
+        /** Stable across reload. Hydration turns a null workflow into {} and jsonb reorders object keys. */
+        private String fingerprint(JsonNode node) { return key(canonical(node).toString()).toString(); }
+        private JsonNode canonical(JsonNode node) {
+            if(node==null || node.isNull() || node.isMissingNode()) return JSON.nullNode();
+            if(node.isObject()) {
+                List<String> names=new ArrayList<>();
+                for(var entry:node.properties()) names.add(entry.getKey());
+                Collections.sort(names);
+                ObjectNode out=JSON.createObjectNode();
+                for(String name:names) {
+                    JsonNode child=node.get(name);
+                    if(child==null || child.isNull() || child.isMissingNode()) continue;
+                    JsonNode normalized=canonical(child);
+                    if(normalized.isObject() && normalized.isEmpty()) continue;
+                    out.set(name, normalized);
+                }
+                return out;
+            }
+            if(node.isArray()) {
+                var out=JSON.createArrayNode();
+                for(JsonNode child:node) out.add(child==null || child.isNull() ? JSON.nullNode() : canonical(child));
+                return out;
+            }
+            return node;
+        }
+        private void saveDraft(UUID ep,JsonNode endpoint,Map<String,JsonNode> sources,JsonNode root)throws SQLException {
+            ObjectNode n=configSnapshot(endpoint);
+            UUID revision=uuid(n,"revisionId"); if(revision==null) revision=key(ep+":draft");
+            UUID ds=uuid(n,"datasourceId"), dsRev=null;
+            if(ds!=null){JsonNode src=n.path("frozenSource").isObject()?n.path("frozenSource"):sources.get(ds.toString()); if(src!=null){saveSourceRevisionOnly(src); dsRev=persistedSourceRevision(src);}}
+            long revisionNo=n.path("revisionNumber").asLong(1); if(revisionNo<1) revisionNo=1;
+            exec("""
+                INSERT INTO ly_endpoint_draft_state(endpoint_id,revision_id,revision_no,method,path,content_type,sql_text,params_json,response_shape,response_template,success_code,success_message,failure_code,failure_message,datasource_id,datasource_rev_id,timeout_sec,max_return_rows,max_affected_rows,config_fingerprint,runtime_json,mode,workflow_json,response_encoding,path_mode,success_http_status)
+                VALUES (?,?,?,?,?,?,?,?::jsonb,?,?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?,?::jsonb,?,?,?)
+                ON CONFLICT(endpoint_id) DO UPDATE SET revision_id=excluded.revision_id,revision_no=excluded.revision_no,method=excluded.method,path=excluded.path,content_type=excluded.content_type,sql_text=excluded.sql_text,params_json=excluded.params_json,response_shape=excluded.response_shape,response_template=excluded.response_template,success_code=excluded.success_code,success_message=excluded.success_message,failure_code=excluded.failure_code,failure_message=excluded.failure_message,datasource_id=excluded.datasource_id,datasource_rev_id=excluded.datasource_rev_id,timeout_sec=excluded.timeout_sec,max_return_rows=excluded.max_return_rows,max_affected_rows=excluded.max_affected_rows,config_fingerprint=excluded.config_fingerprint,runtime_json=excluded.runtime_json,mode=excluded.mode,workflow_json=excluded.workflow_json,response_encoding=excluded.response_encoding,path_mode=excluded.path_mode,success_http_status=excluded.success_http_status,updated_at=now()
+                """,ep,revision,revisionNo,str(n,"method","POST"),str(n,"path","/"),str(n,"contentType","application/json"),str(n,"sql",""),n.path("params").isArray()?n.path("params").toString():"[]",str(n,"responseShape","rows"),str(n,"responseTemplate",""),str(n,"successCode","0000"),str(n,"successMessage","成功"),str(n,"failureCode","9999"),str(n,"failureMessage","失败"),ds,dsRev,n.path("timeoutSec").asInt(5),n.path("maxReturnRows").asInt(1000),n.path("maxAffectedRows").asInt(1),fingerprint(n),n.toString(),str(n,"mode","script"),n.path("workflow").isObject()?n.path("workflow").toString():"{}",str(n,"responseEncoding","legacy"),str(n,"pathMode","prefixed"),n.path("successHttpStatus").asInt(200));
+            exec("INSERT INTO ly_endpoint_draft(endpoint_id,revision_id,row_version) VALUES (?,?,?) ON CONFLICT(endpoint_id) DO UPDATE SET revision_id=excluded.revision_id,row_version=excluded.row_version,updated_at=now()",ep,revision,endpoint.path("rowVersion").asLong(1));
+            // Draft refs are replaceable. Rows whose revision_id is an immutable snapshot stay.
+            exec("DELETE FROM ly_endpoint_sql_ref WHERE endpoint_id=? AND revision_id NOT IN (SELECT id FROM ly_endpoint_revision WHERE endpoint_id=?)",ep,ep);
+            saveReferences(ep,revision,endpoint,endpoint,root);
+        }
+        /** Legacy effective responses can share a logical id with a different historical configuration. */
+        private ObjectNode snapshotConfiguration(JsonNode node) {
+            ObjectNode config=configSnapshot(node);
+            for(String field:List.of("revisionId","revisionNumber","revisionSeq","testedRevisionNumber","publishedRevisionNumber","stamp","frozenSource")) config.remove(field);
+            if(!config.has("mode")) config.put("mode","script");
+            if(!config.has("pathMode")) config.put("pathMode","prefixed");
+            if(!config.has("successHttpStatus")) config.put("successHttpStatus",200);
+            if(!config.has("jsonExample")) config.put("jsonExample","");
+            return config;
+        }
+        private UUID saveRevision(UUID ep,JsonNode raw,Map<String,JsonNode> sources)throws SQLException {
+            JsonNode n=configSnapshot(raw);
             UUID revision=uuid(n,"revisionId");if(revision==null)revision=key(ep+":legacy:"+n.toString());
             UUID ds=uuid(n,"datasourceId"),dsRev=null;
-            if(ds!=null){JsonNode src=n.path("frozenSource").isObject()?n.path("frozenSource"):sources.get(ds.toString());if(src!=null){saveSourceRevisionOnly(src);dsRev=sourceRevision(src);}}
+            if(ds!=null){JsonNode src=n.path("frozenSource").isObject()?n.path("frozenSource"):sources.get(ds.toString());if(src!=null){saveSourceRevisionOnly(src);dsRev=persistedSourceRevision(src);}}
+            // Reuse retained ids only when both frozen source and immutable configuration match.
+            String contentFingerprint=fingerprint(snapshotConfiguration(n));
+            boolean differentLegacyConfig=false;
+            try (var query=c.prepareStatement("SELECT to_jsonb(r)::text FROM ly_endpoint_revision r WHERE endpoint_id=? AND runtime_json->>'revisionId'=? AND datasource_id IS NOT DISTINCT FROM ? AND datasource_rev_id IS NOT DISTINCT FROM ? ORDER BY revision_no")) {
+                query.setObject(1,ep);
+                query.setString(2,str(n,"revisionId",""));
+                query.setObject(3,ds);
+                query.setObject(4,dsRev);
+                try (var rows=query.executeQuery()) {
+                    while(rows.next()) {
+                        JsonNode row=JSON.readTree(rows.getString(1));
+                        ObjectNode existing=((ObjectNode)row.path("runtime_json")).deepCopy();
+                        overlayRevision(existing,row);
+                        if(contentFingerprint.equals(fingerprint(snapshotConfiguration(existing)))) return uuid(row,"id");
+                        differentLegacyConfig=true;
+                    }
+                }
+            }
             if (n.path("frozenSource").isObject() && dsRev != null) revision=key(revision+":source:"+dsRev);
+            if(differentLegacyConfig) revision=key(revision+":config:"+contentFingerprint);
             exec("""
-                INSERT INTO ly_endpoint_revision(id,endpoint_id,revision_no,method,path,content_type,sql_text,params_json,response_shape,response_template,success_code,success_message,failure_code,failure_message,datasource_id,datasource_rev_id,timeout_sec,max_return_rows,max_affected_rows,config_fingerprint,runtime_json,mode,workflow_json,response_encoding)
-                VALUES (?,?,(SELECT coalesce(max(revision_no),0)+1 FROM ly_endpoint_revision WHERE endpoint_id=?),?,?,?,?,?::jsonb,?,?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?,?::jsonb,?) ON CONFLICT(id) DO NOTHING
-                """,revision,ep,ep,str(n,"method","POST"),str(n,"path","/"),str(n,"contentType","application/json"),str(n,"sql",""),n.path("params").isArray()?n.path("params").toString():"[]",str(n,"responseShape","rows"),str(n,"responseTemplate",""),str(n,"successCode","0000"),str(n,"successMessage","成功"),str(n,"failureCode","9999"),str(n,"failureMessage","失败"),ds,dsRev,n.path("timeoutSec").asInt(5),n.path("maxReturnRows").asInt(1000),n.path("maxAffectedRows").asInt(1),key(n.toString()).toString(),n.toString(),str(n,"mode","script"),n.path("workflow").isObject()?n.path("workflow").toString():"{}",str(n,"responseEncoding","legacy"));
+                INSERT INTO ly_endpoint_revision(id,endpoint_id,revision_no,method,path,content_type,sql_text,params_json,response_shape,response_template,success_code,success_message,failure_code,failure_message,datasource_id,datasource_rev_id,timeout_sec,max_return_rows,max_affected_rows,config_fingerprint,runtime_json,mode,workflow_json,response_encoding,path_mode,success_http_status)
+                VALUES (?,?,(SELECT coalesce(max(revision_no),0)+1 FROM ly_endpoint_revision WHERE endpoint_id=?),?,?,?,?,?::jsonb,?,?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?,?::jsonb,?,?,?) ON CONFLICT(id) DO NOTHING
+                """,revision,ep,ep,str(n,"method","POST"),str(n,"path","/"),str(n,"contentType","application/json"),str(n,"sql",""),n.path("params").isArray()?n.path("params").toString():"[]",str(n,"responseShape","rows"),str(n,"responseTemplate",""),str(n,"successCode","0000"),str(n,"successMessage","成功"),str(n,"failureCode","9999"),str(n,"failureMessage","失败"),ds,dsRev,n.path("timeoutSec").asInt(5),n.path("maxReturnRows").asInt(1000),n.path("maxAffectedRows").asInt(1),key(n.toString()).toString(),n.toString(),str(n,"mode","script"),n.path("workflow").isObject()?n.path("workflow").toString():"{}",str(n,"responseEncoding","legacy"),str(n,"pathMode","prefixed"),n.path("successHttpStatus").asInt(200));
             return revision;
         }
         private void saveSourceRevisionOnly(JsonNode src)throws SQLException {
-            UUID id=uuid(src,"id"),rev=sourceRevision(src),cred=key(rev+":credential");
+            UUID id=uuid(src,"id"),rev=persistedSourceRevision(src),cred=key(rev+":credential");
             exec("INSERT INTO ly_credential(id,kind,name,secret_ref) VALUES (?,'db_password',?,?) ON CONFLICT(id) DO NOTHING",cred,"ds-"+rev,"meta-revision:"+rev);
             exec("INSERT INTO ly_datasource_revision(id,datasource_id,revision_no,host,port,database_name,schema_name,username,options,credential_id,status,runtime_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(id) DO NOTHING",rev,id,src.path("configVersion").asLong(1),str(src,"host",""),src.path("port").asInt(5432),str(src,"database",""),str(src,"schema","public"),str(src,"username",""),str(src,"options",""),cred,str(src,"status","untested"),src.toString());
         }

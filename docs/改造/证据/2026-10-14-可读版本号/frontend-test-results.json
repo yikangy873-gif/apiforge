@@ -1,0 +1,17 @@
+{
+  "status": "passed",
+  "testFiles": 16,
+  "tests": 231,
+  "failures": 0,
+  "build": "passed",
+  "sourceHashes": {
+    "frontend/src/api/client.ts": "156f15da0a812be021e09c0484d96fc2d147085350da92d2f8d8a5b60858dfe0",
+    "frontend/src/api/client.test.ts": "d200cffa077c141d5c2a69c1de5fa283b96e89bb354ce62eedb062d2be33280d",
+    "frontend/src/publishedContract.ts": "af7df824519fd8de036d908788425cfc3a1294b27b847ca6c55956016b0d41a9",
+    "frontend/src/publishedState.ts": "32c9d71015a863a3961f11d9bf0bd2eb962a94003bcb468079f6a30980375365",
+    "frontend/src/types.ts": "29bcd345004df44aee3ec897d9e8211035e1d360b10b3835acca4a7cb8c35a3d",
+    "frontend/src/views/EditorView.vue": "25d7d470d15351addf949a5a83eec499e7206438655c4a2a2e242f14a34bfde0",
+    "frontend/src/revisionNumber.ts": "230bd2ba7a5bd4e338f338bb93089f2f79b4f4367feb75e4ab5540fbaddf50f3",
+    "frontend/src/revisionNumber.test.ts": "55a849a1834eaf944a6a048349afc3b770210ad962317ed450a4f1ccdcfd6169"
+  }
+}

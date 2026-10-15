@@ -1,0 +1,110 @@
+{
+  "status": "passed",
+  "oldPid": 73762,
+  "newPid": 91401,
+  "interfacesPreserved": 17,
+  "versions": [
+    {
+      "id": "480b62e7-05f4-43a0-bca0-44b5b7a6e720",
+      "draft": 2,
+      "tested": 2,
+      "published": 2
+    },
+    {
+      "id": "545c09a9-f109-46ab-86c8-5cbce589a036",
+      "draft": 12,
+      "tested": null,
+      "published": 9
+    },
+    {
+      "id": "dfb099f9-8db8-4c3d-a097-e477fde5d9f3",
+      "draft": 1,
+      "tested": null,
+      "published": 1
+    },
+    {
+      "id": "e6ccedac-4643-42d9-9ae8-a976d5b14301",
+      "draft": 3,
+      "tested": null,
+      "published": null
+    },
+    {
+      "id": "f3e5eb9d-fdc7-4a5a-8fce-5fcead556716",
+      "draft": 1,
+      "tested": null,
+      "published": 1
+    },
+    {
+      "id": "f4429a25-d22e-43c9-a482-8ea13cb0f157",
+      "draft": 6,
+      "tested": 6,
+      "published": 5
+    },
+    {
+      "id": "6cdcc52e-5ed1-4d8c-bc0d-c865ce50ebab",
+      "draft": 6,
+      "tested": 6,
+      "published": 6
+    },
+    {
+      "id": "b7db12af-5ada-43ef-8cb4-8f61a35e4570",
+      "draft": 1,
+      "tested": 1,
+      "published": 1
+    },
+    {
+      "id": "5654bfd5-39dd-45f6-85d9-96c59fb4c15f",
+      "draft": 2,
+      "tested": 2,
+      "published": 1
+    },
+    {
+      "id": "cec3dc66-92aa-4211-b2fe-8a552b359d22",
+      "draft": 3,
+      "tested": 3,
+      "published": 1
+    },
+    {
+      "id": "dfd9a693-f719-4c42-a40f-24632fbf7568",
+      "draft": 1,
+      "tested": 1,
+      "published": 1
+    },
+    {
+      "id": "828dbce9-8d78-4526-9911-268011922903",
+      "draft": 1,
+      "tested": 1,
+      "published": 1
+    },
+    {
+      "id": "70bd5da5-9885-4eed-92ad-447a798b3f75",
+      "draft": 1,
+      "tested": 1,
+      "published": 1
+    },
+    {
+      "id": "ce75ae98-556d-4c01-81b3-8c5593433191",
+      "draft": 1,
+      "tested": 1,
+      "published": 1
+    },
+    {
+      "id": "271988d2-814b-4b54-af97-02eeb9a3ba12",
+      "draft": 1,
+      "tested": 1,
+      "published": 1
+    },
+    {
+      "id": "8c039884-be1c-4c3d-8295-33a1645b69c9",
+      "draft": 1,
+      "tested": 1,
+      "published": 1
+    },
+    {
+      "id": "44955fdc-45a0-4a1c-bc90-d3d827c10377",
+      "draft": 1,
+      "tested": null,
+      "published": null
+    }
+  ]
+}

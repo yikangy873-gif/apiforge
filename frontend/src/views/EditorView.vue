@@ -5,31 +5,45 @@ import {
   Play, Save, CheckCircle2, XCircle, AlertTriangle, AlertCircle, RefreshCw, ChevronDown, ChevronUp,
   Sliders, Database, FileCode, Trash2, Copy, RotateCcw, FileText, Send,
   History, Terminal, ArrowLeft, Maximize2, Minimize2, Loader2, BookOpen,
-  Code2, X, ChevronRight, Rocket, Clock, Check, ScrollText
+  Code2, X, ChevronRight, Rocket, Clock, Check, ScrollText, ArrowRight
 } from 'lucide-vue-next'
 import * as api from '../api/client'
 import { ApiError } from '../api/client'
 import CodeEditor from '../components/CodeEditor.vue'
+import TableContextPanel from '../components/editor/TableContextPanel.vue'
 import ParameterPanel from '../components/editor/ParameterPanel.vue'
 import TestPayloadPanel from '../components/editor/TestPayloadPanel.vue'
 import ResponseConfigPanel from '../components/editor/ResponseConfigPanel.vue'
+import RevisionTrialPanel from '../components/editor/RevisionTrialPanel.vue'
 import WorkflowPanel from '../components/editor/WorkflowPanel.vue'
 import ResponseMappingPanel from '../components/editor/ResponseMappingPanel.vue'
 import JsonConfigEditor from '../components/editor/JsonConfigEditor.vue'
 import { convertScript, flowErrors, requestInputStamp } from '../flowConfig'
 import ResultPanel from '../components/editor/ResultPanel.vue'
-import UiSelect from '../components/UiSelect.vue'
+import UiSelect, { type SelectOption } from '../components/UiSelect.vue'
 import { paramNameError, validatePayload, paramTypeLabel, paramContractErrors, queryPayloadErrors } from '../json/params'
 import { readPathValue } from '../json/requestPath'
 import { scriptParams } from '../sql/analyze'
 import { statementStartLine } from '../editorText'
 import { endpointStamp, executionStamp } from '../stamp'
-import { publishedSnapshot, editorPrimaryAction, captureInvocation, invocationIsCurrent, confirmInvocation, PublishCoordinator, configOf } from '../publishedState'
-import { contractPayload, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from '../publishedContract'
+import { publishedSnapshot, editorPrimaryAction, PublishCoordinator, configOf } from '../publishedState'
+import { contractPayload, publishedRequestPath, requestCurl, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from '../publishedContract'
 import { reconcileSqlParams, resultIsCurrent, savedTestIsCurrent, saveThenTest, testRequest } from '../workflow'
 import { captureTestInput, computeCurrentTestInputStamp, computeTestInputStamp, restoreTestInput } from '../testInput'
-import { DEFAULT_RESULT_CODES, cellText, copyText, formatCallAddress, invokeRequestPath, normalizeEndpointCall,
-  responseTemplateError, shortId, type NormalizedEndpointCall } from '../open/call'
+import { DEFAULT_RESULT_CODES, cellText, copyText, formatCallAddress,
+  responseTemplateError, isSuccessHttpStatus } from '../open/call'
+import { COMMON_SUCCESS_HTTP_STATUSES, effectiveRequestPath, endpointRouteErrors, customRequestPathError, successHttpStatusError } from '../endpointRoute'
+import { validRevisionNumber, revisionVersion } from '../revisionNumber'
+import {
+  REVISION_HISTORY_DESC,
+  ROLLBACK_CONFIRM_PROMPT,
+  LEGACY_HISTORY_NOTICE,
+  isDraftRevision,
+  canRollbackRevision,
+  reconcileAuthoritativeRevisions,
+  isDangerConfirmMessage,
+  confirmButtonText,
+} from '../revisionState'
 import type { App, Datasource, Endpoint, EndpointInput, ParamRow, RevisionSummary, ScriptTestResult, SqlAnalysis, SqlAsset } from '../types'
 
 const route = useRoute()
@@ -130,6 +144,7 @@ const conflictType = ref<'save' | 'publish'>('save')
 const publishSyncWarning = ref('')
 const publishUnconfirmed = ref(false)
 const unconfirmedTargetRevisionId = ref('')
+const unconfirmedTargetRevisionNumber = ref<number | null>(null)
 const refreshStateBusy = ref(false)
 const busy = ref<'' | 'save' | 'test' | 'save-test' | 'publish' | 'rollback' | 'delete'>('')
 const result = ref<ScriptTestResult | null>(null)
@@ -146,6 +161,7 @@ const analysisError = ref('')
 const limitsOpen = ref(false)
 const configOpen = ref(true)
 const sqlHelpOpen = ref(false)
+const tablesOpen = ref(false)
 const docMode = ref<'draft' | 'published'>('draft')
 const rightCardTab = ref<'params' | 'response'>('params')
 const testModalOpen = ref(false)
@@ -155,7 +171,6 @@ const errorModalOpen = ref(false)
 const nameInputRef = ref<HTMLInputElement | null>(null)
 const pathInputRef = ref<HTMLInputElement | null>(null)
 const dsSelectRef = ref<InstanceType<typeof UiSelect> | null>(null)
-const invokeEditorRef = ref<InstanceType<typeof CodeEditor> | null>(null)
 
 const autoSyncSql = ref(false)
 const isUpdatingParams = ref(false)
@@ -250,16 +265,6 @@ function reloadConflictAndClose() {
   reloadConflict()
 }
 
-function formatAuditTime(timeStr: string | undefined): string {
-  if (!timeStr || timeStr === '—') return '—'
-  // Handle ISO-like formats like 2026-10-13T15:25:09.564924+08:00
-  const m = timeStr.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2}:\d{2})/)
-  if (m) {
-    return `${m[1]} ${m[2]}`
-  }
-  return timeStr
-}
-
 function errorActionLabel(msg: string): string {
   if (msg.includes('接口名称')) return '去填写'
   if (msg.includes('调用路径')) return '去修改'
@@ -291,6 +296,12 @@ watch(() => form.value.datasourceId, (val) => {
     errors.value = errors.value.filter(e => !e.includes('数据源'))
   }
 })
+
+function changeDatasource(value: string | null) {
+  if (value === form.value.datasourceId) return
+  form.value.selectedTables = []
+  form.value.datasourceId = value
+}
 
 function openTestModalAndRun() {
   testModalOpen.value = true
@@ -333,16 +344,11 @@ const confirmMessage = ref('')
 let confirmResolve: ((accepted: boolean) => void) | null = null
 
 const confirmIsDanger = computed(() => {
-  const msg = confirmMessage.value
-  return msg.includes('删除') || msg.includes('离开') || msg.includes('替换') || msg.includes('回滚')
+  return isDangerConfirmMessage(confirmMessage.value)
 })
 
 const confirmOkText = computed(() => {
-  const msg = confirmMessage.value
-  if (msg.includes('删除')) return '确认删除'
-  if (msg.includes('离开')) return '确认离开'
-  if (msg.includes('回退') || msg.includes('回滚')) return '确认回退'
-  return '确认执行'
+  return confirmButtonText(confirmMessage.value)
 })
 
 function confirmAction(message: string): Promise<boolean> {
@@ -371,22 +377,12 @@ function locateDiagnostic(d: SqlAnalysis['diagnostics'][number]) {
 }
 
 const publishedAddress = ref('')
+const publishedUrl = computed(() => publishedAddress.value.replace(/^(GET|POST|PUT|PATCH|DELETE)\s+/i, ''))
 const publishedContract = ref<PublishedContract | null>(null)
-const invokeBody = ref('{}')
-const invokeHeaders = ref<Record<string,string>>({})
-const invokeQuery = ref<Record<string,unknown>>({})
-const invokeInputProblem = ref('')
-const invokeQueryProblem = ref('')
-const invokeBusy = ref(false)
-const invokeText = ref<string | null>(null)
-const invokeStatus = ref<number | null>(null)
-const invokeRevisionId = ref('')
-const calls = ref<NormalizedEndpointCall[]>([])
-const callsReason = ref('')
-const callsBusy = ref(false)
 const revisions = ref<RevisionSummary[]>([])
 const revisionsBusy = ref(false)
 const versionsError = ref('')
+let revisionsSequence = 0
 const copyHint = ref('')
 let session = 0
 let testSequence = 0
@@ -402,6 +398,11 @@ const expired = computed(() => !result.value && (resultHistorical.value ? dirty.
 const testedSaved = computed(() => !dirty.value && !expired.value && savedTestIsCurrent(endpoint.value))
 const sqlChanged = computed(() => executionStamp(form.value) !== savedExecutionStamp.value)
 const connected = computed(() => sources.value.filter(s => s.status === 'connected' || s.id === form.value.datasourceId))
+
+const pathModeOptions: SelectOption[] = [
+  { label: '默认前缀', value: 'prefixed' },
+  { label: '自定义完整路径', value: 'custom' },
+]
 
 const datasourceOptions = computed(() => [
   { label: '未选数据源', value: null, desc: '未绑定数据源' },
@@ -429,30 +430,46 @@ const analyzeLabel = computed(() => {
 })
 const primaryAction = computed(() => editorPrimaryAction(!!endpoint.value, dirty.value, testedSaved.value))
 const primaryLabel = computed(() => busy.value === 'publish' ? '发布中…' : busy.value === 'save-test' ? '保存并测试中…' : busy.value === 'test' ? '测试中…' : primaryAction.value === 'publish' ? '发布' : primaryAction.value === 'test' ? '重新测试' : '保存并测试')
-const draftContract = computed<PublishedContract>(() => ({ ...form.value, revisionId: endpoint.value?.revisionId ?? '', contentType: 'application/json' }))
+const draftContract = computed<PublishedContract>(() => ({
+  ...form.value,
+  revisionId: endpoint.value?.revisionId ?? '',
+  revisionNumber: endpoint.value?.revisionNumber,
+  contentType: 'application/json',
+}))
 const docContract = computed(() => docMode.value === 'published' ? publishedContract.value : draftContract.value)
+const draftRequestPath = computed(() => form.value.path ? effectiveRequestPath(app.value?.code ?? '', form.value) : '')
+const pathProblem = computed(() => form.value.pathMode === 'custom' ? customRequestPathError(form.value.path) : null)
+const statusProblem = computed(() => successHttpStatusError(form.value.successHttpStatus))
+const docRequestPath = computed(() => {
+  if (!docContract.value?.path) return ''
+  if (docMode.value === 'published') return publishedRequestPath(app.value?.code ?? '', docContract.value, publishedAddress.value)
+  return effectiveRequestPath(app.value?.code ?? '', docContract.value)
+})
+
+const docVersionPill = computed(() => {
+  if (!docContract.value) return ''
+  if (docMode.value === 'published') {
+    return '发布快照 ' + revisionVersion(docContract.value.revisionNumber, docContract.value.revisionId, '未发布')
+  }
+  const v = revisionVersion(docContract.value.revisionNumber, docContract.value.revisionId, '')
+  if (dirty.value) {
+    return v ? `当前草稿 ${v} (含未保存修改)` : '当前草稿 (含未保存修改)'
+  }
+  return v ? `已保存草稿 ${v}` : '未保存草稿'
+})
 
 const docRequest = computed(() => {
   if (!docContract.value) return ''
-  return requestExample({ ...docContract.value, path: docMode.value === 'published' && publishedAddress.value ? invokeRequestPath(publishedAddress.value) : docContract.value.path || '/' })
+  return requestExample({ ...docContract.value, requestPath: docRequestPath.value })
 })
+const docCurl = computed(() => docContract.value ? requestCurl({ ...docContract.value, requestPath: docRequestPath.value }, typeof window === 'undefined' ? '' : window.location.origin) : '')
 
 const docRealResponse = computed(() => {
   if (docMode.value === 'draft' && (dirty.value || expired.value)) return null
   return usableResponsePreview(result.value, { historical: resultHistorical.value, draft: resultDraft.value, revisionId: docContract.value?.revisionId })
 })
 
-const publishedRequest = computed(() => publishedContract.value ? requestExample({ ...publishedContract.value, path: invokeRequestPath(publishedAddress.value) }) : '')
-const publishedConflicts = computed(() => publishedContract.value ? samplePathConflicts(publishedContract.value) : [])
-
-function fillPublishedExample() {
-  if (!publishedContract.value) return
-  const conflicts = samplePathConflicts(publishedContract.value)
-  if (conflicts.length) {
-    notice.value = `发布示例存在路径冲突：${conflicts.join('；')}`
-  }
-  invokeBody.value = JSON.stringify(contractPayload(publishedContract.value), null, 2)
-}
+const publishedRequest = computed(() => publishedContract.value ? requestExample({ ...publishedContract.value, requestPath: publishedRequestPath(app.value?.code ?? '', publishedContract.value, publishedAddress.value) }) : '')
 
 function runPrimaryAction() {
   if (publishUnconfirmed.value) {
@@ -464,7 +481,7 @@ function runPrimaryAction() {
 function showPublishedDocs() { docMode.value = 'published'; section.value = 'docs' }
 
 function blank(): EndpointInput {
-  return { mode:'script', name: '', path: '', method: 'POST', datasourceId: null, jsonExample: '', params: [], sql: '', timeoutSec: 5, maxReturnRows: 1000, maxAffectedRows: 1, responseEncoding: 'legacy', responseShape: 'rows', responseTemplate: '', ...DEFAULT_RESULT_CODES }
+  return { mode:'script', name: '', path: '', pathMode: 'prefixed', successHttpStatus: 200, method: 'POST', datasourceId: null, jsonExample: '', params: [], sql: '', timeoutSec: 5, maxReturnRows: 1000, maxAffectedRows: 1, responseEncoding: 'legacy', responseShape: 'rows', responseTemplate: '', ...DEFAULT_RESULT_CODES }
 }
 
 function snapshot(): EndpointInput { return JSON.parse(JSON.stringify(form.value)) }
@@ -479,15 +496,9 @@ function setPublished(ep: Endpoint, resetInput = false) {
   const contract = publishedSnapshot(ep)
   publishedContract.value = contract
   if (contract) {
-    publishedAddress.value = formatCallAddress(ep.callUrl ?? null, app.value?.code ?? '', contract.path, contract.method)
-    if (resetInput || previousRevision !== contract.revisionId) {
-      invokeBody.value = JSON.stringify(contractPayload(contract), null, 2)
-      invokeText.value = null; invokeStatus.value = null; invokeRevisionId.value = ''
-    }
+    publishedAddress.value = formatCallAddress(ep.callUrl ?? null, app.value?.code ?? '', contract.path, contract.method, contract.pathMode)
   } else {
     publishedAddress.value = ''
-    invokeBody.value = '{}'
-    invokeText.value = null; invokeStatus.value = null; invokeRevisionId.value = ''
   }
 }
 
@@ -498,8 +509,6 @@ function fill(ep: Endpoint) {
   mappingProblem.value = ''
   headerProblem.value = ''
   queryProblem.value = ''
-  invokeQueryProblem.value = ''
-  invokeInputProblem.value = ''
   endpoint.value = ep
   const saved = configOf(ep)
   savedStamp.value = endpointStamp(saved)
@@ -524,11 +533,14 @@ function fill(ep: Endpoint) {
   publishSyncWarning.value = ''
   publishUnconfirmed.value = false
   unconfirmedTargetRevisionId.value = ''
+  unconfirmedTargetRevisionNumber.value = null
   setPublished(ep, true)
 }
 
 async function load() {
   const token = ++session
+  revisionsSequence++
+  revisionsBusy.value = false
   testSequence++
   coordinator.resetSession()
   refreshStateBusy.value = false
@@ -536,10 +548,7 @@ async function load() {
   headerProblem.value = ''
   mappingProblem.value = ''
   flowProblems.value = []
-  invokeQueryProblem.value = ''
-  invokeInputProblem.value = ''
   promoteIndex.value = null
-  invokeBusy.value = false
   busy.value = ''
   loading.value = true
   loadError.value = ''
@@ -548,6 +557,7 @@ async function load() {
   publishSyncWarning.value = ''
   publishUnconfirmed.value = false
   unconfirmedTargetRevisionId.value = ''
+  unconfirmedTargetRevisionNumber.value = null
   try {
     const appId = String(route.params.appId)
     const [a, s] = await Promise.all([api.getApp(appId), api.listDatasources()])
@@ -570,16 +580,11 @@ async function load() {
       conflict.value = false
       publishedAddress.value = ''
       publishedContract.value = null
-      invokeBody.value = '{}'
     } else {
       const ep = await api.getEndpoint(appId, String(route.params.endpointId))
       if (token !== session) return
       fill(ep)
     }
-    invokeText.value = null
-    invokeStatus.value = null
-    invokeRevisionId.value = ''
-    calls.value = []
     revisions.value = []
     section.value = 'work'
   } catch (e) {
@@ -641,6 +646,7 @@ function configErrors(input: EndpointInput, forSave: boolean): string[] {
   const list = input.mode === 'workflow'
     ? [...flowErrors(input.workflow), ...flowProblems.value, ...[mappingProblem.value, headerProblem.value, input.method === 'POST' ? queryProblem.value : ''].filter(Boolean)]
     : [...paramNameError(input.params), ...paramContractErrors(input.params, input.method), ...paramDraftErrors.value]
+  list.push(...endpointRouteErrors(input))
   if (input.mode === 'workflow') {
     for (const step of input.workflow?.steps ?? []) {
       for (const p of step.params ?? []) {
@@ -726,6 +732,9 @@ async function persist(input: EndpointInput, token: number): Promise<Endpoint | 
     setPublished(ep)
     conflict.value = false
     notice.value = (dirty.value || testInputDirty.value) ? '已保存发送时的配置，后续修改仍未保存。' : '草稿已保存'
+    if (section.value === 'versions') {
+      await loadRevisions()
+    }
     if (!existingId) {
       skipLoadPath = `/apps/${appId}/endpoints/${ep.id}`
       await router.replace(skipLoadPath)
@@ -756,14 +765,23 @@ async function save() {
   const token = session
   busy.value = 'save'
   notice.value = ''
+  let savedEp: Endpoint | null = null
   try {
     const inputWithTest: EndpointInput = {
       ...snapshot(),
       testInput: capturedTest.testInput,
     }
-    await persist(inputWithTest, token)
+    savedEp = await persist(inputWithTest, token)
   } finally {
     if (token === session) busy.value = ''
+  }
+
+  if (savedEp && token === session) {
+    const confirmed = await confirmAction('是否开始测试？')
+    if (confirmed) {
+      testModalOpen.value = true
+      void runTest()
+    }
   }
 }
 
@@ -923,9 +941,10 @@ const coordinator = new PublishCoordinator({
     if (type) conflictType.value = type
   },
   setPublishSyncWarning: (w) => { publishSyncWarning.value = w },
-  setPublishUnconfirmed: (u, targetRev) => {
+  setPublishUnconfirmed: (u, targetRev, targetRevNum) => {
     publishUnconfirmed.value = u
     unconfirmedTargetRevisionId.value = targetRev || ''
+    unconfirmedTargetRevisionNumber.value = targetRevNum ?? null
   },
   setLastRequestId: (id) => { lastRequestId.value = id },
   syncPublished: (ep) => setPublished(ep),
@@ -936,14 +955,17 @@ const coordinator = new PublishCoordinator({
 })
 
 async function publish() {
-  if (busy.value || invokeBusy.value || refreshStateBusy.value || publishUnconfirmed.value || dirty.value || !endpoint.value || !app.value) return
+  if (busy.value || refreshStateBusy.value || publishUnconfirmed.value || dirty.value || !endpoint.value || !app.value) return
   errors.value = configErrors(snapshot(), true)
   if (errors.value.length) {
     errorModalOpen.value = true
     return
   }
   section.value = 'publish'
-  await coordinator.publish()
+  const ok = await coordinator.publish()
+  if (ok) {
+    await loadRevisions()
+  }
 }
 
 async function refreshOnlineState() {
@@ -956,95 +978,55 @@ async function copy(value: string) {
   setTimeout(() => { copyHint.value = '' }, 1800)
 }
 
-async function invoke() {
-  if (busy.value || invokeBusy.value || !publishedAddress.value || !publishedContract.value) return
-  if (invokeInputProblem.value || (publishedContract.value.method === 'POST' && invokeQueryProblem.value)) {
-    invokeText.value = invokeInputProblem.value || invokeQueryProblem.value
-    return
-  }
-  let payload: unknown
-  try { payload = JSON.parse(invokeBody.value || '{}') } catch { invokeText.value = '请求 JSON 无效'; return }
-  const target = captureInvocation(session, publishedContract.value, invokeRequestPath(publishedAddress.value), payload)
-  if (target.method === 'GET') {
-    const issues = queryPayloadErrors(target.payload)
-    if (issues.length) { invokeText.value = issues.join('；'); return }
-  }
-  const requestHeaders = JSON.parse(JSON.stringify(invokeHeaders.value))
-  const requestQuery = JSON.parse(JSON.stringify(invokeQuery.value))
-  invokeBusy.value = true
-  try {
-    const decision = await confirmInvocation(target, confirmAction('正式调用使用线上版本，写入会提交并记录调用日志。确认执行？'), () => ({ session, contract: publishedContract.value }))
-    if (decision !== 'confirmed' || !invocationIsCurrent(target, session, publishedContract.value)) {
-      if (decision !== 'cancelled' && target.session === session) notice.value = '线上修订已变化，已取消本次调用，请重新确认。'
-      return
-    }
-    const answer = await api.invokeOpen(target.path, target.payload, {
-      method: target.method,
-      headers: requestHeaders,
-      query: target.method === 'POST' ? requestQuery : undefined
-    })
-    if (!invocationIsCurrent(target, session, publishedContract.value)) return
-    if (answer.text) {
-      try {
-        const parsed = JSON.parse(answer.text)
-        invokeText.value = JSON.stringify(parsed, null, 2)
-      } catch {
-        invokeText.value = answer.text
-      }
-    } else {
-      invokeText.value = answer.status === 0 ? '无法连接服务端' : '（空响应）'
-    }
-    invokeStatus.value = answer.status
-    invokeRevisionId.value = target.revisionId
-    if (answer.requestId) lastRequestId.value = answer.requestId
-    await loadCalls()
-  } catch (e) {
-    if (invocationIsCurrent(target, session, publishedContract.value)) invokeText.value = capture(e)
-  } finally {
-    if (target.session === session) invokeBusy.value = false
-  }
-}
-
-async function loadCalls() {
-  if (!endpoint.value || !app.value) return
-  const token = session
-  callsBusy.value = true
-  try {
-    const r = await api.listEndpointCalls(app.value.id, endpoint.value.id)
-    if (token === session) {
-      calls.value = r.calls.map(normalizeEndpointCall)
-      callsReason.value = r.unavailableReason || ''
-    }
-  } finally {
-    if (token === session) callsBusy.value = false
-  }
+function goToEndpointCallLogs() {
+  if (!app.value || !endpoint.value) return
+  void router.push({
+    path: '/call-logs',
+    query: {
+      appId: app.value.id,
+      endpointId: endpoint.value.id,
+    },
+  })
 }
 
 async function loadRevisions() {
   if (!endpoint.value || !app.value) return
   const token = session
+  const sequence = ++revisionsSequence
   revisionsBusy.value = true
   versionsError.value = ''
   try {
     const rows = await api.listRevisions(app.value.id, endpoint.value.id)
-    if (token === session) revisions.value = rows
+    if (token === session && sequence === revisionsSequence) revisions.value = reconcileAuthoritativeRevisions(rows)
   } catch (e) {
-    if (token === session) versionsError.value = capture(e)
+    if (token === session && sequence === revisionsSequence) versionsError.value = capture(e)
   } finally {
-    if (token === session) revisionsBusy.value = false
+    if (token === session && sequence === revisionsSequence) revisionsBusy.value = false
   }
 }
 
 async function rollback(id: string) {
   if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value) return
-  if (!await confirmAction('将此历史版本复制为未测试的新草稿。当前未保存修改会被替换，线上版本不变。继续？')) return
+  if (endpoint.value.revisionId && id === endpoint.value.revisionId) return
+  if (!await confirmAction(ROLLBACK_CONFIRM_PROMPT)) return
   const token = session
   busy.value = 'rollback'
   try {
-    const ep = await api.rollbackEndpoint(app.value.id, endpoint.value.id, { revisionId: id })
+    const rolled = await api.rollbackEndpoint(app.value.id, endpoint.value.id, { revisionId: id })
     if (token === session) {
+      let ep: Endpoint = rolled
+      try {
+        const fresh = await api.getEndpoint(app.value.id, endpoint.value.id)
+        if (token === session) {
+          ep = fresh
+        }
+      } catch {
+        // 使用 rolled 结果保底
+      }
+      if (token !== session) return
       fill(ep)
-      notice.value = '已回退为新草稿，请测试后发布'
+      const rolledLabel = revisionVersion(ep.revisionNumber, ep.revisionId)
+      notice.value = rolledLabel !== '—' ? `已回退为新草稿 ${rolledLabel}，请测试后发布` : '已回退为新草稿，请测试后发布'
       await loadRevisions()
     }
   } catch (e) {
@@ -1072,9 +1054,21 @@ async function remove() {
 }
 
 function go(sectionName: typeof section.value) {
+  if (sectionName === 'versions') {
+    section.value = 'publish'
+    void loadRevisions()
+    setTimeout(() => {
+      document.querySelector('.revision-trial-card')?.scrollIntoView({ behavior: 'smooth' })
+    }, 50)
+    return
+  }
   section.value = sectionName
-  if (sectionName === 'versions') void loadRevisions()
-  if (sectionName === 'publish') void loadCalls()
+  if (sectionName === 'publish') void loadRevisions()
+}
+
+function goToPublish() {
+  testModalOpen.value = false
+  go('publish')
 }
 
 function beforeUnload(e: BeforeUnloadEvent) {
@@ -1129,29 +1123,68 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <nav class="toolbar-nav">
-        <button type="button" :class="{ active: section === 'work' }" @click="go('work')">
-          <FileCode :size="13" />
-          <span>{{ form.mode === 'workflow' ? '流程编排' : '工作台' }}</span>
-        </button>
-        <button type="button" :class="{ active: section === 'publish' }" @click="go('publish')">
-          <Send :size="13" />
-          <span>发布与调用</span>
-        </button>
-        <button type="button" :class="{ active: section === 'versions' }" @click="go('versions')">
-          <History :size="13" />
-          <span>版本记录</span>
-        </button>
-        <button type="button" :class="{ active: section === 'docs' }" @click="go('docs')">
-          <FileText :size="13" />
-          <span>接口文档</span>
-        </button>
+      <nav class="toolbar-nav" aria-label="页面导航">
+        <!-- 核心生命周期流程指引（胶囊背景） -->
+        <div class="step-guide-group">
+          <button
+            type="button"
+            class="step-item"
+            :class="{ active: section === 'work' }"
+            @click="go('work')"
+            title="第 1 步：接口开发与测试"
+          >
+            <span class="step-num">1</span>
+            <FileCode :size="12" class="step-icon" />
+            <span class="step-label">{{ form.mode === 'workflow' ? '流程编排' : '工作台' }}</span>
+          </button>
+
+          <span class="step-divider" aria-hidden="true">
+            <ChevronRight :size="11" />
+          </span>
+
+          <button
+            type="button"
+            class="step-item"
+            :class="{ active: section === 'publish' }"
+            @click="go('publish')"
+            title="第 2 步：发布版本与试运行"
+          >
+            <span class="step-num">2</span>
+            <Send :size="12" class="step-icon" />
+            <span class="step-label">发布与版本</span>
+          </button>
+        </div>
+
+        <!-- 独立功能页面（独立色彩主题展示） -->
+        <div class="standalone-nav-group">
+          <button
+            type="button"
+            class="standalone-nav-item doc-btn"
+            :class="{ active: section === 'docs' }"
+            @click="go('docs')"
+            title="接口文档与契约规范"
+          >
+            <FileText :size="13" class="nav-btn-icon" />
+            <span>接口文档</span>
+          </button>
+          <button
+            type="button"
+            class="standalone-nav-item version-btn"
+            :class="{ active: section === 'publish' }"
+            @click="go('versions')"
+            title="版本管理与测试"
+          >
+            <History :size="13" class="nav-btn-icon" />
+            <span>版本记录</span>
+          </button>
+        </div>
       </nav>
 
       <div class="toolbar-right">
         <!-- Datasource Selector -->
         <UiSelect
-          v-model="form.datasourceId"
+          :model-value="form.datasourceId"
+          @update:model-value="changeDatasource"
           :options="datasourceOptions"
           size="sm"
           align="right"
@@ -1180,27 +1213,17 @@ onBeforeUnmount(() => {
         <!-- Save Draft Button -->
         <button
           type="button"
-          class="btn ghost btn-sm"
+          class="btn line btn-sm"
           :disabled="!!busy || conflict || refreshStateBusy"
           @click="save"
           title="保存当前草稿"
         >
-          <Save :size="13" />
+          <Loader2 v-if="busy === 'save'" :size="13" class="spin" />
+          <Save v-else :size="13" />
           <span>{{ busy === 'save' ? '保存中…' : '保存' }}</span>
         </button>
 
-        <!-- Test Workbench Trigger Button -->
-        <button
-          type="button"
-          class="btn line btn-sm"
-          @click="testModalOpen = true"
-          title="打开测试工作台弹窗"
-        >
-          <Terminal :size="13" />
-          <span>测试工作台</span>
-        </button>
-
-        <!-- Primary Action / Test Button -->
+        <!-- Re-test when in published/ready state -->
         <button
           v-if="primaryAction === 'publish'"
           type="button"
@@ -1213,12 +1236,13 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="btn btn-sm btn-primary-run"
-          :disabled="!!busy || conflict || publishUnconfirmed || refreshStateBusy || (primaryAction === 'publish' && invokeBusy)"
-          @click="runPrimaryAction"
+          :disabled="primaryAction !== 'publish' || !!busy || conflict || publishUnconfirmed || refreshStateBusy"
+          @click="publish"
+          :title="primaryAction === 'publish' ? '发布当前已测试通过的草稿版本' : '请先测试通过后再发布'"
         >
-          <Loader2 v-if="busy === 'test' || busy === 'save-test' || busy === 'publish'" :size="13" class="spin" />
+          <Loader2 v-if="busy === 'publish'" :size="13" class="spin" />
           <Play v-else :size="13" />
-          <span>{{ primaryLabel }}</span>
+          <span>{{ busy === 'publish' ? '发布中…' : '发布' }}</span>
         </button>
       </div>
     </header>
@@ -1245,15 +1269,32 @@ onBeforeUnmount(() => {
               style="width: 100%"
             />
           </label>
-          <label class="config-field path-field" :class="{ 'has-error': hasError('调用路径') }">
+          <div class="config-field path-field" :class="{ 'has-error': hasError('调用路径') || !!pathProblem }">
             <span class="field-title">调用路径</span>
-            <input ref="pathInputRef" v-model="form.path" placeholder="/staff/by-id" />
+            <div class="route-path-controls">
+              <UiSelect
+                v-model="form.pathMode"
+                :options="pathModeOptions"
+                size="sm"
+                align="left"
+                class="path-mode-select"
+              />
+              <input ref="pathInputRef" v-model="form.path" aria-label="调用路径" :placeholder="form.pathMode === 'custom' ? '/staff/query' : '/staff/by-id'" />
+            </div>
+          </div>
+          <label class="config-field status-field" :class="{ 'has-error': !!statusProblem }">
+            <span class="field-title">成功 HTTP 状态码</span>
+            <input v-model.number="form.successHttpStatus" aria-label="成功 HTTP 状态码" type="number" min="200" max="299" step="1" list="success-http-statuses" />
+            <datalist id="success-http-statuses">
+              <option v-for="status in COMMON_SUCCESS_HTTP_STATUSES" :key="status" :value="status" />
+            </datalist>
           </label>
           <label class="config-field ds-field" :class="{ 'has-error': hasError('数据源') }">
             <span class="field-title">数据源</span>
             <UiSelect
               ref="dsSelectRef"
-              v-model="form.datasourceId"
+              :model-value="form.datasourceId"
+              @update:model-value="changeDatasource"
               :options="datasourceOptions"
               placeholder="选择数据源"
               size="sm"
@@ -1265,6 +1306,11 @@ onBeforeUnmount(() => {
               </template>
             </UiSelect>
           </label>
+        </div>
+        <div class="route-config-preview" aria-live="polite">
+          <span>完整请求地址：<code>{{ form.method }} {{ draftRequestPath || '（请填写调用路径）' }}</code></span>
+          <span v-if="pathProblem" class="route-config-error">{{ pathProblem }}</span>
+          <span v-if="statusProblem" class="route-config-error">{{ statusProblem }}</span>
         </div>
 
         <!-- Row 2: Mode and Actions Subbar -->
@@ -1355,6 +1401,9 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <div class="pane-header-actions">
+                <button type="button" class="btn line btn-sm" :class="{ 'table-context-active': tablesOpen }" :aria-expanded="tablesOpen" aria-controls="sql-table-context" @click="tablesOpen = !tablesOpen">
+                  <Database :size="12" /> 数据表
+                </button>
                 <button
                   type="button"
                   class="btn line btn-sm btn-check-sql"
@@ -1392,6 +1441,7 @@ onBeforeUnmount(() => {
 
             <!-- SQL Code Editor -->
             <div class="sql-editor-container">
+              <TableContextPanel v-if="tablesOpen && section === 'work'" id="sql-table-context" :key="`${route.params.endpointId ?? 'new'}:${form.datasourceId ?? ''}`" :datasource-id="form.datasourceId" :datasource-schema="sources.find(source => source.id === form.datasourceId)?.schema" :sql="form.sql" :model-value="form.selectedTables ?? []" @update:model-value="form.selectedTables = $event" />
               <CodeEditor ref="editor" v-model="form.sql" label="SQL 编辑器" :diagnostics="diagnostics" @parameter-click="focusParamInEditor($event)" placeholder="SELECT staff_id, staff_name FROM staff WHERE staff_id = :staffId;" class="primary-sql-editor" />
             </div>
 
@@ -1510,7 +1560,7 @@ onBeforeUnmount(() => {
           </div>
           <button
             class="btn btn-sm"
-            :disabled="!!busy || invokeBusy || dirty || !endpoint || !testedSaved || conflict || publishUnconfirmed || refreshStateBusy"
+            :disabled="!!busy || dirty || !endpoint || !testedSaved || conflict || publishUnconfirmed || refreshStateBusy"
             @click="publish"
             title="发布当前已测试通过的草稿版本"
           >
@@ -1522,20 +1572,20 @@ onBeforeUnmount(() => {
         <div class="revision-pipeline">
           <div class="pipeline-step">
             <span class="step-label">当前草稿</span>
-            <code>{{ shortId(endpoint?.revisionId) }}</code>
+            <code :title="endpoint?.revisionId || undefined">{{ revisionVersion(endpoint?.revisionNumber, endpoint?.revisionId, '尚未保存') }}</code>
           </div>
           <span class="pipeline-arrow">➔</span>
           <div class="pipeline-step">
             <span class="step-label">最近测试</span>
-            <code :class="{ 'is-stale': endpoint?.testedRevisionId !== endpoint?.revisionId }">
-              {{ shortId(endpoint?.testedRevisionId) || '尚未测试' }}
+            <code :title="endpoint?.testedRevisionId || undefined" :class="{ 'is-stale': endpoint?.testedRevisionId !== endpoint?.revisionId }">
+              {{ revisionVersion(endpoint?.testedRevisionNumber, endpoint?.testedRevisionId, '尚未测试') }}
             </code>
           </div>
           <span class="pipeline-arrow">➔</span>
           <div class="pipeline-step">
             <span class="step-label">线上运行</span>
-            <code class="published-badge">
-              {{ shortId(publishedContract?.revisionId) || '未发布' }}
+            <code :title="(publishedContract?.revisionId || endpoint?.publishedRevisionId) || undefined" class="published-badge">
+              {{ revisionVersion(publishedContract?.revisionNumber ?? endpoint?.publishedRevisionNumber, publishedContract?.revisionId ?? endpoint?.publishedRevisionId, '未发布') }}
             </code>
           </div>
         </div>
@@ -1559,7 +1609,7 @@ onBeforeUnmount(() => {
         <div v-if="publishUnconfirmed" class="status-alert-banner warning publish-sync-banner">
           <AlertTriangle :size="14" />
           <div class="banner-content">
-            <span>{{ unconfirmedTargetRevisionId ? `发布请求未收到明确回执（目标修订：${shortId(unconfirmedTargetRevisionId)}），线上运行结果暂未确认。请勿重复点击发布，可通过查询状态核实。` : '发布请求未收到明确回执，线上运行结果暂未确认。请勿重复点击发布，可通过查询状态核实。' }}</span>
+            <span>{{ unconfirmedTargetRevisionId ? `发布请求未收到明确回执（目标修订：${revisionVersion(unconfirmedTargetRevisionNumber, unconfirmedTargetRevisionId)}），线上运行结果暂未确认。请勿重复点击发布，可通过查询状态核实。` : '发布请求未收到明确回执，线上运行结果暂未确认。请勿重复点击发布，可通过查询状态核实。' }}</span>
             <button
               type="button"
               class="btn line btn-xs"
@@ -1581,215 +1631,42 @@ onBeforeUnmount(() => {
         <div class="publish-address-section">
           <span class="field-title">线上调用地址 (URL)</span>
           <div v-if="publishedAddress" class="endpoint-url-bar">
-            <span class="method-tag" :class="form.method.toLowerCase()">{{ form.method }}</span>
-            <span class="endpoint-url-text">{{ publishedAddress }}</span>
-            <button class="btn ghost btn-xs" @click="copy(publishedAddress)" title="复制完整调用地址">
+            <span class="method-tag" :class="publishedContract?.method.toLowerCase()">{{ publishedContract?.method }}</span>
+            <span class="endpoint-url-text">{{ publishedUrl }}</span>
+            <button class="btn ghost btn-xs" @click="copy(publishedUrl)" title="复制接口调用地址（不含请求方法）">
               <Copy :size="12" /> 复制地址
             </button>
             <button v-if="publishedContract" class="btn ghost btn-xs" @click="showPublishedDocs" title="查看线上接口文档">
               <FileText :size="12" /> 查看文档
             </button>
           </div>
+          <p v-if="publishedContract" class="route-snapshot-meta">{{ publishedContract.pathMode === 'custom' ? '自定义完整路径' : '默认前缀' }} · 成功 HTTP {{ publishedContract.successHttpStatus ?? 200 }}</p>
           <div v-else class="empty-url-hint">
             <span>接口尚未发布，发布后将生成公网可调用的 API 地址。</span>
           </div>
         </div>
       </section>
 
-      <!-- Card 2: Production Invocation Test -->
-      <section v-if="publishedContract" class="aux-card">
-        <div class="aux-card-header">
-          <div class="aux-card-title">
-            <Terminal :size="16" class="title-ico green" />
-            <div>
-              <h2>正式调用测试</h2>
-              <span class="card-desc">
-                针对线上正式修订 <code>{{ shortId(publishedContract.revisionId) }}</code> 发起真实请求，写入操作会提交至数据库并计入调用日志。
-              </span>
-            </div>
-          </div>
-          <div class="header-actions">
-            <button
-              class="btn ghost btn-sm"
-              @click="fillPublishedExample"
-              title="根据契约填入示例报文"
-            >
-              填入发布示例
-            </button>
-            <button
-              class="btn btn-sm btn-primary-run"
-              :disabled="invokeBusy || !!busy"
-              @click="invoke"
-              title="向线上接口发送真实请求"
-            >
-              <Loader2 v-if="invokeBusy" :size="13" class="spin" />
-              <Play v-else :size="13" />
-              <span>{{ invokeBusy ? '调用中…' : '执行正式调用' }}</span>
-            </button>
-          </div>
-        </div>
+      <!-- Card 2: Version Management & Internal Trial Run (No SQL Preview) -->
+      <RevisionTrialPanel
+        v-if="endpoint"
+        :key="`${app.id}:${endpoint.id}`"
+        :app-id="app.id"
+        :endpoint-id="endpoint.id"
+        :current-draft-revision-id="endpoint.revisionId"
+        :revisions="revisions"
+        :revisions-loading="revisionsBusy"
+        :revisions-error="versionsError"
+        :busy="!!busy"
+        @rollback="rollback"
+        @refresh="loadRevisions"
+      />
 
-        <div class="invoke-body-grid">
-          <div class="invoke-input-col">
-            <p v-if="publishedConflicts.length" class="badbox invoke-conflict-warn">
-              发布示例存在路径冲突：{{ publishedConflicts.join('；') }}
-            </p>
-            <div class="section-subhead">
-              <strong>正式调用请求体 (JSON)</strong>
-            </div>
-            <CodeEditor ref="invokeEditorRef" v-model="invokeBody" label="正式调用 JSON" language="json" class="invoke-editor" />
-
-            <details v-if="publishedContract.mode === 'workflow'" class="workflow-query-headers">
-              <summary>Query 参数与请求头设置</summary>
-              <JsonConfigEditor v-if="publishedContract.method === 'POST'" v-model="invokeQuery" label="正式 Query JSON" object-only @invalid="invokeQueryProblem=$event" />
-              <JsonConfigEditor v-model="invokeHeaders" label="正式请求头 JSON" object-only string-values @invalid="invokeInputProblem=$event" />
-            </details>
-          </div>
-
-          <div class="invoke-output-col">
-            <div class="section-subhead">
-              <div class="subhead-title">
-                <strong>调用响应报文</strong>
-                <span v-if="invokeStatus !== null" class="invoke-status-badge" :class="invokeStatus === 200 ? 'pass' : 'fail'">
-                  HTTP {{ invokeStatus }} · 修订 {{ shortId(invokeRevisionId) }}
-                </span>
-              </div>
-              <button
-                v-if="invokeText !== null"
-                type="button"
-                class="btn ghost btn-xs btn-copy-res"
-                @click="copy(invokeText)"
-                title="复制完整响应报文"
-              >
-                <Copy :size="12" /> 复制报文
-              </button>
-            </div>
-            <div class="code-viewport">
-              <pre v-if="invokeText !== null" class="formatted-json">{{ invokeText }}</pre>
-              <p v-else class="empty-code-hint">点击上方「执行正式调用」即可查看真实响应报文。</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Card 3: Call Logs -->
-      <section class="aux-card">
-        <div class="aux-card-header">
-          <div class="aux-card-title">
-            <ScrollText :size="16" class="title-ico" />
-            <div>
-              <h2>调用审计日志</h2>
-              <span class="card-desc">记录该接口的所有历史正式调用记录</span>
-            </div>
-          </div>
-          <button class="btn ghost btn-sm" :disabled="callsBusy || !endpoint" @click="loadCalls" title="刷新调用历史">
-            <RotateCcw :size="12" /> 刷新日志
-          </button>
-        </div>
-
-        <p v-if="callsReason" class="sub error-text">{{ callsReason }}</p>
-        <div class="table-scroll">
-          <table v-if="calls.length" class="aux-table">
-            <thead>
-              <tr>
-                <th style="width: 180px">调用时间</th>
-                <th style="width: 220px">方法 / 路径</th>
-                <th style="width: 100px">结果</th>
-                <th style="width: 100px">耗时</th>
-                <th style="width: 100px">影响行数</th>
-                <th>报文详情</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(c,i) in calls" :key="i">
-                <td class="font-mono text-muted audit-time-cell" :title="c.time">{{ formatAuditTime(c.time) }}</td>
-                <td>
-                  <span class="method-tag mini" :class="c.method.toLowerCase()">{{ c.method }}</span>
-                  <code class="path-mono">{{ c.path }}</code>
-                </td>
-                <td>
-                  <span :class="['log-status-pill', c.result === 'success' || c.result === 'ok' ? 'pass' : 'fail']">
-                    {{ c.result }}
-                  </span>
-                </td>
-                <td>{{ c.durationMs ? `${c.durationMs} ms` : '—' }}</td>
-                <td>{{ c.rowOrAffectedCount ?? '—' }}</td>
-                <td>
-                  <details class="log-details">
-                    <summary class="log-summary-btn">展开详情</summary>
-                    <pre class="log-json">{{ JSON.stringify(c, null, 2) }}</pre>
-                  </details>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-else-if="!callsReason" class="empty-inline">暂无正式调用记录</p>
-        </div>
-      </section>
-    </main>
-
-    <!-- Section 3: Versions History -->
-    <main v-show="section === 'versions'" class="aux-page-main">
-      <section class="aux-card">
-        <div class="aux-card-header">
-          <div class="aux-card-title">
-            <History :size="16" class="title-ico blue" />
-            <div>
-              <h2>版本历史与快照</h2>
-              <span class="card-desc">每次保存或发布会自动生成不可变修订快照，支持一键安全回退</span>
-            </div>
-          </div>
-          <button class="btn ghost btn-sm" :disabled="revisionsBusy || !endpoint" @click="loadRevisions" title="刷新版本记录">
-            <RotateCcw :size="12" /> 刷新记录
-          </button>
-        </div>
-
-        <p v-if="versionsError" class="badbox">{{ versionsError }}</p>
-        <div class="table-scroll">
-          <table v-if="revisions.length" class="aux-table">
-            <thead>
-              <tr>
-                <th style="width: 110px">修订标识</th>
-                <th style="width: 180px">状态标识</th>
-                <th style="width: 220px">请求定义</th>
-                <th>SQL 摘要</th>
-                <th style="width: 140px; text-align: right">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in revisions" :key="r.revisionId">
-                <td><code class="revision-code">{{ shortId(r.revisionId) }}</code></td>
-                <td>
-                  <span v-if="r.published" class="badge-tag published">● 线上运行</span>
-                  <span v-if="r.currentDraft" class="badge-tag draft">● 当前草稿</span>
-                  <span v-if="!r.published && !r.currentDraft" class="badge-tag history">历史快照</span>
-                </td>
-                <td>
-                  <span class="method-tag mini" :class="(r.method || '').toLowerCase()">{{ r.method || '—' }}</span>
-                  <code class="path-mono">{{ r.path || '—' }}</code>
-                </td>
-                <td>
-                  <code class="sql-preview-snippet" :title="r.sqlPreview || undefined">{{ r.sqlPreview || '（无预览）' }}</code>
-                </td>
-                <td class="action-cell">
-                  <span v-if="r.currentDraft" class="current-draft-label">当前草稿</span>
-                  <button
-                    v-else
-                    type="button"
-                    class="btn-rollback"
-                    :disabled="!!busy"
-                    @click="rollback(r.revisionId)"
-                    title="将此版本复制为未测试的新草稿"
-                  >
-                    <RotateCcw :size="12" /> 回退为新草稿
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-else class="empty-inline">{{ revisionsBusy ? '加载中…' : '暂无修订记录' }}</p>
-        </div>
-      </section>
+      <div class="publish-log-shortcut">
+        <button class="btn line btn-sm" type="button" @click="goToEndpointCallLogs" title="查看当前接口的正式调用记录">
+          <ScrollText :size="13" /> 查看本接口调用日志 <ArrowRight :size="13" />
+        </button>
+      </div>
     </main>
 
     <!-- Section 4: Interface Documentation -->
@@ -1816,16 +1693,18 @@ onBeforeUnmount(() => {
           <div class="doc-overview-bar">
             <div class="doc-title-row">
               <span class="method-tag large" :class="docContract.method.toLowerCase()">{{ docContract.method }}</span>
-              <code class="doc-path">{{ docContract.path || '（未设置调用路径）' }}</code>
+              <code class="doc-path">{{ docRequestPath || '（未设置调用路径）' }}</code>
               <span class="doc-name">{{ docMode === 'published' ? '已发布接口' : form.name || '未命名接口' }}</span>
             </div>
             <div class="doc-sub-pills">
-              <span class="doc-pill">
-                {{ docMode === 'published' ? '发布快照 ' + shortId(docContract.revisionId) : dirty ? '当前草稿 (含未保存修改)' : '已保存草稿 ' + shortId(docContract.revisionId) }}
+              <span class="doc-pill" :title="docContract.revisionId || undefined">
+                {{ docVersionPill }}
               </span>
               <span class="doc-pill">PostgreSQL</span>
               <span class="doc-pill">{{ docContract.responseShape ?? 'rows' }} 外形</span>
               <span class="doc-pill">{{ docContract.responseEncoding ?? 'legacy' }} 编码</span>
+              <span class="doc-pill">{{ docContract.pathMode === 'custom' ? '自定义完整路径' : '默认前缀' }}</span>
+              <span class="doc-pill">成功 HTTP {{ docContract.successHttpStatus ?? 200 }}</span>
             </div>
           </div>
 
@@ -1893,6 +1772,11 @@ onBeforeUnmount(() => {
             <div class="code-viewport">
               <pre class="formatted-json">{{ docRequest }}</pre>
             </div>
+            <div class="doc-section-head">
+              <h3>cURL 调用示例</h3>
+              <button class="btn ghost btn-xs" @click="copy(docCurl)" title="复制 cURL"><Copy :size="12" /> 复制 cURL</button>
+            </div>
+            <div class="code-viewport"><pre class="formatted-json">{{ docCurl }}</pre></div>
           </div>
 
           <!-- Section: Response Specification & Sample -->
@@ -1970,6 +1854,16 @@ onBeforeUnmount(() => {
               <Loader2 v-if="busy === 'test' || busy === 'save-test'" :size="12" class="spin" />
               <Play v-else :size="12" />
               <span>{{ busy === 'test' || busy === 'save-test' ? '执行中…' : (endpoint && !dirty && !testInputDirty ? '测试运行' : '保存并测试') }}</span>
+            </button>
+            <button
+              v-if="result && !result.unreachable && result.outcome === 'passed' && !expired"
+              type="button"
+              class="btn btn-sm btn-publish-nav"
+              title="测试已通过，前往「发布与调用」页面发布线上版本"
+              @click="goToPublish"
+            >
+              <Rocket :size="12" />
+              <span>前往发布</span>
             </button>
             <button
               type="button"
@@ -2113,11 +2007,13 @@ onBeforeUnmount(() => {
       <section class="modal-dialog confirm-dialog" role="dialog" aria-modal="true" aria-label="确认操作">
         <div class="confirm-dialog-header">
           <div class="confirm-icon-wrap" :class="{ danger: confirmIsDanger, warning: !confirmIsDanger }">
-            <AlertTriangle :size="20" />
+            <AlertTriangle v-if="confirmIsDanger" :size="20" />
+            <Terminal v-else-if="confirmMessage.includes('测试')" :size="20" />
+            <AlertTriangle v-else :size="20" />
           </div>
           <div class="confirm-title-box">
-            <h3 class="confirm-title">确认操作</h3>
-            <span class="confirm-sub">请确认您的操作以保证数据安全</span>
+            <h3 class="confirm-title">{{ confirmMessage.includes('测试') ? '开始测试' : '确认操作' }}</h3>
+            <span class="confirm-sub">{{ confirmIsDanger ? '请确认您的操作以保证数据安全' : confirmMessage.includes('测试') ? '草稿已保存，请确认是否打开测试工作台并开始测试' : '请确认您的操作' }}</span>
           </div>
           <button type="button" class="dialog-close-btn" aria-label="关闭" @click="answerConfirm(false)">
             <X :size="16" />
@@ -2229,6 +2125,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.publish-log-shortcut { display: flex; justify-content: flex-end; }
 /* Full-height Workbench container within main layout */
 .workbench-viewport {
   width: 100%;
@@ -2409,17 +2306,26 @@ onBeforeUnmount(() => {
   color: #64748b;
 }
 
-/* Middle Nav Tabs */
+/* Middle Nav - Step Guide and Standalone Tabs */
 .toolbar-nav {
-  display: flex;
-  gap: 2px;
-  background: #f1f5fa;
-  padding: 2px;
-  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
   flex-shrink: 0;
 }
 
-.toolbar-nav button {
+.step-guide-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #f1f5fa;
+  padding: 3px 5px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+}
+
+.toolbar-nav .step-item {
   border: 0;
   background: transparent;
   display: inline-flex;
@@ -2427,21 +2333,161 @@ onBeforeUnmount(() => {
   gap: 5px;
   font-size: 12px;
   color: #64748b;
-  padding: 4px 10px;
-  border-radius: 4px;
+  padding: 3px 8px;
+  border-radius: 5px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all 0.15s ease;
+  line-height: normal;
+  user-select: none;
 }
 
-.toolbar-nav button:hover {
-  color: #1e293b;
+.toolbar-nav .step-item:hover {
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.6);
 }
 
-.toolbar-nav button.active {
+.toolbar-nav .step-item.active {
   background: #ffffff;
   color: #0052d9;
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  box-shadow: 0 1px 3px rgba(0, 82, 217, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  transition: all 0.15s ease;
+}
+
+.toolbar-nav .step-item:hover .step-num {
+  background: #cbd5e1;
+  color: #1e293b;
+}
+
+.toolbar-nav .step-item.active .step-num {
+  background: #0052d9;
+  color: #ffffff;
+}
+
+.step-icon {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.toolbar-nav .step-item.active .step-icon {
+  opacity: 1;
+}
+
+.step-label {
+  white-space: nowrap;
+}
+
+.step-divider {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  padding: 0 1px;
+  user-select: none;
+}
+
+/* Standalone Nav Items: Independent Color Themed Buttons */
+.standalone-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.toolbar-nav .standalone-nav-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  line-height: normal;
+  user-select: none;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.toolbar-nav .standalone-nav-item .nav-btn-icon {
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.toolbar-nav .standalone-nav-item:hover .nav-btn-icon {
+  transform: scale(1.08);
+}
+
+/* 接口文档：优雅湖蓝主题 */
+.toolbar-nav .standalone-nav-item.doc-btn {
+  background: #f0f7ff;
+  border: 1px solid #bfdbfe;
+  color: #0369a1;
+}
+
+.toolbar-nav .standalone-nav-item.doc-btn .nav-btn-icon {
+  color: #0284c7;
+}
+
+.toolbar-nav .standalone-nav-item.doc-btn:hover {
+  background: #e0f2fe;
+  border-color: #93c5fd;
+  color: #0284c7;
+}
+
+.toolbar-nav .standalone-nav-item.doc-btn.active {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(2, 132, 199, 0.35);
+}
+
+.toolbar-nav .standalone-nav-item.doc-btn.active .nav-btn-icon {
+  color: #ffffff;
+}
+
+/* 版本记录：典雅紫罗兰主题 */
+.toolbar-nav .standalone-nav-item.version-btn {
+  background: #faf5ff;
+  border: 1px solid #e9d5ff;
+  color: #6b21a8;
+}
+
+.toolbar-nav .standalone-nav-item.version-btn .nav-btn-icon {
+  color: #7c3aed;
+}
+
+.toolbar-nav .standalone-nav-item.version-btn:hover {
+  background: #f3e8ff;
+  border-color: #d8b4fe;
+  color: #581c87;
+}
+
+.toolbar-nav .standalone-nav-item.version-btn.active {
+  background: #7c3aed;
+  border-color: #7c3aed;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(124, 58, 237, 0.35);
+}
+
+.toolbar-nav .standalone-nav-item.version-btn.active .nav-btn-icon {
+  color: #ffffff;
 }
 
 /* Toolbar Right */
@@ -2515,10 +2561,18 @@ onBeforeUnmount(() => {
 /* Row 1: Core Form Inputs */
 .config-row-main {
   display: grid;
-  grid-template-columns: 1.2fr 110px 1.5fr 1.5fr;
+  grid-template-columns: 1.1fr 100px 2.4fr 140px 1.3fr;
   gap: 12px;
   align-items: flex-end;
 }
+
+.route-path-controls { display: flex; gap: 6px; min-width: 0; align-items: center; }
+.route-path-controls .path-mode-select { width: 130px; flex-shrink: 0; }
+.route-path-controls input { min-width: 0; width: 100%; }
+.route-config-preview { display: flex; flex-wrap: wrap; gap: 4px 18px; color: #64748b; font-size: 11px; line-height: 1.6; }
+.route-config-preview code { overflow-wrap: anywhere; }
+.route-config-error { flex-basis: 100%; color: #b42318; }
+.route-snapshot-meta { display: block; margin: 6px 0 0; font-size: 11px; color: #64748b; }
 
 .config-field {
   display: flex;
@@ -2752,9 +2806,18 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  gap: 8px;
   position: relative;
   margin-top: 6px;
+}
+
+.table-context-active { color: #0052d9; background: #edf3ff; border-color: #b8d1ff; }
+.sql-editor-container > :deep(.primary-sql-editor) { min-width: 0; flex: 1 1 0; }
+@media (max-width: 1100px) {
+  .sql-editor-container:has(#sql-table-context) { flex-direction: column; overflow-y: auto; }
+  .sql-editor-container:has(#sql-table-context) > :deep(.table-context-panel) { width: 100%; height: 280px; min-height: 220px; flex: 0 0 280px; }
+  .sql-editor-container:has(#sql-table-context) > :deep(.primary-sql-editor) { min-height: 340px; height: 340px !important; flex: 0 0 340px; }
 }
 
 .sql-editor-container :deep(.primary-sql-editor) {
@@ -3405,6 +3468,18 @@ onBeforeUnmount(() => {
   gap: 12px;
 }
 
+.publish-address-section {
+  margin-top: 10px;
+}
+
+.publish-address-section .field-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  margin-bottom: 5px;
+}
+
 .endpoint-url-bar {
   display: flex;
   align-items: center;
@@ -3412,19 +3487,22 @@ onBeforeUnmount(() => {
   background: #f8fafc;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
-  padding: 5px 8px;
-  margin-top: 4px;
+  padding: 6px 10px;
+  margin-top: 2px;
 }
 
 .endpoint-url-text {
   flex: 1;
-  font-family: ui-monospace, 'SF Mono', monospace;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   font-size: 12px;
   color: #0f172a;
+  word-break: break-all;
+  user-select: all;
+  letter-spacing: -0.01em;
 }
 
 .empty-url-hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: #94a3b8;
   padding: 6px 0;
 }
@@ -3713,6 +3791,45 @@ onBeforeUnmount(() => {
 }
 
 /* Docs View */
+.doc-switch-group {
+  display: flex;
+  align-items: center;
+}
+
+.doc-switch-group .segmented {
+  display: inline-flex;
+  background: #f1f5fa;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.doc-switch-group .segmented button {
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  font-size: 11.5px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1.4;
+  font-weight: 500;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.doc-switch-group .segmented button:hover {
+  color: #1e293b;
+}
+
+.doc-switch-group .segmented button.active {
+  background: #ffffff;
+  color: #0052d9;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
 .doc-overview-bar {
   background: #f8fafc;
   border: 1px solid #e2e8f0;
@@ -3762,6 +3879,12 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid #f1f5f9;
+}
+
+.doc-section .code-viewport {
+  height: auto;
+  min-height: 60px;
+  max-height: 360px;
 }
 
 .doc-section-head {
@@ -3924,6 +4047,28 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.btn-publish-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #059669;
+  color: #ffffff;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 0 10px;
+  height: 28px;
+  font-size: 12px;
+  box-shadow: 0 1px 2px rgba(5, 150, 105, 0.2);
+  transition: all 0.15s ease;
+  border: 1px solid #059669;
+  cursor: pointer;
+}
+
+.btn-publish-nav:hover {
+  background: #047857;
+  border-color: #047857;
 }
 
 .dialog-tool-btn {

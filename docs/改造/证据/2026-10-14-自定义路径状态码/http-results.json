@@ -1,0 +1,5779 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "check": "A04 old defaults preserve prefixed path and200",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A04 explicit defaults do not change revision",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A04 old prefixed invocation remains200 withJSON",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A08 save and reload preserve custom full path and201",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A05/A15 preview and published contract show201",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A05/A20 custom201 returns intact configuredJSON",
+      "status": "passed",
+      "detail": {
+        "code": "0000",
+        "message": "成功",
+        "data": {
+          "rows": [
+            {
+              "state": "X"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "check": "A05 custom has no silent prefixed alias",
+      "status": "passed",
+      "detail": 400
+    },
+    {
+      "check": "A06 status200 returns JSON",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A06 status202 returns JSON",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A06 status207 returns JSON",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A06 status226 returns JSON",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A06 status299 returns JSON",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A06/A07 reject204205 and invalid statuses on create/update",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A07 reject204205 in draft test",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A13 reserved and malformed paths rejected",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A09 draft change invalidates proof",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A09 old published path still returns201JSON",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A09 new draft path not callable",
+      "status": "passed",
+      "detail": 400
+    },
+    {
+      "check": "A09 untested publish blocked",
+      "status": "passed",
+      "detail": {
+        "ok": false,
+        "blocked": true,
+        "message": "整份脚本还没测过，不能发布。",
+        "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+        "revisionNumber": 3,
+        "blockReasons": [
+          {
+            "message": "整份脚本还没测过，不能发布。",
+            "code": "TEST_REQUIRED"
+          }
+        ],
+        "requestId": "custom-route-independent-acceptance"
+      }
+    },
+    {
+      "check": "A10 publish switches old and new paths/status",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A12 method+full path dispatches correctly",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A11 cross app conflict409 retains old publication",
+      "status": "passed",
+      "detail": "VERSION_CONFLICT"
+    },
+    {
+      "check": "A11 custom and prefixed collisions share unique key",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A14 validation and malformedJSON keep error status/body",
+      "status": "passed",
+      "detail": {
+        "missing": {
+          "code": "9999",
+          "message": "缺少参数 state（request.filter.state）",
+          "data": null,
+          "errorId": "876b5cb3f61044dd84e50e686572452f",
+          "requestId": "custom-route-independent-acceptance"
+        },
+        "invalidJSON": {
+          "code": "9999",
+          "message": "无法按 JSON 解析",
+          "data": null,
+          "errorId": "221e9af4be4346018011b64faae442a4",
+          "requestId": "custom-route-independent-acceptance"
+        }
+      }
+    },
+    {
+      "check": "A18 historical custom201 config remains immutable",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A18 restore creates untested new draft without publishing",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A16/A17 PG reopen preserves draft and published contract",
+      "status": "passed",
+      "detail": null
+    },
+    {
+      "check": "A15 invocation log carries published path/status/revision",
+      "status": "passed",
+      "detail": null
+    }
+  ],
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "98cf48f2-c3f6-40d3-b631-9d0cf080f74a",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "默认兼容",
+        "path": "/legacy",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "prefixed",
+        "successHttpStatus": 200,
+        "requestPath": "/api/open/custom_route_acceptance/legacy",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 1 AS n",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "0ff62cb5-4b40-414f-9525-2740cec9bdc6",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:12.595409+08:00",
+        "updatedAt": "2026-10-14T11:09:12.595409+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:12 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1245"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/98cf48f2-c3f6-40d3-b631-9d0cf080f74a",
+      "httpStatus": 200,
+      "body": {
+        "id": "98cf48f2-c3f6-40d3-b631-9d0cf080f74a",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "默认兼容",
+        "path": "/legacy",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "prefixed",
+        "successHttpStatus": 200,
+        "requestPath": "/api/open/custom_route_acceptance/legacy",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 1 AS n",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "0ff62cb5-4b40-414f-9525-2740cec9bdc6",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 2,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:12.595409+08:00",
+        "updatedAt": "2026-10-14T11:09:12.650169+08:00",
+        "willUnpublish": false,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:12 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1267"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/98cf48f2-c3f6-40d3-b631-9d0cf080f74a/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "n"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "n"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "n",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "n": 1
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:12.80071+08:00",
+        "responsePreview": {
+          "status": 200,
+          "body": {
+            "rows": [
+              {
+                "n": 1
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "0ff62cb5-4b40-414f-9525-2740cec9bdc6",
+        "revisionNumber": 1,
+        "testedRevisionId": "0ff62cb5-4b40-414f-9525-2740cec9bdc6",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:12 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "759"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/98cf48f2-c3f6-40d3-b631-9d0cf080f74a/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：POST http://127.0.0.1:53681/api/open/custom_route_acceptance/legacy",
+        "revisionId": "0ff62cb5-4b40-414f-9525-2740cec9bdc6",
+        "revisionNumber": 1,
+        "callUrl": "POST http://127.0.0.1:53681/api/open/custom_route_acceptance/legacy",
+        "method": "POST",
+        "path": "/legacy",
+        "publishedRevisionId": "0ff62cb5-4b40-414f-9525-2740cec9bdc6",
+        "publishedRevisionNumber": 1,
+        "publishedAt": "2026-10-14T11:09:12.866236+08:00",
+        "publishedContract": {
+          "revisionId": "0ff62cb5-4b40-414f-9525-2740cec9bdc6",
+          "revisionNumber": 1,
+          "method": "POST",
+          "path": "/legacy",
+          "pathMode": "prefixed",
+          "successHttpStatus": 200,
+          "requestPath": "/api/open/custom_route_acceptance/legacy",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:12 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "973"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/open/custom_route_acceptance/legacy",
+      "httpStatus": 200,
+      "body": {
+        "rows": [
+          {
+            "n": 1
+          }
+        ]
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:12 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "18"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "0a2139bf-bf23-4631-b6c1-9f52e85b4a03",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:12.940763+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:12 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1477"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 2,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:12.985916+08:00",
+        "willUnpublish": false,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1559"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 2,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:12.985916+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1535"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "state"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "state"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "state",
+              "dbType": "varchar",
+              "jsonType": "string",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "state": "X"
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "responsePreview": {
+          "status": 201,
+          "body": {
+            "code": "0000",
+            "message": "成功",
+            "data": {
+              "rows": [
+                {
+                  "state": "X"
+                }
+              ]
+            }
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "829"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：POST http://127.0.0.1:53681/acceptance/staff/query",
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "method": "POST",
+        "path": "/acceptance/staff/query",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1226"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/staff/query",
+      "httpStatus": 201,
+      "body": {
+        "code": "0000",
+        "message": "成功",
+        "data": {
+          "rows": [
+            {
+              "state": "X"
+            }
+          ]
+        }
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "66"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/open/custom_route_acceptance/acceptance/staff/query",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "没有这个接口",
+        "errorId": "aefbe92a94ad4f8e8c921871c4323bd9",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "147"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "0acc3aa4-b37d-4d6f-b5ef-1e9b134d6219",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "code200",
+        "path": "/acceptance/code/200",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 200,
+        "requestPath": "/acceptance/code/200",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 200 AS n",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "450a0871-6106-48dd-b5a9-f7e8785d8c5f",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:13.32117+08:00",
+        "updatedAt": "2026-10-14T11:09:13.32117+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1231"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/0acc3aa4-b37d-4d6f-b5ef-1e9b134d6219/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "n"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "n"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "n",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "n": 200
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:13.416048+08:00",
+        "responsePreview": {
+          "status": 200,
+          "body": {
+            "rows": [
+              {
+                "n": 200
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "450a0871-6106-48dd-b5a9-f7e8785d8c5f",
+        "revisionNumber": 1,
+        "testedRevisionId": "450a0871-6106-48dd-b5a9-f7e8785d8c5f",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "764"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/0acc3aa4-b37d-4d6f-b5ef-1e9b134d6219/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：POST http://127.0.0.1:53681/acceptance/code/200",
+        "revisionId": "450a0871-6106-48dd-b5a9-f7e8785d8c5f",
+        "revisionNumber": 1,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/code/200",
+        "method": "POST",
+        "path": "/acceptance/code/200",
+        "publishedRevisionId": "450a0871-6106-48dd-b5a9-f7e8785d8c5f",
+        "publishedRevisionNumber": 1,
+        "publishedAt": "2026-10-14T11:09:13.50406+08:00",
+        "publishedContract": {
+          "revisionId": "450a0871-6106-48dd-b5a9-f7e8785d8c5f",
+          "revisionNumber": 1,
+          "method": "POST",
+          "path": "/acceptance/code/200",
+          "pathMode": "custom",
+          "successHttpStatus": 200,
+          "requestPath": "/acceptance/code/200",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "936"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/code/200",
+      "httpStatus": 200,
+      "body": {
+        "rows": [
+          {
+            "n": 200
+          }
+        ]
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "20"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "4bc577c4-f233-41e6-83d0-62744e2113af",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "code202",
+        "path": "/acceptance/code/202",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 202,
+        "requestPath": "/acceptance/code/202",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 202 AS n",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "06d72b9d-3f02-4b93-b1de-b9459f99589d",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:13.580313+08:00",
+        "updatedAt": "2026-10-14T11:09:13.580313+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1233"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/4bc577c4-f233-41e6-83d0-62744e2113af/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "n"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "n"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "n",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "n": 202
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:13.689555+08:00",
+        "responsePreview": {
+          "status": 202,
+          "body": {
+            "rows": [
+              {
+                "n": 202
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "06d72b9d-3f02-4b93-b1de-b9459f99589d",
+        "revisionNumber": 1,
+        "testedRevisionId": "06d72b9d-3f02-4b93-b1de-b9459f99589d",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "764"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/4bc577c4-f233-41e6-83d0-62744e2113af/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：POST http://127.0.0.1:53681/acceptance/code/202",
+        "revisionId": "06d72b9d-3f02-4b93-b1de-b9459f99589d",
+        "revisionNumber": 1,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/code/202",
+        "method": "POST",
+        "path": "/acceptance/code/202",
+        "publishedRevisionId": "06d72b9d-3f02-4b93-b1de-b9459f99589d",
+        "publishedRevisionNumber": 1,
+        "publishedAt": "2026-10-14T11:09:13.792197+08:00",
+        "publishedContract": {
+          "revisionId": "06d72b9d-3f02-4b93-b1de-b9459f99589d",
+          "revisionNumber": 1,
+          "method": "POST",
+          "path": "/acceptance/code/202",
+          "pathMode": "custom",
+          "successHttpStatus": 202,
+          "requestPath": "/acceptance/code/202",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "937"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/code/202",
+      "httpStatus": 202,
+      "body": {
+        "rows": [
+          {
+            "n": 202
+          }
+        ]
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "20"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "6ff99d1f-7ab9-4189-837e-5a7246df09ba",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "code207",
+        "path": "/acceptance/code/207",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 207,
+        "requestPath": "/acceptance/code/207",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 207 AS n",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "5c059248-fd94-40fc-bc51-dd7bc0ed5af7",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:13.857216+08:00",
+        "updatedAt": "2026-10-14T11:09:13.857216+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1233"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/6ff99d1f-7ab9-4189-837e-5a7246df09ba/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "n"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "n"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "n",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "n": 207
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:13.910728+08:00",
+        "responsePreview": {
+          "status": 207,
+          "body": {
+            "rows": [
+              {
+                "n": 207
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "5c059248-fd94-40fc-bc51-dd7bc0ed5af7",
+        "revisionNumber": 1,
+        "testedRevisionId": "5c059248-fd94-40fc-bc51-dd7bc0ed5af7",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:13 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "764"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/6ff99d1f-7ab9-4189-837e-5a7246df09ba/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：POST http://127.0.0.1:53681/acceptance/code/207",
+        "revisionId": "5c059248-fd94-40fc-bc51-dd7bc0ed5af7",
+        "revisionNumber": 1,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/code/207",
+        "method": "POST",
+        "path": "/acceptance/code/207",
+        "publishedRevisionId": "5c059248-fd94-40fc-bc51-dd7bc0ed5af7",
+        "publishedRevisionNumber": 1,
+        "publishedAt": "2026-10-14T11:09:14.002244+08:00",
+        "publishedContract": {
+          "revisionId": "5c059248-fd94-40fc-bc51-dd7bc0ed5af7",
+          "revisionNumber": 1,
+          "method": "POST",
+          "path": "/acceptance/code/207",
+          "pathMode": "custom",
+          "successHttpStatus": 207,
+          "requestPath": "/acceptance/code/207",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "937"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/code/207",
+      "httpStatus": 207,
+      "body": {
+        "rows": [
+          {
+            "n": 207
+          }
+        ]
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "20"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "1ce1e1a3-9dd1-4dbe-933f-c1b0b7cab1ff",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "code226",
+        "path": "/acceptance/code/226",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 226,
+        "requestPath": "/acceptance/code/226",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 226 AS n",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "74ba167b-7732-49d9-a13a-71b7828ed779",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:14.128208+08:00",
+        "updatedAt": "2026-10-14T11:09:14.128208+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1233"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/1ce1e1a3-9dd1-4dbe-933f-c1b0b7cab1ff/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "n"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "n"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "n",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "n": 226
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:14.236731+08:00",
+        "responsePreview": {
+          "status": 226,
+          "body": {
+            "rows": [
+              {
+                "n": 226
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "74ba167b-7732-49d9-a13a-71b7828ed779",
+        "revisionNumber": 1,
+        "testedRevisionId": "74ba167b-7732-49d9-a13a-71b7828ed779",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "764"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/1ce1e1a3-9dd1-4dbe-933f-c1b0b7cab1ff/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：POST http://127.0.0.1:53681/acceptance/code/226",
+        "revisionId": "74ba167b-7732-49d9-a13a-71b7828ed779",
+        "revisionNumber": 1,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/code/226",
+        "method": "POST",
+        "path": "/acceptance/code/226",
+        "publishedRevisionId": "74ba167b-7732-49d9-a13a-71b7828ed779",
+        "publishedRevisionNumber": 1,
+        "publishedAt": "2026-10-14T11:09:14.342555+08:00",
+        "publishedContract": {
+          "revisionId": "74ba167b-7732-49d9-a13a-71b7828ed779",
+          "revisionNumber": 1,
+          "method": "POST",
+          "path": "/acceptance/code/226",
+          "pathMode": "custom",
+          "successHttpStatus": 226,
+          "requestPath": "/acceptance/code/226",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "937"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/code/226",
+      "httpStatus": 226,
+      "body": {
+        "rows": [
+          {
+            "n": 226
+          }
+        ]
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "20"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "a76b1575-b36b-45ce-bd38-ff98abb5df24",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "code299",
+        "path": "/acceptance/code/299",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 299,
+        "requestPath": "/acceptance/code/299",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 299 AS n",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "e6d92874-9f64-413b-8479-12d03bc26afc",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:14.639407+08:00",
+        "updatedAt": "2026-10-14T11:09:14.639407+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1233"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/a76b1575-b36b-45ce-bd38-ff98abb5df24/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "n"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "n"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "n",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "n": 299
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:14.728294+08:00",
+        "responsePreview": {
+          "status": 299,
+          "body": {
+            "rows": [
+              {
+                "n": 299
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "e6d92874-9f64-413b-8479-12d03bc26afc",
+        "revisionNumber": 1,
+        "testedRevisionId": "e6d92874-9f64-413b-8479-12d03bc26afc",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "764"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/a76b1575-b36b-45ce-bd38-ff98abb5df24/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：POST http://127.0.0.1:53681/acceptance/code/299",
+        "revisionId": "e6d92874-9f64-413b-8479-12d03bc26afc",
+        "revisionNumber": 1,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/code/299",
+        "method": "POST",
+        "path": "/acceptance/code/299",
+        "publishedRevisionId": "e6d92874-9f64-413b-8479-12d03bc26afc",
+        "publishedRevisionNumber": 1,
+        "publishedAt": "2026-10-14T11:09:14.8315+08:00",
+        "publishedContract": {
+          "revisionId": "e6d92874-9f64-413b-8479-12d03bc26afc",
+          "revisionNumber": 1,
+          "method": "POST",
+          "path": "/acceptance/code/299",
+          "pathMode": "custom",
+          "successHttpStatus": 299,
+          "requestPath": "/acceptance/code/299",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "935"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/code/299",
+      "httpStatus": 299,
+      "body": {
+        "rows": [
+          {
+            "n": 299
+          }
+        ]
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "20"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:14 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/test",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/test",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "成功 HTTP 状态码必须是 200 到 299 的整数，且不能是 204 或 205",
+        "field": "successHttpStatus",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "191"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "这个路径已被管理接口或站点资源保留",
+        "field": "path",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "150"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "这个路径已被管理接口或站点资源保留",
+        "field": "path",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "150"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "这个路径已被管理接口或站点资源保留",
+        "field": "path",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "150"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "这个路径已被管理接口或站点资源保留",
+        "field": "path",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "150"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "自定义路径要以 / 开头，长度 2 到 256，不能以 / 结尾或包含重复斜杠",
+        "field": "path",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "190"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "自定义路径只接受字母、数字、_、-、.、~，且不能包含 . 或 .. 段、编码、查询串或通配符",
+        "field": "path",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:15 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "218"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "自定义路径要以 / 开头，长度 2 到 256，不能以 / 结尾或包含重复斜杠",
+        "field": "path",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "190"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "自定义路径要以 / 开头，长度 2 到 256，不能以 / 结尾或包含重复斜杠",
+        "field": "path",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "190"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "自定义路径只接受字母、数字、_、-、.、~，且不能包含 . 或 .. 段、编码、查询串或通配符",
+        "field": "path",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "218"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "自定义路径只接受字母、数字、_、-、.、~，且不能包含 . 或 .. 段、编码、查询串或通配符",
+        "field": "path",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "218"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query-v2",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 202,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "passed",
+        "testCurrent": true,
+        "testedStamp": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedAt": "2026-10-14T11:09:13.080334+08:00",
+        "testedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "testedRevisionNumber": 2,
+        "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "revisionNumber": 2,
+        "outputFields": [
+          "state"
+        ],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": false,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 2,
+        "lastTest": {
+          "outcome": "passed",
+          "committed": false,
+          "rolledBack": true,
+          "transactionStatus": "rolled_back",
+          "limitExceeded": null,
+          "message": "",
+          "statements": [
+            {
+              "index": 1,
+              "kind": "read",
+              "status": "success",
+              "affectedRows": -1,
+              "returnedFields": [
+                "state"
+              ],
+              "message": ""
+            }
+          ],
+          "outputFields": [
+            "state"
+          ],
+          "testedAt": "2026-10-14T11:09:13.080334+08:00",
+          "draft": false,
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2
+        },
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:13.154754+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2840"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query-v2",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 202,
+        "requestPath": "/acceptance/staff/query-v2",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+        "revisionNumber": 3,
+        "outputFields": [],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:13.154754+08:00",
+        "publishedRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "publishedRevisionNumber": 2,
+        "publishedContract": {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": true,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query",
+        "rowVersion": 3,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:16.163448+08:00",
+        "willUnpublish": false,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2374"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/staff/query",
+      "httpStatus": 201,
+      "body": {
+        "code": "0000",
+        "message": "成功",
+        "data": {
+          "rows": [
+            {
+              "state": "X"
+            }
+          ]
+        }
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "66"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/staff/query-v2",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "没有这个接口",
+        "errorId": "5500edf94f5246f382baa75d4519503b",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "147"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": false,
+        "blocked": true,
+        "message": "整份脚本还没测过，不能发布。",
+        "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+        "revisionNumber": 3,
+        "blockReasons": [
+          {
+            "message": "整份脚本还没测过，不能发布。",
+            "code": "TEST_REQUIRED"
+          }
+        ],
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "300"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "state"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "state"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "state",
+              "dbType": "varchar",
+              "jsonType": "string",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "state": "X"
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:16.362361+08:00",
+        "responsePreview": {
+          "status": 202,
+          "body": {
+            "code": "0000",
+            "message": "成功",
+            "data": {
+              "rows": [
+                {
+                  "state": "X"
+                }
+              ]
+            }
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+        "revisionNumber": 3,
+        "testedRevisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+        "testedRevisionNumber": 3,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "829"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：POST http://127.0.0.1:53681/acceptance/staff/query-v2",
+        "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+        "revisionNumber": 3,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query-v2",
+        "method": "POST",
+        "path": "/acceptance/staff/query-v2",
+        "publishedRevisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+        "publishedRevisionNumber": 3,
+        "publishedAt": "2026-10-14T11:09:16.46893+08:00",
+        "publishedContract": {
+          "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+          "revisionNumber": 3,
+          "method": "POST",
+          "path": "/acceptance/staff/query-v2",
+          "pathMode": "custom",
+          "successHttpStatus": 202,
+          "requestPath": "/acceptance/staff/query-v2",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1240"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/staff/query",
+      "httpStatus": 400,
+      "body": {
+        "code": "VALIDATION",
+        "message": "没有这个接口",
+        "errorId": "50846a888ed449a7842cbc2c742dad87",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "147"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/staff/query-v2",
+      "httpStatus": 202,
+      "body": {
+        "code": "0000",
+        "message": "成功",
+        "data": {
+          "rows": [
+            {
+              "state": "X"
+            }
+          ]
+        }
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "66"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "8516d8da-b6ee-4255-aa79-8c9cecf376d5",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "sharedGET",
+        "path": "/acceptance/shared",
+        "method": "GET",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 200,
+        "requestPath": "/acceptance/shared",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 1 AS kind",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "0661b565-18c2-42b7-90c0-129400e490bd",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:16.634416+08:00",
+        "updatedAt": "2026-10-14T11:09:16.634416+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1231"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "ff4f85eb-0278-41a2-b925-49f16ba3d131",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "sharedPOST",
+        "path": "/acceptance/shared",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/shared",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 2 AS kind",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "078c67f1-8799-4279-b2ab-e0b65ffb70dd",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:16.699491+08:00",
+        "updatedAt": "2026-10-14T11:09:16.699491+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1233"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8516d8da-b6ee-4255-aa79-8c9cecf376d5/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "kind"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "kind"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "kind",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "kind": 1
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:16.775934+08:00",
+        "responsePreview": {
+          "status": 200,
+          "body": {
+            "rows": [
+              {
+                "kind": 1
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "0661b565-18c2-42b7-90c0-129400e490bd",
+        "revisionNumber": 1,
+        "testedRevisionId": "0661b565-18c2-42b7-90c0-129400e490bd",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "775"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8516d8da-b6ee-4255-aa79-8c9cecf376d5/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：GET http://127.0.0.1:53681/acceptance/shared",
+        "revisionId": "0661b565-18c2-42b7-90c0-129400e490bd",
+        "revisionNumber": 1,
+        "callUrl": "GET http://127.0.0.1:53681/acceptance/shared",
+        "method": "GET",
+        "path": "/acceptance/shared",
+        "publishedRevisionId": "0661b565-18c2-42b7-90c0-129400e490bd",
+        "publishedRevisionNumber": 1,
+        "publishedAt": "2026-10-14T11:09:16.870184+08:00",
+        "publishedContract": {
+          "revisionId": "0661b565-18c2-42b7-90c0-129400e490bd",
+          "revisionNumber": 1,
+          "method": "GET",
+          "path": "/acceptance/shared",
+          "pathMode": "custom",
+          "successHttpStatus": 200,
+          "requestPath": "/acceptance/shared",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:16 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "923"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/ff4f85eb-0278-41a2-b925-49f16ba3d131/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "kind"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "kind"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "kind",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "kind": 2
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:16.968965+08:00",
+        "responsePreview": {
+          "status": 201,
+          "body": {
+            "rows": [
+              {
+                "kind": 2
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "078c67f1-8799-4279-b2ab-e0b65ffb70dd",
+        "revisionNumber": 1,
+        "testedRevisionId": "078c67f1-8799-4279-b2ab-e0b65ffb70dd",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "775"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/ff4f85eb-0278-41a2-b925-49f16ba3d131/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：POST http://127.0.0.1:53681/acceptance/shared",
+        "revisionId": "078c67f1-8799-4279-b2ab-e0b65ffb70dd",
+        "revisionNumber": 1,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/shared",
+        "method": "POST",
+        "path": "/acceptance/shared",
+        "publishedRevisionId": "078c67f1-8799-4279-b2ab-e0b65ffb70dd",
+        "publishedRevisionNumber": 1,
+        "publishedAt": "2026-10-14T11:09:17.062487+08:00",
+        "publishedContract": {
+          "revisionId": "078c67f1-8799-4279-b2ab-e0b65ffb70dd",
+          "revisionNumber": 1,
+          "method": "POST",
+          "path": "/acceptance/shared",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/shared",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "927"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/acceptance/shared",
+      "httpStatus": 200,
+      "body": {
+        "rows": [
+          {
+            "kind": 1
+          }
+        ]
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "21"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/shared",
+      "httpStatus": 201,
+      "body": {
+        "rows": [
+          {
+            "kind": 2
+          }
+        ]
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "21"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps",
+      "httpStatus": 200,
+      "body": {
+        "id": "f180495a-5e29-4d6c-b51b-e0c03b5a1c56",
+        "name": "冲突验收应用",
+        "code": "custom_route_other",
+        "endpointCount": 0,
+        "createdAt": "2026-10-14T11:09:17.195826+08:00",
+        "updatedAt": "2026-10-14T11:09:17.195826+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "263"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/f180495a-5e29-4d6c-b51b-e0c03b5a1c56/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "8389af77-1bce-414f-93d7-1ed353aaa60c",
+        "appId": "f180495a-5e29-4d6c-b51b-e0c03b5a1c56",
+        "name": "conflict",
+        "path": "/acceptance/staff/query-v2",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query-v2",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 1 AS n",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "2296760e-fdce-4829-b726-6df538aeab34",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:17.259197+08:00",
+        "updatedAt": "2026-10-14T11:09:17.259197+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1244"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/f180495a-5e29-4d6c-b51b-e0c03b5a1c56/endpoints/8389af77-1bce-414f-93d7-1ed353aaa60c/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "n"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "n"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "n",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "n": 1
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:17.327189+08:00",
+        "responsePreview": {
+          "status": 201,
+          "body": {
+            "rows": [
+              {
+                "n": 1
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "2296760e-fdce-4829-b726-6df538aeab34",
+        "revisionNumber": 1,
+        "testedRevisionId": "2296760e-fdce-4829-b726-6df538aeab34",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "760"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/f180495a-5e29-4d6c-b51b-e0c03b5a1c56/endpoints/8389af77-1bce-414f-93d7-1ed353aaa60c/publish",
+      "httpStatus": 409,
+      "body": {
+        "code": "VERSION_CONFLICT",
+        "message": "已有接口占用 POST /acceptance/staff/query-v2",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "140"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/staff/query-v2",
+      "httpStatus": 202,
+      "body": {
+        "code": "0000",
+        "message": "成功",
+        "data": {
+          "rows": [
+            {
+              "state": "X"
+            }
+          ]
+        }
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "66"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/f180495a-5e29-4d6c-b51b-e0c03b5a1c56/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "02463a87-96e7-4061-b093-f9dd1b0f82ad",
+        "appId": "f180495a-5e29-4d6c-b51b-e0c03b5a1c56",
+        "name": "prefixConflict",
+        "path": "/api/open/custom_route_acceptance/legacy",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/api/open/custom_route_acceptance/legacy",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 1 AS n",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "e5a50440-5539-4c01-9b34-36c4161c8f96",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:17.454249+08:00",
+        "updatedAt": "2026-10-14T11:09:17.454249+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1278"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/f180495a-5e29-4d6c-b51b-e0c03b5a1c56/endpoints/02463a87-96e7-4061-b093-f9dd1b0f82ad/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "n"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "n"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "n",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "n": 1
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:17.511137+08:00",
+        "responsePreview": {
+          "status": 201,
+          "body": {
+            "rows": [
+              {
+                "n": 1
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "e5a50440-5539-4c01-9b34-36c4161c8f96",
+        "revisionNumber": 1,
+        "testedRevisionId": "e5a50440-5539-4c01-9b34-36c4161c8f96",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "760"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/f180495a-5e29-4d6c-b51b-e0c03b5a1c56/endpoints/02463a87-96e7-4061-b093-f9dd1b0f82ad/publish",
+      "httpStatus": 409,
+      "body": {
+        "code": "VERSION_CONFLICT",
+        "message": "已有接口占用 POST /api/open/custom_route_acceptance/legacy",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "154"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/staff/query-v2",
+      "httpStatus": 400,
+      "body": {
+        "code": "9999",
+        "message": "缺少参数 state（request.filter.state）",
+        "data": null,
+        "errorId": "876b5cb3f61044dd84e50e686572452f",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "179"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/staff/query-v2",
+      "httpStatus": 400,
+      "body": {
+        "code": "9999",
+        "message": "无法按 JSON 解析",
+        "data": null,
+        "errorId": "221e9af4be4346018011b64faae442a4",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "156"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/revisions",
+      "httpStatus": 200,
+      "body": [
+        {
+          "revisionId": "0a2139bf-bf23-4631-b6c1-9f52e85b4a03",
+          "revisionNumber": 1,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "nLVoaE8XQBE5dWPdlK1mh+2mQQ2KtiMCv/el1ngcPZA=\nConfig[responseShape=rows, responseTemplate=, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:201",
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "sqlPreview": "SELECT :state AS state",
+          "published": false,
+          "currentDraft": false
+        },
+        {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "nLVoaE8XQBE5dWPdlK1mh+2mQQ2KtiMCv/el1ngcPZA=\nConfig[responseShape=rows, responseTemplate={\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:201",
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "sqlPreview": "SELECT :state AS state",
+          "published": false,
+          "currentDraft": false
+        },
+        {
+          "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+          "revisionNumber": 3,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "I4j54L1OtbatkrwWSMB0O3QcXMRnT1lHrBgMw+HfI2A=\nConfig[responseShape=rows, responseTemplate={\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:202",
+          "method": "POST",
+          "path": "/acceptance/staff/query-v2",
+          "pathMode": "custom",
+          "successHttpStatus": 202,
+          "requestPath": "/acceptance/staff/query-v2",
+          "sqlPreview": "SELECT :state AS state",
+          "published": true,
+          "currentDraft": false
+        }
+      ],
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1896"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/rollback",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "3b40bf34-e333-4c75-892b-786b299e8233",
+        "revisionNumber": 4,
+        "outputFields": [],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:16.46893+08:00",
+        "publishedRevisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+        "publishedRevisionNumber": 3,
+        "publishedContract": {
+          "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+          "revisionNumber": 3,
+          "method": "POST",
+          "path": "/acceptance/staff/query-v2",
+          "pathMode": "custom",
+          "successHttpStatus": 202,
+          "requestPath": "/acceptance/staff/query-v2",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": true,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query-v2",
+        "rowVersion": 4,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:17.712163+08:00",
+        "ok": true,
+        "rolledBackFromRevisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+        "rolledBackFromRevisionNumber": 2,
+        "message": "已回退为新草稿（revisionId=3b40bf34-e333-4c75-892b-786b299e8233），请测试后再发布。线上快照未改。",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2598"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/acceptance/staff/query-v2",
+      "httpStatus": 202,
+      "body": {
+        "code": "0000",
+        "message": "成功",
+        "data": {
+          "rows": [
+            {
+              "state": "X"
+            }
+          ]
+        }
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "66"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints",
+      "httpStatus": 200,
+      "body": {
+        "id": "835f5236-4c0e-4d35-a941-6d68c3f3d9ec",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "浏览器完整路径保存验收",
+        "path": "/browser-default",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "prefixed",
+        "successHttpStatus": 200,
+        "requestPath": "/api/open/custom_route_acceptance/browser-default",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": null,
+        "responseMapping": null,
+        "params": [],
+        "sql": "SELECT 1 AS n",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "3aa860cb-a711-4f41-be99-48f62f1f73fc",
+        "revisionNumber": 1,
+        "outputFields": [],
+        "published": false,
+        "publishedAt": null,
+        "publishedRevisionId": null,
+        "publishedRevisionNumber": null,
+        "publishedContract": null,
+        "draftDiffersFromPublished": false,
+        "callUrl": null,
+        "rowVersion": 1,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:17.800656+08:00",
+        "updatedAt": "2026-10-14T11:09:17.800656+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1284"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/835f5236-4c0e-4d35-a941-6d68c3f3d9ec/test",
+      "httpStatus": 200,
+      "body": {
+        "outcome": "passed",
+        "committed": false,
+        "rolledBack": true,
+        "transactionStatus": "rolled_back",
+        "limitExceeded": null,
+        "message": "",
+        "statements": [
+          {
+            "index": 1,
+            "kind": "read",
+            "status": "success",
+            "affectedRows": -1,
+            "returnedFields": [
+              "n"
+            ],
+            "message": ""
+          }
+        ],
+        "outputFields": [
+          "n"
+        ],
+        "result": {
+          "statementIndex": 1,
+          "columns": [
+            {
+              "name": "n",
+              "dbType": "int4",
+              "jsonType": "number",
+              "nullable": null
+            }
+          ],
+          "rows": [
+            {
+              "n": 1
+            }
+          ],
+          "rowCount": 1,
+          "previewTruncated": false
+        },
+        "testedAt": "2026-10-14T11:09:17.862486+08:00",
+        "responsePreview": {
+          "status": 200,
+          "body": {
+            "rows": [
+              {
+                "n": 1
+              }
+            ]
+          },
+          "omitted": false
+        },
+        "draft": false,
+        "revisionId": "3aa860cb-a711-4f41-be99-48f62f1f73fc",
+        "revisionNumber": 1,
+        "testedRevisionId": "3aa860cb-a711-4f41-be99-48f62f1f73fc",
+        "testedRevisionNumber": 1,
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "760"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/835f5236-4c0e-4d35-a941-6d68c3f3d9ec/publish",
+      "httpStatus": 200,
+      "body": {
+        "ok": true,
+        "blocked": false,
+        "message": "发布成功。正式调用地址：POST http://127.0.0.1:53681/api/open/custom_route_acceptance/browser-default",
+        "revisionId": "3aa860cb-a711-4f41-be99-48f62f1f73fc",
+        "revisionNumber": 1,
+        "callUrl": "POST http://127.0.0.1:53681/api/open/custom_route_acceptance/browser-default",
+        "method": "POST",
+        "path": "/browser-default",
+        "publishedRevisionId": "3aa860cb-a711-4f41-be99-48f62f1f73fc",
+        "publishedRevisionNumber": 1,
+        "publishedAt": "2026-10-14T11:09:17.937468+08:00",
+        "publishedContract": {
+          "revisionId": "3aa860cb-a711-4f41-be99-48f62f1f73fc",
+          "revisionNumber": 1,
+          "method": "POST",
+          "path": "/browser-default",
+          "pathMode": "prefixed",
+          "successHttpStatus": 200,
+          "requestPath": "/api/open/custom_route_acceptance/browser-default",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "1018"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "3b40bf34-e333-4c75-892b-786b299e8233",
+        "revisionNumber": 4,
+        "outputFields": [],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:16.46893+08:00",
+        "publishedRevisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+        "publishedRevisionNumber": 3,
+        "publishedContract": {
+          "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+          "revisionNumber": 3,
+          "method": "POST",
+          "path": "/acceptance/staff/query-v2",
+          "pathMode": "custom",
+          "successHttpStatus": 202,
+          "requestPath": "/acceptance/staff/query-v2",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": true,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query-v2",
+        "rowVersion": 4,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:17.712163+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:17 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2354"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/revisions",
+      "httpStatus": 200,
+      "body": [
+        {
+          "revisionId": "0a2139bf-bf23-4631-b6c1-9f52e85b4a03",
+          "revisionNumber": 1,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "nLVoaE8XQBE5dWPdlK1mh+2mQQ2KtiMCv/el1ngcPZA=\nConfig[responseShape=rows, responseTemplate=, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:201",
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "sqlPreview": "SELECT :state AS state",
+          "published": false,
+          "currentDraft": false
+        },
+        {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "nLVoaE8XQBE5dWPdlK1mh+2mQQ2KtiMCv/el1ngcPZA=\nConfig[responseShape=rows, responseTemplate={\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:201",
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "sqlPreview": "SELECT :state AS state",
+          "published": false,
+          "currentDraft": false
+        },
+        {
+          "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+          "revisionNumber": 3,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "I4j54L1OtbatkrwWSMB0O3QcXMRnT1lHrBgMw+HfI2A=\nConfig[responseShape=rows, responseTemplate={\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:202",
+          "method": "POST",
+          "path": "/acceptance/staff/query-v2",
+          "pathMode": "custom",
+          "successHttpStatus": 202,
+          "requestPath": "/acceptance/staff/query-v2",
+          "sqlPreview": "SELECT :state AS state",
+          "published": true,
+          "currentDraft": false
+        },
+        {
+          "revisionId": "3b40bf34-e333-4c75-892b-786b299e8233",
+          "revisionNumber": 4,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "nLVoaE8XQBE5dWPdlK1mh+2mQQ2KtiMCv/el1ngcPZA=\nConfig[responseShape=rows, responseTemplate={\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:201",
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "sqlPreview": "SELECT :state AS state",
+          "published": false,
+          "currentDraft": true
+        }
+      ],
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:18 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2545"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+      "httpStatus": 200,
+      "body": {
+        "id": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+        "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+        "name": "完整路径与201报文",
+        "path": "/acceptance/staff/query",
+        "method": "POST",
+        "contentType": "application/json",
+        "pathMode": "custom",
+        "successHttpStatus": 201,
+        "requestPath": "/acceptance/staff/query",
+        "datasourceId": "1f21eb23-1175-458f-9312-44ea14c22fe5",
+        "jsonExample": "",
+        "testInput": null,
+        "mode": "script",
+        "workflow": {},
+        "responseMapping": null,
+        "params": [
+          {
+            "sourceKey": "state",
+            "name": "state",
+            "type": "string",
+            "required": true,
+            "nullable": false,
+            "hasDefault": false,
+            "defaultValue": null,
+            "description": "",
+            "exampleValue": null,
+            "itemType": null,
+            "requestPath": "request.filter.state"
+          }
+        ],
+        "sql": "SELECT :state AS state",
+        "timeoutSec": 2,
+        "maxReturnRows": 10,
+        "maxAffectedRows": 1,
+        "responseEncoding": "legacy",
+        "responseShape": "rows",
+        "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+        "successCode": "0000",
+        "successMessage": "成功",
+        "failureCode": "9999",
+        "failureMessage": "失败",
+        "testStatus": "untested",
+        "testCurrent": false,
+        "testedStamp": null,
+        "testedAt": null,
+        "testedRevisionId": null,
+        "testedRevisionNumber": null,
+        "revisionId": "3b40bf34-e333-4c75-892b-786b299e8233",
+        "revisionNumber": 4,
+        "outputFields": [],
+        "published": true,
+        "publishedAt": "2026-10-14T11:09:16.46893+08:00",
+        "publishedRevisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+        "publishedRevisionNumber": 3,
+        "publishedContract": {
+          "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+          "revisionNumber": 3,
+          "method": "POST",
+          "path": "/acceptance/staff/query-v2",
+          "pathMode": "custom",
+          "successHttpStatus": 202,
+          "requestPath": "/acceptance/staff/query-v2",
+          "contentType": "application/json",
+          "jsonExample": "",
+          "params": [
+            {
+              "sourceKey": "state",
+              "name": "state",
+              "type": "string",
+              "required": true,
+              "nullable": false,
+              "hasDefault": false,
+              "defaultValue": null,
+              "description": "",
+              "exampleValue": null,
+              "itemType": null,
+              "requestPath": "request.filter.state"
+            }
+          ],
+          "responseEncoding": "legacy",
+          "responseShape": "rows",
+          "responseTemplate": "{\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}",
+          "successCode": "0000",
+          "successMessage": "成功",
+          "failureCode": "9999",
+          "failureMessage": "失败"
+        },
+        "draftDiffersFromPublished": true,
+        "callUrl": "POST http://127.0.0.1:53681/acceptance/staff/query-v2",
+        "rowVersion": 4,
+        "lastTest": null,
+        "createdAt": "2026-10-14T11:09:12.940763+08:00",
+        "updatedAt": "2026-10-14T11:09:17.712163+08:00",
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:19 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2354"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/revisions",
+      "httpStatus": 200,
+      "body": [
+        {
+          "revisionId": "0a2139bf-bf23-4631-b6c1-9f52e85b4a03",
+          "revisionNumber": 1,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "nLVoaE8XQBE5dWPdlK1mh+2mQQ2KtiMCv/el1ngcPZA=\nConfig[responseShape=rows, responseTemplate=, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:201",
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "sqlPreview": "SELECT :state AS state",
+          "published": false,
+          "currentDraft": false
+        },
+        {
+          "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+          "revisionNumber": 2,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "nLVoaE8XQBE5dWPdlK1mh+2mQQ2KtiMCv/el1ngcPZA=\nConfig[responseShape=rows, responseTemplate={\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:201",
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "sqlPreview": "SELECT :state AS state",
+          "published": false,
+          "currentDraft": false
+        },
+        {
+          "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+          "revisionNumber": 3,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "I4j54L1OtbatkrwWSMB0O3QcXMRnT1lHrBgMw+HfI2A=\nConfig[responseShape=rows, responseTemplate={\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:202",
+          "method": "POST",
+          "path": "/acceptance/staff/query-v2",
+          "pathMode": "custom",
+          "successHttpStatus": 202,
+          "requestPath": "/acceptance/staff/query-v2",
+          "sqlPreview": "SELECT :state AS state",
+          "published": true,
+          "currentDraft": false
+        },
+        {
+          "revisionId": "3b40bf34-e333-4c75-892b-786b299e8233",
+          "revisionNumber": 4,
+          "mode": "script",
+          "workflow": {},
+          "responseMapping": null,
+          "frozenWorkflow": null,
+          "stamp": "nLVoaE8XQBE5dWPdlK1mh+2mQQ2KtiMCv/el1ngcPZA=\nConfig[responseShape=rows, responseTemplate={\"code\":\"0000\",\"message\":\"成功\",\"data\":{{data}}}, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nhttp-route:custom:201",
+          "method": "POST",
+          "path": "/acceptance/staff/query",
+          "pathMode": "custom",
+          "successHttpStatus": 201,
+          "requestPath": "/acceptance/staff/query",
+          "sqlPreview": "SELECT :state AS state",
+          "published": false,
+          "currentDraft": true
+        }
+      ],
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:19 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "2545"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/3dbe4538-2e22-4680-b46a-fe64d8170d8d/endpoints/8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf/calls",
+      "httpStatus": 200,
+      "body": {
+        "total": 7,
+        "items": [
+          {
+            "id": "212eb204-5792-47ba-93cb-3c4a957d8c49",
+            "at": "2026-10-14T11:09:17.775293+08:00",
+            "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+            "appCode": "custom_route_acceptance",
+            "endpointId": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+            "endpointName": "完整路径与201报文",
+            "method": "POST",
+            "path": "/acceptance/staff/query-v2",
+            "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+            "revisionNumber": 3,
+            "clientAddress": "127.0.0.1",
+            "requestParams": {
+              "request": {
+                "filter": {
+                  "state": "X"
+                }
+              }
+            },
+            "outcome": "success",
+            "resultCode": "0000",
+            "httpStatus": 202,
+            "durationMs": 3,
+            "rowCount": 1,
+            "errorMessage": null,
+            "errorId": null,
+            "test": false
+          },
+          {
+            "id": "250da7dc-057e-4162-a7fd-86993c90c183",
+            "at": "2026-10-14T11:09:17.660675+08:00",
+            "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+            "appCode": "custom_route_acceptance",
+            "endpointId": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+            "endpointName": "完整路径与201报文",
+            "method": "POST",
+            "path": "/acceptance/staff/query-v2",
+            "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+            "revisionNumber": 3,
+            "clientAddress": "127.0.0.1",
+            "requestParams": {},
+            "outcome": "failed",
+            "resultCode": "9999",
+            "httpStatus": 400,
+            "durationMs": 0,
+            "rowCount": null,
+            "errorMessage": "无法按 JSON 解析",
+            "errorId": "221e9af4be4346018011b64faae442a4",
+            "test": false
+          },
+          {
+            "id": "a98429a2-5f2e-4108-b06b-b65a94f7c613",
+            "at": "2026-10-14T11:09:17.626531+08:00",
+            "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+            "appCode": "custom_route_acceptance",
+            "endpointId": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+            "endpointName": "完整路径与201报文",
+            "method": "POST",
+            "path": "/acceptance/staff/query-v2",
+            "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+            "revisionNumber": 3,
+            "clientAddress": "127.0.0.1",
+            "requestParams": {},
+            "outcome": "failed",
+            "resultCode": "9999",
+            "httpStatus": 400,
+            "durationMs": 0,
+            "rowCount": null,
+            "errorMessage": "缺少参数 state（request.filter.state）",
+            "errorId": "876b5cb3f61044dd84e50e686572452f",
+            "test": false
+          },
+          {
+            "id": "820bba82-e179-402c-92c0-5a646fa06973",
+            "at": "2026-10-14T11:09:17.421955+08:00",
+            "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+            "appCode": "custom_route_acceptance",
+            "endpointId": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+            "endpointName": "完整路径与201报文",
+            "method": "POST",
+            "path": "/acceptance/staff/query-v2",
+            "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+            "revisionNumber": 3,
+            "clientAddress": "127.0.0.1",
+            "requestParams": {
+              "request": {
+                "filter": {
+                  "state": "X"
+                }
+              }
+            },
+            "outcome": "success",
+            "resultCode": "0000",
+            "httpStatus": 202,
+            "durationMs": 2,
+            "rowCount": 1,
+            "errorMessage": null,
+            "errorId": null,
+            "test": false
+          },
+          {
+            "id": "a744593e-0001-4ce6-a257-eef72a8bd963",
+            "at": "2026-10-14T11:09:16.58653+08:00",
+            "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+            "appCode": "custom_route_acceptance",
+            "endpointId": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+            "endpointName": "完整路径与201报文",
+            "method": "POST",
+            "path": "/acceptance/staff/query-v2",
+            "revisionId": "0e0b2c3b-f6e4-4784-8780-98fb29439876",
+            "revisionNumber": 3,
+            "clientAddress": "127.0.0.1",
+            "requestParams": {
+              "request": {
+                "filter": {
+                  "state": "X"
+                }
+              }
+            },
+            "outcome": "success",
+            "resultCode": "0000",
+            "httpStatus": 202,
+            "durationMs": 3,
+            "rowCount": 1,
+            "errorMessage": null,
+            "errorId": null,
+            "test": false
+          },
+          {
+            "id": "72e31202-0bf4-4d41-96e8-9f32cdce0aa8",
+            "at": "2026-10-14T11:09:16.258421+08:00",
+            "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+            "appCode": "custom_route_acceptance",
+            "endpointId": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+            "endpointName": "完整路径与201报文",
+            "method": "POST",
+            "path": "/acceptance/staff/query",
+            "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+            "revisionNumber": 2,
+            "clientAddress": "127.0.0.1",
+            "requestParams": {
+              "request": {
+                "filter": {
+                  "state": "X"
+                }
+              }
+            },
+            "outcome": "success",
+            "resultCode": "0000",
+            "httpStatus": 201,
+            "durationMs": 7,
+            "rowCount": 1,
+            "errorMessage": null,
+            "errorId": null,
+            "test": false
+          },
+          {
+            "id": "e86f75e6-00ba-4378-a757-639573858f38",
+            "at": "2026-10-14T11:09:13.262872+08:00",
+            "appId": "3dbe4538-2e22-4680-b46a-fe64d8170d8d",
+            "appCode": "custom_route_acceptance",
+            "endpointId": "8eef8d07-12f4-4e0f-a2b8-cc9c9d4546bf",
+            "endpointName": "完整路径与201报文",
+            "method": "POST",
+            "path": "/acceptance/staff/query",
+            "revisionId": "e05c9a7a-24d4-4569-9429-30ea904d187e",
+            "revisionNumber": 2,
+            "clientAddress": "127.0.0.1",
+            "requestParams": {
+              "request": {
+                "filter": {
+                  "state": "X"
+                }
+              }
+            },
+            "outcome": "success",
+            "resultCode": "0000",
+            "httpStatus": 201,
+            "durationMs": 3,
+            "rowCount": 1,
+            "errorMessage": null,
+            "errorId": null,
+            "test": false
+          }
+        ],
+        "requestId": "custom-route-independent-acceptance"
+      },
+      "headers": {
+        "Date": "Wed, 14 Oct 2026 03:09:19 GMT",
+        "Content-type": "application/json; charset=utf-8",
+        "X-request-id": "custom-route-independent-acceptance",
+        "Content-length": "4321"
+      }
+    }
+  ]
+}

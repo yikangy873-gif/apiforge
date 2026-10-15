@@ -1,0 +1,13 @@
+{
+  "status": "passed",
+  "checks": [
+    "A09 legacy PG metadata deterministically backfilled",
+    "Legacy UUID, SQL, params and test/publish qualification preserved",
+    "Same UUID keeps same number across history/test/published",
+    "Input-only save and PG reopen preserve backfill mapping"
+  ],
+  "mapping": {
+    "bf05d284-9471-4e28-93c0-f244584558ac": 1,
+    "604f210a-fcf6-446d-933f-e1cfa2a9f61c": 2
+  }
+}

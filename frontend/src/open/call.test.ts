@@ -15,6 +15,10 @@ import {
   needsSaveDraftNotice,
   needsSaveUnpublishConfirm,
   normalizeEndpointCall,
+  formatDurationMs,
+  callRevisionLabel,
+  callOutcome,
+  normalizeCallLogsResult,
   openInvokePath,
   extractPlaceholderName,
   presentInvokeBody,
@@ -530,5 +534,121 @@ describe('结果区 data 展示', () => {
     expect(view.hasData).toBe(true)
     expect(view.waitingData).toBe(false)
     expect(view.json).toContain('"data": null')
+  })
+})
+
+describe('独立调用日志与状态/耗时契约', () => {
+  it('formatDurationMs 正常显示 0 ms，缺省显示 —', () => {
+    expect(formatDurationMs(0)).toBe('0 ms')
+    expect(formatDurationMs(15)).toBe('15 ms')
+    expect(formatDurationMs(null)).toBe('—')
+    expect(formatDurationMs(undefined)).toBe('—')
+    expect(formatDurationMs(NaN)).toBe('—')
+  })
+
+  it('callRevisionLabel 优先展示 vN，无版本号展示“历史版本”', () => {
+    expect(callRevisionLabel(1)).toBe('v1')
+    expect(callRevisionLabel(42)).toBe('v42')
+    expect(callRevisionLabel(null, 'uuid-123')).toBe('历史版本')
+    expect(callRevisionLabel(undefined)).toBe('历史版本')
+    expect(callRevisionLabel(-1)).toBe('历史版本')
+  })
+
+  it('callOutcome 与 normalizeEndpointCall 支持中英文结果且成功不误判为红色失败', () => {
+    // 1. 中英文成功
+    for (const val of ['success', 'ok', 'passed', '成功']) {
+      expect(callOutcome({ outcome: val })).toBe('success')
+      const n = normalizeEndpointCall({ outcome: val, httpStatus: 200, durationMs: 0 })
+      expect(n.outcome).toBe('success')
+      expect(n.result).toBe('成功')
+      expect(n.failed).toBe(false)
+      expect(n.durationMs).toBe(0)
+      expect(n.durationLabel).toBe('0 ms')
+    }
+
+    // 2. 中英文失败
+    for (const val of ['failed', 'failure', 'error', '失败']) {
+      expect(callOutcome({ outcome: val })).toBe('failed')
+      const n = normalizeEndpointCall({ outcome: val, httpStatus: 500, durationMs: 120 })
+      expect(n.outcome).toBe('failed')
+      expect(n.result).toBe('失败')
+      expect(n.failed).toBe(true)
+      expect(n.durationMs).toBe(120)
+      expect(n.durationLabel).toBe('120 ms')
+    }
+
+    // 3. 中英文未知 (unknown)
+    for (const val of ['unknown', '未知']) {
+      expect(callOutcome({ outcome: val })).toBe('unknown')
+      const n = normalizeEndpointCall({ outcome: val, httpStatus: 200 })
+      expect(n.outcome).toBe('unknown')
+      expect(n.result).toBe('未知')
+      expect(n.failed).toBe(false)
+    }
+
+    // 4. HTTP 状态码回退推断
+    expect(callOutcome({ httpStatus: 201 })).toBe('success')
+    expect(callOutcome({ httpStatus: 404 })).toBe('failed')
+  })
+
+  it('normalizeCallLogsResult 保留完整元数据、版本、脱敏参数与 total', () => {
+    const raw = {
+      items: [
+        {
+          id: 'log-001',
+          at: '2026-10-14T11:00:00+08:00',
+          appId: 'app-1',
+          appCode: 'staff_app',
+          appName: '员工应用',
+          endpointId: 'ep-1',
+          endpointName: '员工查询',
+          method: 'POST',
+          path: '/api/open/staff_app/staff/query',
+          revisionId: 'rev-uuid-1',
+          revisionNumber: 2,
+          clientAddress: '192.168.1.100',
+          requestParams: { staff_id: '101', token: '***' },
+          outcome: 'success',
+          resultCode: '0000',
+          httpStatus: 200,
+          durationMs: 0,
+          rowCount: 5,
+          errorMessage: null,
+          errorId: null,
+          test: false,
+          source: 'published',
+        },
+      ],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    }
+
+    const res = normalizeCallLogsResult(raw)
+    expect(res.total).toBe(1)
+    expect(res.limit).toBe(50)
+    expect(res.offset).toBe(0)
+    expect(res.items).toHaveLength(1)
+
+    const item = res.items[0]
+    expect(item.id).toBe('log-001')
+    expect(item.appId).toBe('app-1')
+    expect(item.appCode).toBe('staff_app')
+    expect(item.appName).toBe('员工应用')
+    expect(item.endpointId).toBe('ep-1')
+    expect(item.endpointName).toBe('员工查询')
+    expect(item.method).toBe('POST')
+    expect(item.path).toBe('/api/open/staff_app/staff/query')
+    expect(item.revisionId).toBe('rev-uuid-1')
+    expect(item.revisionNumber).toBe(2)
+    expect(item.revisionLabel).toBe('v2')
+    expect(item.clientAddress).toBe('192.168.1.100')
+    expect(item.params).toEqual({ staff_id: '101', token: '***' })
+    expect(item.outcome).toBe('success')
+    expect(item.result).toBe('成功')
+    expect(item.failed).toBe(false)
+    expect(item.durationMs).toBe(0)
+    expect(item.durationLabel).toBe('0 ms')
+    expect(item.source).toBe('published')
   })
 })

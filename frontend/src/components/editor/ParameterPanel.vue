@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, nextTick } from 'vue'
-import { Plus, Search, Trash2, SlidersHorizontal, FileJson, X, AlertCircle, RefreshCw, Code2 } from 'lucide-vue-next'
+import { computed, ref, nextTick, onBeforeUnmount } from 'vue'
+import { Plus, Search, Trash2, SlidersHorizontal, FileJson, X, AlertCircle, RefreshCw, Code2, MoveHorizontal } from 'lucide-vue-next'
 import CodeEditor from '../CodeEditor.vue'
 import UiSelect, { type SelectOption } from '../UiSelect.vue'
 import { applyExampleImport } from '../../workflow'
@@ -139,13 +139,73 @@ function add() {
   ])
 }
 
+const DEFAULT_MODAL_WIDTH = 960
+const MIN_MODAL_WIDTH = 580
+const MAX_MODAL_WIDTH = 1500
+
+const savedWidth = typeof window !== 'undefined' ? Number(localStorage.getItem('lingye_import_modal_width')) : 0
+const dialogWidth = ref<number>(
+  savedWidth && savedWidth >= MIN_MODAL_WIDTH && savedWidth <= MAX_MODAL_WIDTH ? savedWidth : DEFAULT_MODAL_WIDTH
+)
+
+function setModalWidth(w: number) {
+  const maxAllowed = typeof window !== 'undefined' ? Math.min(MAX_MODAL_WIDTH, window.innerWidth - 32) : MAX_MODAL_WIDTH
+  const clamped = Math.max(MIN_MODAL_WIDTH, Math.min(w, maxAllowed))
+  dialogWidth.value = clamped
+  try {
+    localStorage.setItem('lingye_import_modal_width', String(clamped))
+  } catch {}
+}
+
+const isResizing = ref(false)
+
+function onResizeStart(e: MouseEvent) {
+  e.preventDefault()
+  isResizing.value = true
+  document.body.style.userSelect = 'none'
+  document.body.style.cursor = 'col-resize'
+  window.addEventListener('mousemove', onResizing)
+  window.addEventListener('mouseup', onResizeEnd)
+}
+
+function onResizing(e: MouseEvent) {
+  if (!isResizing.value) return
+  const center = window.innerWidth / 2
+  const distFromCenter = Math.abs(e.clientX - center)
+  const newWidth = Math.round(distFromCenter * 2)
+  setModalWidth(newWidth)
+}
+
+function onResizeEnd() {
+  if (isResizing.value) {
+    isResizing.value = false
+    document.body.style.userSelect = ''
+    document.body.style.cursor = ''
+    window.removeEventListener('mousemove', onResizing)
+    window.removeEventListener('mouseup', onResizeEnd)
+  }
+}
+
+onBeforeUnmount(() => {
+  if (isResizing.value) {
+    document.body.style.userSelect = ''
+    document.body.style.cursor = ''
+    window.removeEventListener('mousemove', onResizing)
+    window.removeEventListener('mouseup', onResizeEnd)
+  }
+})
+
 function openImport() {
   importDraft.value = props.jsonExample || ''
   customNames.value = {}
+  if (typeof window !== 'undefined' && dialogWidth.value > window.innerWidth - 32) {
+    setModalWidth(window.innerWidth - 32)
+  }
   importing.value = true
 }
 
 function closeImport() {
+  onResizeEnd()
   customNames.value = {}
   importing.value = false
 }
@@ -199,11 +259,11 @@ function applyImport() {
       <table class="param-table">
         <thead>
           <tr>
-            <th style="width: 25%">SQL 参数名</th>
-            <th style="width: 28%">请求取值路径</th>
-            <th style="width: 23%">类型</th>
-            <th style="width: 10%">必填</th>
-            <th style="width: 14%; text-align: right">操作</th>
+            <th style="width: 29%">SQL 参数名</th>
+            <th style="width: 32%">请求取值路径</th>
+            <th style="width: 21%">类型</th>
+            <th style="width: 8%; text-align: center">必填</th>
+            <th style="width: 10%; text-align: center">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -214,36 +274,47 @@ function applyImport() {
               :data-param-row="p.name"
             >
               <td class="param-name-cell">
-                <input
-                  :value="p.name"
-                  :aria-label="`SQL 参数名 ${p.name}`"
-                  placeholder="SQL 参数名"
-                  @input="patch(i, { name: ($event.target as HTMLInputElement).value, sourceKey: ($event.target as HTMLInputElement).value })"
-                />
-                <span
-                  class="bind-tag"
-                  :class="{ bound: binds.includes(p.name), unbound: !binds.includes(p.name) }"
-                  :title="binds.includes(p.name) ? '已与 SQL :'+p.name+' 绑定' : '未在 SQL 中作为绑定参数使用'"
-                >
-                  :{{ p.name }}
-                </span>
+                <div class="param-name-box" :class="{ 'is-bound': binds.includes(p.name) }">
+                  <span
+                    class="bind-prefix"
+                    :class="{ bound: binds.includes(p.name) }"
+                    :title="binds.includes(p.name) ? '已与 SQL :' + p.name + ' 绑定' : '未在 SQL 脚本中绑定'"
+                  >
+                    :
+                  </span>
+                  <input
+                    class="param-name-input"
+                    :value="p.name"
+                    :aria-label="`SQL 参数名 ${p.name}`"
+                    placeholder="参数名"
+                    @input="patch(i, { name: ($event.target as HTMLInputElement).value, sourceKey: ($event.target as HTMLInputElement).value })"
+                  />
+                  <span
+                    v-if="!binds.includes(p.name)"
+                    class="bind-tag unbound"
+                    title="未在当前 SQL 脚本中作为 :绑定参数 使用"
+                  >
+                    未在SQL
+                  </span>
+                </div>
               </td>
               <td class="param-path-cell">
-                <div class="path-input-wrap">
+                <div class="param-path-box" :class="{ 'is-disabled': method === 'GET' }">
                   <input
+                    class="param-path-input"
                     :value="p.requestPath ?? ''"
                     :disabled="method === 'GET'"
-                    :title="method === 'GET' ? 'GET 请求不支持嵌套路径，仅支持顶层查询参数' : ''"
+                    :title="method === 'GET' ? 'GET 请求不支持嵌套路径，仅支持顶层查询参数' : (p.requestPath ? `运行时从 Body 的 ${p.requestPath} 读取值并绑定到 SQL :${p.name}` : '')"
                     :aria-label="`${p.name} 请求取值路径`"
-                    placeholder="默认读取同名顶层字段"
+                    :placeholder="method === 'GET' ? '顶层参数 (GET)' : `同名顶层字段 (${p.name})`"
                     @input="patch(i, { requestPath: ($event.target as HTMLInputElement).value.trim() || null })"
                   />
                   <span
-                    v-if="p.requestPath"
+                    v-if="p.requestPath && p.requestPath !== p.name"
                     class="path-binding-pill"
                     :title="`运行时从 Body 的 ${p.requestPath} 读取值并绑定到 SQL :${p.name}`"
                   >
-                    :{{ p.name }} ← {{ p.requestPath }}
+                    嵌套
                   </span>
                 </div>
               </td>
@@ -251,7 +322,7 @@ function applyImport() {
                 <UiSelect
                   :model-value="p.type"
                   :options="paramTypeOptions"
-                  size="xs"
+                  size="sm"
                   align="left"
                   :class="['param-type-select', { 'is-unconfirmed-type': p.typeConfirmed === false }]"
                   @update:model-value="patch(i, { type: $event as ParamType, typeConfirmed: true })"
@@ -264,13 +335,15 @@ function applyImport() {
                   </template>
                 </UiSelect>
               </td>
-              <td>
-                <input
-                  type="checkbox"
-                  :aria-label="`${p.name} 必填`"
-                  :checked="p.required"
-                  @change="patch(i, { required: ($event.target as HTMLInputElement).checked })"
-                />
+              <td class="param-required-cell">
+                <label class="required-checkbox-label">
+                  <input
+                    type="checkbox"
+                    :aria-label="`${p.name} 必填`"
+                    :checked="p.required"
+                    @change="patch(i, { required: ($event.target as HTMLInputElement).checked })"
+                  />
+                </label>
               </td>
               <td class="row-actions">
                 <button
@@ -280,7 +353,7 @@ function applyImport() {
                   :title="`${p.name} 高级配置 (默认值/示例/说明)`"
                   @click="advanced[i] = !advanced[i]"
                 >
-                  <SlidersHorizontal :size="12" />
+                  <SlidersHorizontal :size="13" />
                 </button>
                 <button
                   type="button"
@@ -385,7 +458,26 @@ function applyImport() {
 
     <!-- JSON Import Modal Dialog -->
     <div v-if="importing" class="modal-shade" @click.self="closeImport">
-      <section class="import-dialog" role="dialog" aria-modal="true" aria-label="从 JSON 导入参数定义">
+      <section
+        class="import-dialog"
+        :class="{ 'is-resizing': isResizing, 'is-compact': dialogWidth < 780 }"
+        :style="{ width: `${dialogWidth}px`, maxWidth: 'min(1500px, calc(100vw - 32px))' }"
+        role="dialog"
+        aria-modal="true"
+        aria-label="从 JSON 导入参数定义"
+      >
+        <!-- Resizing Drag Handles -->
+        <div
+          class="dialog-resize-handle handle-left"
+          title="按住拖拽调整弹窗宽度"
+          @mousedown="onResizeStart"
+        ></div>
+        <div
+          class="dialog-resize-handle handle-right"
+          title="按住拖拽调整弹窗宽度"
+          @mousedown="onResizeStart"
+        ></div>
+
         <div class="dialog-header">
           <div class="dialog-title-group">
             <FileJson :size="16" class="dialog-ico" />
@@ -394,98 +486,193 @@ function applyImport() {
               <p class="dialog-desc">粘贴 JSON 样本，系统将自动分析键名与类型并合并至参数列表</p>
             </div>
           </div>
-          <button type="button" class="dialog-close-btn" aria-label="关闭" @click="closeImport">
-            <X :size="16" />
-          </button>
+
+          <div class="dialog-header-controls">
+            <div class="width-presets" role="group" aria-label="调整弹窗宽度">
+              <span class="preset-label">宽度</span>
+              <button
+                type="button"
+                class="preset-btn"
+                :class="{ active: Math.abs(dialogWidth - 680) < 30 }"
+                title="标准宽度 (680px)"
+                @click="setModalWidth(680)"
+              >
+                标准
+              </button>
+              <button
+                type="button"
+                class="preset-btn"
+                :class="{ active: Math.abs(dialogWidth - 960) < 30 }"
+                title="宽屏双栏 (960px)"
+                @click="setModalWidth(960)"
+              >
+                宽屏
+              </button>
+              <button
+                type="button"
+                class="preset-btn"
+                :class="{ active: Math.abs(dialogWidth - 1240) < 30 }"
+                title="超宽展开 (1240px)"
+                @click="setModalWidth(1240)"
+              >
+                超宽
+              </button>
+            </div>
+
+            <button type="button" class="dialog-close-btn" aria-label="关闭" @click="closeImport">
+              <X :size="16" />
+            </button>
+          </div>
         </div>
 
         <div class="dialog-body">
-          <div class="import-mode-bar">
-            <span class="mode-label">生成方式：</span>
-            <div class="mode-options">
-              <label class="mode-radio" :class="{ active: importMode === 'replace' }">
-                <input type="radio" v-model="importMode" value="replace" />
-                <span>覆盖格式化（按 JSON 重新生成）</span>
-              </label>
-              <label class="mode-radio" :class="{ active: importMode === 'merge' }">
-                <input type="radio" v-model="importMode" value="merge" />
-                <span>合并追加（保留现有参数）</span>
-              </label>
+          <div class="import-toolbar">
+            <div class="toolbar-section">
+              <span class="toolbar-label">生成方式：</span>
+              <div class="toolbar-radios">
+                <label class="toolbar-radio" :class="{ active: importMode === 'replace' }">
+                  <input type="radio" v-model="importMode" value="replace" />
+                  <span>覆盖格式化（按 JSON 重新生成）</span>
+                </label>
+                <label class="toolbar-radio" :class="{ active: importMode === 'merge' }">
+                  <input type="radio" v-model="importMode" value="merge" />
+                  <span>合并追加（保留现有参数）</span>
+                </label>
+              </div>
             </div>
+
+            <div class="toolbar-divider"></div>
+
+            <div class="toolbar-section">
+              <span class="toolbar-label">对象字段处理：</span>
+              <div class="toolbar-radios">
+                <label class="toolbar-radio" :class="{ active: expandNested }">
+                  <input type="radio" :value="true" v-model="expandNested" />
+                  <span>展开对象字段映射（推荐，如 data.state）</span>
+                </label>
+                <label class="toolbar-radio" :class="{ active: !expandNested }">
+                  <input type="radio" :value="false" v-model="expandNested" />
+                  <span>对象整体作为 JSONB</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="toolbar-spacer"></div>
+
             <button type="button" class="btn line btn-xs btn-format-json" @click="formatImportJson" title="美化并格式化 JSON 排版">
               <Code2 :size="12" /> 格式化 JSON
             </button>
           </div>
 
-          <div class="import-mode-bar">
-            <span class="mode-label">对象字段处理：</span>
-            <div class="mode-options">
-              <label class="mode-radio" :class="{ active: expandNested }">
-                <input type="radio" :value="true" v-model="expandNested" />
-                <span>展开对象字段映射（推荐，如 data.state）</span>
-              </label>
-              <label class="mode-radio" :class="{ active: !expandNested }">
-                <input type="radio" :value="false" v-model="expandNested" />
-                <span>对象整体作为 JSONB</span>
-              </label>
+          <div class="import-split-container" :class="{ 'is-compact': dialogWidth < 780 }">
+            <div class="split-pane pane-editor">
+              <div class="pane-header">
+                <span class="pane-title">JSON 样本报文</span>
+                <span class="pane-hint">粘贴或编辑输入报文</span>
+              </div>
+              <div class="editor-wrap">
+                <CodeEditor
+                  v-model="importDraft"
+                  label="待导入 JSON 报文"
+                  language="json"
+                  placeholder='{\n  "data": {\n    "state": "normal"\n  },\n  "page": 1\n}'
+                />
+              </div>
+              <p v-if="imported.error" class="badbox error-box">{{ imported.error }}</p>
+              <div v-if="!imported.error && !nameValidation.valid" class="badbox error-box">
+                <p v-for="err in nameValidation.errors" :key="err">{{ err }}</p>
+              </div>
+            </div>
+
+            <div class="split-pane pane-preview">
+              <div class="pane-header">
+                <div class="preview-title-wrap">
+                  <span class="pane-title">参数解析与映射预览</span>
+                  <span v-if="importDraft.trim() && !imported.error && importPreview.length" class="badge-count">
+                    识别到 {{ importPreview.length }} 个参数
+                  </span>
+                </div>
+                <span class="pane-hint">可直接修改 SQL 参数名 (:name)</span>
+              </div>
+
+              <div class="preview-content-wrap">
+                <template v-if="importDraft.trim() && !imported.error && importPreview.length">
+                  <div class="preview-table-scroll">
+                    <table class="import-preview">
+                      <thead>
+                        <tr>
+                          <th style="width: 32%">字段 / 取值路径</th>
+                          <th style="width: 32%">SQL 参数名</th>
+                          <th style="width: 18%">导入类型</th>
+                          <th style="width: 18%">处理方式</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="(row, idx) in importPreview" :key="(row.incoming.requestPath || row.name) + idx">
+                          <td><code>{{ row.incoming.requestPath || row.name }}</code></td>
+                          <td class="candidate-name-cell">
+                            <div class="name-edit-wrap">
+                              <span class="bind-prefix">:</span>
+                              <input
+                                class="candidate-name-input"
+                                :value="row.incoming.name"
+                                :aria-label="`修改 ${row.incoming.requestPath || row.name} 的 SQL 参数名`"
+                                @input="setCandidateName(row.incoming, idx, ($event.target as HTMLInputElement).value)"
+                              />
+                            </div>
+                          </td>
+                          <td>{{ paramTypeLabel(row.incoming.type) }}{{ row.incoming.itemType ? ' / ' + row.incoming.itemType : '' }}</td>
+                          <td :class="row.status">
+                            <strong v-if="row.status === 'duplicate_leaf'" class="bad-text">参数名冲突</strong>
+                            <strong v-else-if="row.status === 'path_update'" class="info-text">更新路径</strong>
+                            <strong v-else>{{ importMode === 'replace' ? '全新生成' : (row.status === 'new' ? '新增' : row.status === 'conflict' ? '类型冲突' : '保留') }}</strong>
+                            <small v-if="importMode === 'merge' && row.status === 'conflict' && row.existing">
+                              保留现有 {{ paramTypeLabel(row.existing.type) }}{{ row.existing.itemType ? ' / ' + row.existing.itemType : '' }}
+                            </small>
+                            <small v-if="row.status === 'path_update'">
+                              设置路径 {{ row.incoming.requestPath }}
+                            </small>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p class="sub-hint">
+                    {{ importMode === 'replace' ? '将使用 JSON 字段格式化生成新的请求参数列表。' : '已有同名参数配置保留，仅新增未定义的字段或应用路径映射。' }}
+                  </p>
+                </template>
+                <div v-else-if="imported.error" class="preview-empty error-empty">
+                  <AlertCircle :size="24" class="empty-ico text-bad" />
+                  <p class="empty-title">JSON 格式不正确</p>
+                  <p class="empty-desc">请修正左侧 JSON 报文语法错误后查看参数解析预览</p>
+                </div>
+                <div v-else class="preview-empty">
+                  <FileJson :size="24" class="empty-ico" />
+                  <p class="empty-title">等待输入有效 JSON</p>
+                  <p class="empty-desc">在左侧粘贴或编辑 JSON 样本，右侧将实时解析并展示生成的参数列表</p>
+                </div>
+              </div>
             </div>
           </div>
-
-          <CodeEditor v-model="importDraft" label="待导入 JSON 报文" language="json" placeholder='{\n  "data": {\n    "state": "normal"\n  },\n  "page": 1\n}' />
-          <p v-if="imported.error" class="badbox">{{ imported.error }}</p>
-          <div v-if="!imported.error && !nameValidation.valid" class="badbox">
-            <p v-for="err in nameValidation.errors" :key="err">{{ err }}</p>
-          </div>
-          <template v-if="importDraft.trim() && !imported.error">
-            <table class="import-preview">
-              <thead>
-                <tr><th>字段 / 取值路径</th><th>SQL 参数名</th><th>导入类型</th><th>处理方式</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="(row, idx) in importPreview" :key="(row.incoming.requestPath || row.name) + idx">
-                  <td><code>{{ row.incoming.requestPath || row.name }}</code></td>
-                  <td class="candidate-name-cell">
-                    <div class="name-edit-wrap">
-                      <span class="bind-prefix">:</span>
-                      <input
-                        class="candidate-name-input"
-                        :value="row.incoming.name"
-                        :aria-label="`修改 ${row.incoming.requestPath || row.name} 的 SQL 参数名`"
-                        @input="setCandidateName(row.incoming, idx, ($event.target as HTMLInputElement).value)"
-                      />
-                    </div>
-                  </td>
-                  <td>{{ paramTypeLabel(row.incoming.type) }}{{ row.incoming.itemType ? ' / ' + row.incoming.itemType : '' }}</td>
-                  <td :class="row.status">
-                    <strong v-if="row.status === 'duplicate_leaf'" class="bad-text">参数名冲突</strong>
-                    <strong v-else-if="row.status === 'path_update'" class="info-text">更新路径</strong>
-                    <strong v-else>{{ importMode === 'replace' ? '全新生成' : (row.status === 'new' ? '新增' : row.status === 'conflict' ? '类型冲突' : '保留') }}</strong>
-                    <small v-if="importMode === 'merge' && row.status === 'conflict' && row.existing">
-                      保留现有 {{ paramTypeLabel(row.existing.type) }}{{ row.existing.itemType ? ' / ' + row.existing.itemType : '' }}
-                    </small>
-                    <small v-if="row.status === 'path_update'">
-                      设置路径 {{ row.incoming.requestPath }}
-                    </small>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            <p class="sub-hint">
-              {{ importMode === 'replace' ? '将使用 JSON 字段格式化生成新的请求参数列表。\n' : '已有同名参数配置保留，仅新增未定义的字段或应用路径映射。\n' }}
-            </p>
-          </template>
         </div>
 
         <div class="dialog-footer">
-          <button type="button" class="btn ghost" @click="closeImport">取消</button>
-          <button
-            type="button"
-            class="btn"
-            :disabled="!importable"
-            @click="applyImport"
-          >
-            {{ importMode === 'replace' ? '确定格式化生成' : '应用合并' }}
-          </button>
+          <div class="footer-left">
+            <span class="resize-hint-text">
+              <MoveHorizontal :size="12" /> 按住左右边框可拖拽调整宽度
+            </span>
+          </div>
+          <div class="footer-right">
+            <button type="button" class="btn ghost" @click="closeImport">取消</button>
+            <button
+              type="button"
+              class="btn primary"
+              :disabled="!importable"
+              @click="applyImport"
+            >
+              {{ importMode === 'replace' ? '确定格式化生成' : '应用合并' }}
+            </button>
+          </div>
         </div>
       </section>
     </div>
@@ -571,95 +758,117 @@ function applyImport() {
   position: sticky;
   top: 0;
   z-index: 2;
-  color: #64748b;
+  color: #475569;
   font-size: 11.5px;
   text-align: left;
   background: #f8fafc;
   font-weight: 600;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
 }
 
 .param-table td {
-  padding: 4px 8px;
+  padding: 5px 8px;
   border-bottom: 1px solid #f1f5f9;
   font-size: 12px;
+  vertical-align: middle;
 }
 
-.param-name-cell {
+.param-table tbody tr:hover td {
+  background-color: #fbfcfe;
+}
+
+.param-name-cell,
+.param-path-cell,
+.param-type-cell {
+  vertical-align: middle;
+}
+
+.param-name-box,
+.param-path-box {
   display: flex;
   align-items: center;
-  gap: 5px;
-}
-
-.param-name-cell input {
-  flex: 1;
-  min-width: 60px;
-  padding: 3px 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  font-size: 12px;
-  border-radius: 4px;
-}
-
-.param-name-cell input:hover,
-.param-name-cell input:focus {
-  border-color: #cbd5e1;
+  height: 28px;
+  border: 1px solid #dbe2ea;
+  border-radius: 5px;
   background: #ffffff;
+  padding: 0 6px 0 8px;
+  gap: 4px;
+  transition: all 0.15s ease;
+  box-sizing: border-box;
+}
+
+.param-name-box:hover,
+.param-path-box:hover {
+  border-color: #cbd5e1;
+}
+
+.param-name-box:focus-within,
+.param-path-box:focus-within {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.param-name-box .bind-prefix {
+  font-family: var(--font-mono, monospace);
+  font-weight: 700;
+  font-size: 13px;
+  color: #94a3b8;
+  user-select: none;
+  line-height: 1;
+}
+
+.param-name-box .bind-prefix.bound {
+  color: #2563eb;
+}
+
+.param-name-box .param-name-input,
+.param-path-box .param-path-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: #0f172a;
+  padding: 0;
+  outline: none;
+}
+
+.param-path-box .param-path-input::placeholder {
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.param-path-box.is-disabled {
+  background: #f8fafc;
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .bind-tag {
   font-size: 10px;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: 3px;
   white-space: nowrap;
   font-family: ui-monospace, monospace;
+  user-select: none;
 }
 
 .bind-tag.bound {
-  background: #e7f0ff;
-  color: #0052d9;
+  background: #eff6ff;
+  color: #2563eb;
 }
 
 .bind-tag.unbound {
-  background: #f1f5f9;
-  color: #94a3b8;
-}
-
-.param-path-cell {
-  position: relative;
-}
-
-.path-input-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.path-input-wrap input {
-  width: 100%;
-  padding: 3px 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  font-size: 11.5px;
-  border-radius: 4px;
-  font-family: ui-monospace, monospace;
-}
-
-.path-input-wrap input:hover,
-.path-input-wrap input:focus {
-  border-color: #cbd5e1;
-  background: #ffffff;
-}
-
-.path-input-wrap input:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  background: #f8fafc;
+  background: #fef2f2;
+  color: #ef4444;
+  border: 1px solid #fee2e2;
 }
 
 .path-binding-pill {
-  font-size: 9.5px;
+  font-size: 10px;
   color: #0284c7;
   background: #f0f9ff;
   border: 1px solid #bae6fd;
@@ -668,6 +877,8 @@ function applyImport() {
   display: inline-block;
   white-space: nowrap;
   font-family: ui-monospace, monospace;
+  user-select: none;
+  line-height: 1.3;
 }
 
 .bad-text {
@@ -678,26 +889,34 @@ function applyImport() {
   color: #0284c7;
 }
 
-.param-table select {
-  padding: 3px 6px;
-  font-size: 11.5px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
+.param-required-cell {
+  text-align: center;
+  vertical-align: middle;
 }
 
-.param-table select:hover,
-.param-table select:focus {
-  border-color: #cbd5e1;
-  background: #ffffff;
+.required-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.required-checkbox-label input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: #2563eb;
+  cursor: pointer;
+  margin: 0;
 }
 
 .row-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 2px;
+  justify-content: center;
+  gap: 3px;
   white-space: nowrap;
+  vertical-align: middle;
 }
 
 .advanced-toggle,
@@ -889,117 +1108,6 @@ function applyImport() {
   place-items: center;
 }
 
-.import-dialog {
-  background: #ffffff;
-  border-radius: 8px;
-  width: 90%;
-  max-width: 560px;
-  max-height: 85vh;
-  display: flex;
-  flex-direction: column;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
-  overflow: hidden;
-}
-
-.dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.dialog-title-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.dialog-ico {
-  color: #0052d9;
-}
-
-.dialog-title-group h3 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: #0f172a;
-}
-
-.dialog-desc {
-  margin: 0;
-  font-size: 11.5px;
-  color: #64748b;
-}
-
-.dialog-close-btn {
-  border: 0;
-  background: transparent;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 4px;
-  display: grid;
-  place-items: center;
-}
-
-.dialog-close-btn:hover {
-  color: #0f172a;
-}
-
-.dialog-body {
-  padding: 14px 16px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.import-preview {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11.5px;
-  margin-top: 6px;
-}
-
-.import-preview th,
-.import-preview td {
-  padding: 4px 8px;
-  border: 1px solid #e2e8f0;
-  text-align: left;
-}
-
-.import-preview th {
-  background: #f8fafc;
-  color: #64748b;
-}
-
-.import-preview td.new {
-  color: #16a34a;
-}
-
-.import-preview td.conflict {
-  color: #d97706;
-}
-
-.import-preview td.preserve {
-  color: #64748b;
-}
-
-.sub-hint {
-  font-size: 11px;
-  color: #94a3b8;
-  margin: 0;
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 10px 16px;
-  border-top: 1px solid #e2e8f0;
-  background: #f8fafc;
-}
-
 .btn-sync-sql {
   display: inline-flex;
   align-items: center;
@@ -1012,66 +1120,453 @@ function applyImport() {
   background-color: #eff6ff !important;
 }
 
-.import-mode-bar {
+.import-dialog {
+  position: relative;
+  background: #ffffff;
+  border-radius: 10px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+  transition: width 0.15s ease;
+  box-sizing: border-box;
+}
+
+.import-dialog.is-resizing {
+  transition: none;
+}
+
+.dialog-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 50;
+  transition: background 0.15s ease;
+}
+
+.dialog-resize-handle.handle-left {
+  left: 0;
+}
+
+.dialog-resize-handle.handle-right {
+  right: 0;
+}
+
+.dialog-resize-handle:hover,
+.import-dialog.is-resizing .dialog-resize-handle {
+  background: rgba(37, 99, 235, 0.2);
+}
+
+.dialog-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  padding: 12px 18px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.dialog-title-group {
+  display: flex;
+  align-items: center;
   gap: 10px;
-  padding: 8px 12px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  margin-bottom: 10px;
-  flex-wrap: wrap;
 }
 
-.import-mode-bar .mode-label {
-  font-size: 12px;
+.dialog-ico {
+  color: #2563eb;
+  flex-shrink: 0;
+}
+
+.dialog-title-group h3 {
+  margin: 0;
+  font-size: 14px;
   font-weight: 600;
-  color: #475569;
+  color: #0f172a;
 }
 
-.import-mode-bar .mode-options {
+.dialog-desc {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.dialog-header-controls {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 
-.mode-radio {
+.width-presets {
+  display: inline-flex;
+  align-items: center;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.preset-label {
+  font-size: 11px;
+  color: #94a3b8;
+  padding: 0 4px 0 6px;
+  user-select: none;
+}
+
+.preset-btn {
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  line-height: 1.3;
+}
+
+.preset-btn:hover {
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.preset-btn.active {
+  background: #ffffff;
+  color: #2563eb;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.dialog-close-btn {
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 4px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  transition: all 0.15s ease;
+}
+
+.dialog-close-btn:hover {
+  color: #0f172a;
+  background: #f1f5f9;
+}
+
+.dialog-body {
+  padding: 14px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+.import-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  flex-wrap: wrap;
+}
+
+.toolbar-section {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.toolbar-radios {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.toolbar-radio {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-size: 12px;
   color: #64748b;
   cursor: pointer;
+  white-space: nowrap;
 }
 
-.mode-radio.active {
+.toolbar-radio.active {
   color: #0f172a;
-  font-weight: 500;
+  font-weight: 550;
+}
+
+.toolbar-divider {
+  width: 1px;
+  height: 16px;
+  background: #cbd5e1;
+}
+
+.toolbar-spacer {
+  flex: 1;
 }
 
 .btn-format-json {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  color: #2563eb;
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.btn-format-json:hover {
+  background: #dbeafe;
+}
+
+.import-split-container {
+  display: flex;
+  gap: 14px;
+  min-height: 400px;
+  flex: 1;
+}
+
+.import-split-container.is-compact {
+  flex-direction: column;
+}
+
+.split-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.split-pane.pane-editor {
+  flex: 1.05;
+}
+
+.split-pane.pane-preview {
+  flex: 1.15;
+}
+
+.pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.pane-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.preview-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.badge-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  background: #eff6ff;
+  color: #2563eb;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pane-hint {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.editor-wrap {
+  flex: 1;
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-wrap :deep(.code-editor) {
+  --editor-height: 100%;
+  height: 100%;
+  min-height: 320px;
+  border-color: #cbd5e1;
+}
+
+.error-box {
+  margin: 0;
+}
+
+.preview-content-wrap {
+  flex: 1;
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.preview-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: #ffffff;
+}
+
+.preview-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 30px 20px;
+  text-align: center;
+}
+
+.empty-ico {
+  color: #94a3b8;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.empty-desc {
+  margin: 0;
+  font-size: 11.5px;
+  color: #94a3b8;
+  max-width: 260px;
+  line-height: 1.5;
+}
+
+.text-bad {
+  color: #dc2626 !important;
+}
+
+.sub-hint {
+  font-size: 11px;
+  color: #64748b;
+  margin: 0;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  line-height: 1.4;
+}
+
+.dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 18px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.resize-hint-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.import-preview {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.import-preview th,
+.import-preview td {
+  padding: 6px 10px;
+  border-bottom: 1px solid #f1f5f9;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.import-preview th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 600;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.import-preview td code {
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  color: #0f172a;
+  background: #f1f5f9;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.candidate-name-cell {
+  min-width: 120px;
 }
 
 .name-edit-wrap {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
+}
+
+.bind-prefix {
+  font-family: var(--font-mono, monospace);
+  font-weight: 700;
+  color: #2563eb;
+  font-size: 12px;
 }
 
 .candidate-name-input {
   font-family: var(--font-mono, monospace);
   font-size: 12px;
   font-weight: 600;
-  padding: 2px 5px;
-  border: 1px solid #d1d5db;
+  padding: 3px 6px;
+  border: 1px solid #cbd5e1;
   border-radius: 4px;
   width: 100%;
-  max-width: 130px;
+  max-width: 160px;
   background: #ffffff;
   color: #0f172a;
   box-sizing: border-box;
@@ -1080,14 +1575,30 @@ function applyImport() {
 .candidate-name-input:focus {
   outline: none;
   border-color: #2563eb;
-  box-shadow: 0 0 0 1px #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
 }
 
-.bind-prefix {
-  font-family: var(--font-mono, monospace);
-  font-weight: 700;
+.import-preview td.new strong {
+  color: #16a34a;
+}
+
+.import-preview td.conflict strong {
+  color: #d97706;
+}
+
+.import-preview td.preserve strong {
   color: #64748b;
-  font-size: 12px;
 }
 
+.import-preview td.path_update strong {
+  color: #2563eb;
+}
+
+.bad-text {
+  color: #dc2626;
+}
+
+.info-text {
+  color: #2563eb;
+}
 </style>

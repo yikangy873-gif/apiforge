@@ -1,0 +1,36 @@
+const {chromium}=require('/Users/yangyikang/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const fs=require('node:fs');const assert=require('node:assert/strict');
+const ROOT='/tmp/lingye-snapshot-acceptance-20261014-154331';
+const f=JSON.parse(fs.readFileSync(ROOT+'/browser-fixture.json')).legacy;
+let browser;const checks=[];const errors=[];
+(async()=>{try{
+ browser=await chromium.launch({headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+ const page=await browser.newPage({viewport:{width:1600,height:1050}});page.on('pageerror',e=>errors.push(e.message));
+ page.setDefaultTimeout(7000);page.setDefaultNavigationTimeout(7000);
+ const base='http://127.0.0.1:58477';console.log('browser-start');
+ await page.goto(base+`/apps/${f.app}/endpoints/${f.other}`);
+ await page.locator('.endpoint-name-input').waitFor();console.log('other-loaded',await page.locator('.endpoint-name-input').inputValue());
+ await page.evaluate(p=>document.querySelector('#app').__vue_app__.config.globalProperties.$router.push(p),`/apps/${f.app}/endpoints/${f.ep}`);
+ await page.waitForFunction(()=>document.querySelector('.endpoint-name-input')?.value==='发布快照验收',null,{timeout:7000});console.log('first-loaded');
+ await page.getByRole('button',{name:'版本记录',exact:false}).click();
+ await page.locator('.aux-table:visible tbody tr').first().waitFor();
+ console.log('versions-loaded');const desc=await page.locator('.aux-card:visible .card-desc').innerText();assert.ok(desc.includes('仅发布成功时生成版本快照'));checks.push('publish-only-description');
+ const authoritative=await (await page.request.get(base+f.path+'/revisions')).json();assert.equal(await page.locator('.aux-table:visible tbody tr').count(),authoritative.length);checks.push('authoritative-history-count');
+ const current=page.locator('.aux-table:visible tbody tr').filter({hasText:'当前草稿'});assert.equal(await current.count(),1);assert.equal(await current.getByRole('button',{name:'回退为新草稿'}).count(),0);checks.push('draft-cannot-rollback');
+ await page.screenshot({path:ROOT+'/versions.png',fullPage:true});
+ let release;let started=false;const held=new Promise(resolve=>release=resolve);
+ await page.route('**'+f.path,async route=>{
+  if(route.request().method()!=='GET')return route.continue();
+  const response=await route.fetch();started=true;await held;await route.fulfill({response});
+ });
+ await page.getByRole('button',{name:'回退为新草稿',exact:true}).first().click();
+ assert.ok((await page.locator('.confirm-dialog').innerText()).includes('线上版本不变'));
+ await page.getByRole('button',{name:'确认回退',exact:true}).click();
+ for(let i=0;i<80&&!started;i++)await page.waitForTimeout(50);assert.ok(started,'rollback detail refresh was held');
+ await page.goBack();
+ await page.waitForFunction(()=>document.querySelector('.endpoint-name-input')?.value==='冲突快照',null,{timeout:7000});console.log('navigated');
+ release();await page.waitForTimeout(500);
+ assert.equal(await page.locator('.endpoint-name-input').inputValue(),'冲突快照','late rollback refresh must not replace the new route endpoint');
+ checks.push('rollback-navigation-stale-response');assert.equal(errors.length,0,errors.join('\n'));
+ fs.writeFileSync(ROOT+'/browser-results.json',JSON.stringify({status:'passed',checks,pageErrors:errors},null,2));console.log(JSON.stringify({status:'passed',checks}));
+ }catch(e){fs.writeFileSync(ROOT+'/browser-results.json',JSON.stringify({status:'failed',checks,error:String(e),pageErrors:errors},null,2));console.error(e);process.exitCode=1;}finally{if(browser)await browser.close();}})();

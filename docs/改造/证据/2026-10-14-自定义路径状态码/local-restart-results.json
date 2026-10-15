@@ -1,0 +1,36 @@
+{
+  "status": "passed",
+  "updatedAt": "2026-10-14T11:25:23.193428+08:00",
+  "backendOldPid": 91401,
+  "backendNewPid": 39105,
+  "frontendOldVitePid": 80130,
+  "frontendNewVitePid": 39220,
+  "launchAgents": {
+    "com.lingye.backend": {
+      "state": "running",
+      "pid": "39105",
+      "last exit code": "(never exited)"
+    },
+    "com.lingye.frontend": {
+      "state": "running",
+      "pid": "39205",
+      "last exit code": "143"
+    }
+  },
+  "verifiedClasses": "/Users/yangyikang/lp/lingye/scripts/run/backend-releases/20261014-112111-3784f8b1dfa7/classes",
+  "catalogSchemaBefore": "3",
+  "catalogSchemaAfter": "4",
+  "interfacesAndHistoryPreserved": 17,
+  "sourceMatchesAcceptedVersion": true,
+  "oldProcessesExited": true,
+  "browserVerification": "passed_readonly",
+  "automationBrowserClosed": true,
+  "screenControlStarted": false,
+  "businessInterfacesModifiedOrPublished": false,
+  "backup": "/Users/yangyikang/lp/lingye/scripts/run/backups/latest-code-restart-20261014-112111",
+  "catalogBackupBytes": 124879,
+  "shellClasspathChecks": [
+    "default",
+    "LINGYE_CLASSES_DIR"
+  ]
+}

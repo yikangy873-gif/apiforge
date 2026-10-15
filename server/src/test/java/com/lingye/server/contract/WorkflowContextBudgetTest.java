@@ -53,7 +53,19 @@ class WorkflowContextBudgetTest {
             assertEquals("passed",platform.testEndpoint(app,endpoint,json.valueToTree(Map.of("query",Map.of("id",42)))).get("outcome"));
             assertEquals(true,platform.publish(app,endpoint).get("ok"));
             var server=new ContractServer(platform);int port=server.start(0);
-            try {var response=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/open/ctx/flow?id=42")).POST(HttpRequest.BodyPublishers.ofString("{}")).header("Content-Type","application/json").build(),HttpResponse.BodyHandlers.ofString());assertEquals(200,response.statusCode(),response.body());assertEquals(42,((Number)lastBindings.getFirst()).intValue());}finally{server.stop();}
+            try {
+                var response=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/open/ctx/flow?id=42&accessToken=query-secret")).POST(HttpRequest.BodyPublishers.ofString("{\"note\":\"keep\",\"apiToken\":\"body-secret\"}")).header("Content-Type","application/json").build(),HttpResponse.BodyHandlers.ofString());
+                assertEquals(200,response.statusCode(),response.body());
+                assertEquals(42,((Number)lastBindings.getFirst()).intValue());
+                var row=json.valueToTree(platform.listCallLogs(app,endpoint,null,"20","0").get("items")).get(0);
+                assertEquals("keep",row.path("requestParams").path("body").path("note").asString());
+                assertEquals("***",row.path("requestParams").path("body").path("apiToken").asString());
+                assertEquals(42,row.path("requestParams").path("query").path("id").asInt());
+                assertEquals("***",row.path("requestParams").path("query").path("accessToken").asString());
+                String raw=java.nio.file.Files.readString(dir.resolve("open-calls.json"));
+                assertFalse(raw.contains("body-secret"));
+                assertFalse(raw.contains("query-secret"));
+            }finally{server.stop();}
         }finally{platform.close();}
     }
     @Test void formalErrorsPreserveBusinessCodeAndTimeoutStatus(@TempDir Path dir) {

@@ -1,0 +1,27 @@
+{
+  "status": "passed",
+  "date": "2026-10-15",
+  "timezone": "Asia/Taipei",
+  "frontend": {
+    "tests": 320,
+    "files": 23,
+    "build": "passed"
+  },
+  "backend": {
+    "tests": 155,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "classes": 42
+  },
+  "httpEntries": [
+    "legacy",
+    "boot"
+  ],
+  "browserChecks": 12,
+  "cleanup": "passed",
+  "deployed": false,
+  "temporaryRun": "/tmp/lingye-version-trials-acceptance-20261015-020000",
+  "codeReview": "all identified findings resolved",
+  "protectedFilesUnchanged": true
+}

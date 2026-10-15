@@ -1,0 +1,2612 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "case": "L09",
+      "check": "fresh global envelope and defaults",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L04",
+      "check": "draft, workbench and SQL asset tests leave total zero",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L05",
+      "check": "unknown and unpublished calls leave total zero",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L06",
+      "check": "prefixed success and parameter failure each append once",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L06",
+      "check": "new log captures formal identity and source",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L05",
+      "check": "wrong method does not append",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L07",
+      "check": "custom201 retains JSON and actual path/status",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L07",
+      "check": "same path GET/POST retain distinct endpoint identity",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "invalid JSON, missing parameter and oversized body each append",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "SQL error records failure with error identity",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "global and old log queries do not append",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "new Map/List sensitive fields masked in file and response",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L04",
+      "check": "workflow workbench tests and publication do not append",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow POST success records exactly one formal call",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow POST success persists masked body/query envelope",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow POST parameter failure records once",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow POST failure retains masked body/query envelope",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow GET query success records once",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow GET logs empty body and decoded masked query envelope",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow GET parameter failure records once",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow GET failure retains body/query envelope",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow POST executes SQL with simultaneous body/query inputs",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow mixed POST records both masked parameter sources",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow mixed POST failure records exactly once",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow mixed POST failure retains both masked sources",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L09",
+      "check": "global and application/endpoint/outcome AND filters",
+      "entry": "legacy",
+      "status": "passed",
+      "detail": {
+        "total": 17
+      }
+    },
+    {
+      "case": "L09",
+      "check": "filter-before-pagination and total",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L09",
+      "check": "pagination clamps and empty filters",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L09",
+      "check": "invalid outcome and noninteger paging return400",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L10",
+      "check": "per-endpoint legacy API keeps matching items and total",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L10",
+      "check": "qualified legacy row retained without revisionNumber",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L10",
+      "check": "unconfirmed/test/incomplete historical rows excluded",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "old log read recursively redacts a returned copy",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L10",
+      "check": "queries and reload leave original historical file bytes unchanged",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L09",
+      "check": "unknown filter returns confirmed unknown history",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L05",
+      "check": "new call after offline does not append",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L11",
+      "check": "offline does not hide historical calls",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L11",
+      "check": "deleted endpoint remains filterable from stored identity",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L11",
+      "check": "deleted application historical calls remain globally visible",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L17",
+      "check": "reserved trees rejected while call-logs-extra stays callable",
+      "entry": "legacy",
+      "status": "passed"
+    },
+    {
+      "case": "L13",
+      "check": "PG detached snapshots append concurrent calls without loss",
+      "entry": "legacy",
+      "status": "passed",
+      "detail": {
+        "requests": 24,
+        "endpointTotal": 31
+      }
+    },
+    {
+      "case": "L13",
+      "check": "Java restart retains ordered log IDs from disk",
+      "entry": "legacy",
+      "status": "passed",
+      "detail": {
+        "persistedTotal": 45
+      }
+    },
+    {
+      "case": "L09",
+      "check": "fresh global envelope and defaults",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L04",
+      "check": "draft, workbench and SQL asset tests leave total zero",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L05",
+      "check": "unknown and unpublished calls leave total zero",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L06",
+      "check": "prefixed success and parameter failure each append once",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L06",
+      "check": "new log captures formal identity and source",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L05",
+      "check": "wrong method does not append",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L07",
+      "check": "custom201 retains JSON and actual path/status",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L07",
+      "check": "same path GET/POST retain distinct endpoint identity",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "invalid JSON, missing parameter and oversized body each append",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "SQL error records failure with error identity",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "global and old log queries do not append",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "new Map/List sensitive fields masked in file and response",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L04",
+      "check": "workflow workbench tests and publication do not append",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow POST success records exactly one formal call",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow POST success persists masked body/query envelope",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow POST parameter failure records once",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow POST failure retains masked body/query envelope",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow GET query success records once",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow GET logs empty body and decoded masked query envelope",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow GET parameter failure records once",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow GET failure retains body/query envelope",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow POST executes SQL with simultaneous body/query inputs",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow mixed POST records both masked parameter sources",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L08",
+      "check": "workflow mixed POST failure records exactly once",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "workflow mixed POST failure retains both masked sources",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L09",
+      "check": "global and application/endpoint/outcome AND filters",
+      "entry": "boot",
+      "status": "passed",
+      "detail": {
+        "total": 17
+      }
+    },
+    {
+      "case": "L09",
+      "check": "filter-before-pagination and total",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L09",
+      "check": "pagination clamps and empty filters",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L09",
+      "check": "invalid outcome and noninteger paging return400",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L10",
+      "check": "per-endpoint legacy API keeps matching items and total",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L10",
+      "check": "qualified legacy row retained without revisionNumber",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L10",
+      "check": "unconfirmed/test/incomplete historical rows excluded",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L12",
+      "check": "old log read recursively redacts a returned copy",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L10",
+      "check": "queries and reload leave original historical file bytes unchanged",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L09",
+      "check": "unknown filter returns confirmed unknown history",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L05",
+      "check": "new call after offline does not append",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L11",
+      "check": "offline does not hide historical calls",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L11",
+      "check": "deleted endpoint remains filterable from stored identity",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L11",
+      "check": "deleted application historical calls remain globally visible",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L17",
+      "check": "reserved trees rejected while call-logs-extra stays callable",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L11",
+      "check": "inflight offline/rename retains captured published identity",
+      "entry": "boot",
+      "status": "passed"
+    },
+    {
+      "case": "L13",
+      "check": "PG detached snapshots append concurrent calls without loss",
+      "entry": "boot",
+      "status": "passed",
+      "detail": {
+        "requests": 64,
+        "endpointTotal": 71
+      }
+    },
+    {
+      "case": "L13",
+      "check": "Java restart retains ordered log IDs from disk",
+      "entry": "boot",
+      "status": "passed",
+      "detail": {
+        "persistedTotal": 86
+      }
+    }
+  ],
+  "requestCount": 341,
+  "requests": [
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/datasources/test-connection",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/datasources",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/9bdf9358-f361-483f-9e84-1c6d67acca43/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/9bdf9358-f361-483f-9e84-1c6d67acca43/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/sql-assets",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/sql-assets/86bd429b-2065-48e9-977e-a8bc2d9a4772/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/open/calllogs_legacy/missing",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/unrelated-unknown",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/open/calllogs_legacy/draft",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/64ce1ddf-e5e3-4236-b46e-49070f716d95/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/64ce1ddf-e5e3-4236-b46e-49070f716d95/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/64ce1ddf-e5e3-4236-b46e-49070f716d95",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/open/calllogs_legacy/live",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/open/calllogs_legacy/live",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=64ce1ddf-e5e3-4236-b46e-49070f716d95",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/open/calllogs_legacy/live",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/3a5c9344-9a97-4a32-8d1a-9c572f6ecd66/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/3a5c9344-9a97-4a32-8d1a-9c572f6ecd66/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/3a5c9344-9a97-4a32-8d1a-9c572f6ecd66",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/acceptance/calllogs/custom",
+      "httpStatus": 201
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=3a5c9344-9a97-4a32-8d1a-9c572f6ecd66&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/22b2eaa1-e16c-403a-92a7-4724bcc764c5/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/22b2eaa1-e16c-403a-92a7-4724bcc764c5/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/22b2eaa1-e16c-403a-92a7-4724bcc764c5",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/a014702a-f06f-460a-b351-4bae7f71fcb8/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/a014702a-f06f-460a-b351-4bae7f71fcb8/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/a014702a-f06f-460a-b351-4bae7f71fcb8",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/acceptance/calllogs/shared",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/acceptance/calllogs/shared",
+      "httpStatus": 202
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=22b2eaa1-e16c-403a-92a7-4724bcc764c5&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=a014702a-f06f-460a-b351-4bae7f71fcb8&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/open/calllogs_legacy/live",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/open/calllogs_legacy/live",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/open/calllogs_legacy/live",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/ced8ac94-64c8-40ba-ab11-b6357b25aac7/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/ced8ac94-64c8-40ba-ab11-b6357b25aac7/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/ced8ac94-64c8-40ba-ab11-b6357b25aac7",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/acceptance/calllogs/sql-error",
+      "httpStatus": 500
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=ced8ac94-64c8-40ba-ab11-b6357b25aac7&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?outcome=failed",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/64ce1ddf-e5e3-4236-b46e-49070f716d95/calls",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/open/calllogs_legacy/live",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=64ce1ddf-e5e3-4236-b46e-49070f716d95&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/4a26a837-b836-42f3-bea0-6f9efe81c3c3/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/4a26a837-b836-42f3-bea0-6f9efe81c3c3/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/4a26a837-b836-42f3-bea0-6f9efe81c3c3",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/a9780367-75be-4752-b17b-6ad1f9ec2c9a/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/a9780367-75be-4752-b17b-6ad1f9ec2c9a/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/a9780367-75be-4752-b17b-6ad1f9ec2c9a",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/acceptance/calllogs/workflow-post",
+      "httpStatus": 201
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=4a26a837-b836-42f3-bea0-6f9efe81c3c3&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/acceptance/calllogs/workflow-post",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=4a26a837-b836-42f3-bea0-6f9efe81c3c3&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/acceptance/calllogs/workflow-get?q=query-visible&Password=%2A%2A%2A&ApiToken=%2A%2A%2A&clientSecret=%2A%2A%2A&pwd=%2A%2A%2A&ordinary=query+value+kept",
+      "httpStatus": 201
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=a9780367-75be-4752-b17b-6ad1f9ec2c9a&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/acceptance/calllogs/workflow-get?Password=%2A%2A%2A&ApiToken=%2A%2A%2A&clientSecret=%2A%2A%2A&pwd=%2A%2A%2A&ordinary=query+value+kept",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=a9780367-75be-4752-b17b-6ad1f9ec2c9a&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/acceptance/calllogs/workflow-post?channel=from-post-query&AuthToken=%2A%2A%2A&ordinary=post+query+value+kept",
+      "httpStatus": 201
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=4a26a837-b836-42f3-bea0-6f9efe81c3c3&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/acceptance/calllogs/workflow-post?channel=from-post-query&AuthToken=%2A%2A%2A&ordinary=post+query+value+kept",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=4a26a837-b836-42f3-bea0-6f9efe81c3c3&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/84b4dd17-becd-4e6f-aa54-215bfa93aa06/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/84b4dd17-becd-4e6f-aa54-215bfa93aa06/endpoints/255fd256-296a-4e13-9c67-b8058c9fc446/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/84b4dd17-becd-4e6f-aa54-215bfa93aa06/endpoints/255fd256-296a-4e13-9c67-b8058c9fc446/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/84b4dd17-becd-4e6f-aa54-215bfa93aa06/endpoints/255fd256-296a-4e13-9c67-b8058c9fc446",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/open/calllogs_other_legacy/second",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=64ce1ddf-e5e3-4236-b46e-49070f716d95&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?outcome=failed&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=64ce1ddf-e5e3-4236-b46e-49070f716d95&outcome=success&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=84b4dd17-becd-4e6f-aa54-215bfa93aa06&endpointId=64ce1ddf-e5e3-4236-b46e-49070f716d95&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=2&offset=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?offset=9999",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=999&offset=-3",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=&endpointId=&outcome=&limit=0",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?outcome=passed",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=abc",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?offset=1.5",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=2147483648",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?offset=bad",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/64ce1ddf-e5e3-4236-b46e-49070f716d95/calls?limit=2&offset=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=64ce1ddf-e5e3-4236-b46e-49070f716d95&limit=2&offset=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/64ce1ddf-e5e3-4236-b46e-49070f716d95/calls?limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?outcome=unknown",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/c91998b1-d9b8-4cb6-8d31-29f982714ca5/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/c91998b1-d9b8-4cb6-8d31-29f982714ca5/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/c91998b1-d9b8-4cb6-8d31-29f982714ca5",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/open/calllogs_legacy/removed",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=c91998b1-d9b8-4cb6-8d31-29f982714ca5",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/c91998b1-d9b8-4cb6-8d31-29f982714ca5/offline",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/open/calllogs_legacy/removed",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=c91998b1-d9b8-4cb6-8d31-29f982714ca5",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "DELETE",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/c91998b1-d9b8-4cb6-8d31-29f982714ca5",
+      "httpStatus": 204
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=f825a0f8-19e5-4eb4-81c1-1e46be3bcef8&endpointId=c91998b1-d9b8-4cb6-8d31-29f982714ca5",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/255de6c5-c074-4f45-9878-5d0bb251d47e/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/255de6c5-c074-4f45-9878-5d0bb251d47e/endpoints/a164e6fd-5550-441c-ab74-e534a64b1b9b/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/255de6c5-c074-4f45-9878-5d0bb251d47e/endpoints/a164e6fd-5550-441c-ab74-e534a64b1b9b/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/255de6c5-c074-4f45-9878-5d0bb251d47e/endpoints/a164e6fd-5550-441c-ab74-e534a64b1b9b",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/open/removed_legacy/before-delete",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=255de6c5-c074-4f45-9878-5d0bb251d47e",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "DELETE",
+      "path": "/api/apps/255de6c5-c074-4f45-9878-5d0bb251d47e",
+      "httpStatus": 204
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=255de6c5-c074-4f45-9878-5d0bb251d47e",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 400
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/889aa087-9ee1-47af-b10f-974adc44c9b4/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "POST",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/889aa087-9ee1-47af-b10f-974adc44c9b4/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/apps/f825a0f8-19e5-4eb4-81c1-1e46be3bcef8/endpoints/889aa087-9ee1-47af-b10f-974adc44c9b4",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/call-logs-extra/query",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=64ce1ddf-e5e3-4236-b46e-49070f716d95",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=64ce1ddf-e5e3-4236-b46e-49070f716d95&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "legacy",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/datasources/test-connection",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/datasources",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/f5416f0d-08d8-4ac6-a532-72357b8835a2/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/f5416f0d-08d8-4ac6-a532-72357b8835a2/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/sql-assets",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/sql-assets/2c45d209-ab36-4bed-b224-59304bf0276e/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/open/calllogs_boot/missing",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/unrelated-unknown",
+      "httpStatus": 500
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/open/calllogs_boot/draft",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/d7afa5b1-f730-475e-b058-20a50b17f1ef/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/d7afa5b1-f730-475e-b058-20a50b17f1ef/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/d7afa5b1-f730-475e-b058-20a50b17f1ef",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/open/calllogs_boot/live",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/open/calllogs_boot/live",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=d7afa5b1-f730-475e-b058-20a50b17f1ef",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/open/calllogs_boot/live",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/59df7a64-ab57-47cf-80b5-769d86ce1749/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/59df7a64-ab57-47cf-80b5-769d86ce1749/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/59df7a64-ab57-47cf-80b5-769d86ce1749",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/acceptance/calllogs/custom",
+      "httpStatus": 201
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=59df7a64-ab57-47cf-80b5-769d86ce1749&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/e620ce36-6109-4941-90de-ee4b76ed91f2/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/e620ce36-6109-4941-90de-ee4b76ed91f2/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/e620ce36-6109-4941-90de-ee4b76ed91f2",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/767f2f10-0ae6-48c2-a68d-8a74983fb5b0/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/767f2f10-0ae6-48c2-a68d-8a74983fb5b0/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/767f2f10-0ae6-48c2-a68d-8a74983fb5b0",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/acceptance/calllogs/shared",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/acceptance/calllogs/shared",
+      "httpStatus": 202
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=e620ce36-6109-4941-90de-ee4b76ed91f2&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=767f2f10-0ae6-48c2-a68d-8a74983fb5b0&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/open/calllogs_boot/live",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/open/calllogs_boot/live",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/open/calllogs_boot/live",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/b67d0249-a6a4-479d-b588-9177a4f445f9/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/b67d0249-a6a4-479d-b588-9177a4f445f9/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/b67d0249-a6a4-479d-b588-9177a4f445f9",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/acceptance/calllogs/sql-error",
+      "httpStatus": 500
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=b67d0249-a6a4-479d-b588-9177a4f445f9&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?outcome=failed",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/d7afa5b1-f730-475e-b058-20a50b17f1ef/calls",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/open/calllogs_boot/live",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=d7afa5b1-f730-475e-b058-20a50b17f1ef&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/db02f2d2-cc92-476c-bf52-f258b605a32b/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/db02f2d2-cc92-476c-bf52-f258b605a32b/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/db02f2d2-cc92-476c-bf52-f258b605a32b",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/44c8ae27-2512-4784-89a1-1f77a08abcae/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/44c8ae27-2512-4784-89a1-1f77a08abcae/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/44c8ae27-2512-4784-89a1-1f77a08abcae",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/acceptance/calllogs/workflow-post",
+      "httpStatus": 201
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=db02f2d2-cc92-476c-bf52-f258b605a32b&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/acceptance/calllogs/workflow-post",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=db02f2d2-cc92-476c-bf52-f258b605a32b&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/acceptance/calllogs/workflow-get?q=query-visible&Password=%2A%2A%2A&ApiToken=%2A%2A%2A&clientSecret=%2A%2A%2A&pwd=%2A%2A%2A&ordinary=query+value+kept",
+      "httpStatus": 201
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=44c8ae27-2512-4784-89a1-1f77a08abcae&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/acceptance/calllogs/workflow-get?Password=%2A%2A%2A&ApiToken=%2A%2A%2A&clientSecret=%2A%2A%2A&pwd=%2A%2A%2A&ordinary=query+value+kept",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=44c8ae27-2512-4784-89a1-1f77a08abcae&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/acceptance/calllogs/workflow-post?channel=from-post-query&AuthToken=%2A%2A%2A&ordinary=post+query+value+kept",
+      "httpStatus": 201
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=db02f2d2-cc92-476c-bf52-f258b605a32b&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/acceptance/calllogs/workflow-post?channel=from-post-query&AuthToken=%2A%2A%2A&ordinary=post+query+value+kept",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=db02f2d2-cc92-476c-bf52-f258b605a32b&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/1ed19a04-5ca4-4cb0-86c9-9e73bf23c087/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/1ed19a04-5ca4-4cb0-86c9-9e73bf23c087/endpoints/b090962c-0197-4823-8203-f8b30db0c02b/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/1ed19a04-5ca4-4cb0-86c9-9e73bf23c087/endpoints/b090962c-0197-4823-8203-f8b30db0c02b/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/1ed19a04-5ca4-4cb0-86c9-9e73bf23c087/endpoints/b090962c-0197-4823-8203-f8b30db0c02b",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/open/calllogs_other_boot/second",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=d7afa5b1-f730-475e-b058-20a50b17f1ef&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?outcome=failed&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=d7afa5b1-f730-475e-b058-20a50b17f1ef&outcome=success&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=1ed19a04-5ca4-4cb0-86c9-9e73bf23c087&endpointId=d7afa5b1-f730-475e-b058-20a50b17f1ef&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=2&offset=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?offset=9999",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=999&offset=-3",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=&endpointId=&outcome=&limit=0",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?outcome=passed",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=abc",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?offset=1.5",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=2147483648",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?offset=bad",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/d7afa5b1-f730-475e-b058-20a50b17f1ef/calls?limit=2&offset=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=d7afa5b1-f730-475e-b058-20a50b17f1ef&limit=2&offset=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/d7afa5b1-f730-475e-b058-20a50b17f1ef/calls?limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?outcome=unknown",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/c032bfc1-5c67-4b0d-b68a-462df25e3560/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/c032bfc1-5c67-4b0d-b68a-462df25e3560/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/c032bfc1-5c67-4b0d-b68a-462df25e3560",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/open/calllogs_boot/removed",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=c032bfc1-5c67-4b0d-b68a-462df25e3560",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/c032bfc1-5c67-4b0d-b68a-462df25e3560/offline",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/open/calllogs_boot/removed",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=c032bfc1-5c67-4b0d-b68a-462df25e3560",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "DELETE",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/c032bfc1-5c67-4b0d-b68a-462df25e3560",
+      "httpStatus": 204
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=c032bfc1-5c67-4b0d-b68a-462df25e3560",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/ed06ff45-64f1-4659-95e0-86a2c3544011/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/ed06ff45-64f1-4659-95e0-86a2c3544011/endpoints/93636bc8-0c3d-418b-bc85-5335b59a6d6e/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/ed06ff45-64f1-4659-95e0-86a2c3544011/endpoints/93636bc8-0c3d-418b-bc85-5335b59a6d6e/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/ed06ff45-64f1-4659-95e0-86a2c3544011/endpoints/93636bc8-0c3d-418b-bc85-5335b59a6d6e",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/open/removed_boot/before-delete",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=ed06ff45-64f1-4659-95e0-86a2c3544011",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "DELETE",
+      "path": "/api/apps/ed06ff45-64f1-4659-95e0-86a2c3544011",
+      "httpStatus": 204
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=ed06ff45-64f1-4659-95e0-86a2c3544011",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 400
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/4425085c-b658-4a5c-af18-9d03250002de/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/4425085c-b658-4a5c-af18-9d03250002de/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/4425085c-b658-4a5c-af18-9d03250002de",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/call-logs-extra/query",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/6657097a-944b-4ced-9db9-2fcd65203449/test",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/6657097a-944b-4ced-9db9-2fcd65203449/publish",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/6657097a-944b-4ced-9db9-2fcd65203449",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/6657097a-944b-4ced-9db9-2fcd65203449/offline",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/6657097a-944b-4ced-9db9-2fcd65203449",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "PUT",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/6657097a-944b-4ced-9db9-2fcd65203449",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "POST",
+      "path": "/acceptance/calllogs/inflight",
+      "httpStatus": 201
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=6657097a-944b-4ced-9db9-2fcd65203449&limit=1",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=d7afa5b1-f730-475e-b058-20a50b17f1ef",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?endpointId=d7afa5b1-f730-475e-b058-20a50b17f1ef&limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs?limit=200",
+      "httpStatus": 200
+    },
+    {
+      "entry": "boot",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "httpStatus": 200
+    }
+  ],
+  "entries": {
+    "legacy": {
+      "port": 52856,
+      "database": "calllogs_legacy"
+    },
+    "boot": {
+      "port": 52857,
+      "database": "calllogs_boot"
+    }
+  },
+  "coverage": [
+    "L04",
+    "L05",
+    "L06",
+    "L07",
+    "L08",
+    "L09",
+    "L10",
+    "L11",
+    "L12",
+    "L13",
+    "L17"
+  ],
+  "limitations": [
+    "L17 SPA/Vite navigation belongs to the separate browser acceptance.",
+    "Historical older method attribution cannot be reconstructed beyond the frozen qualification policy."
+  ],
+  "runtimeRetainedForBrowser": true
+}

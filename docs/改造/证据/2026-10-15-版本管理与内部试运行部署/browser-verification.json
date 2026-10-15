@@ -1,0 +1,13 @@
+{
+  "status": "passed",
+  "checks": [
+    "live authoritative snapshot list displayed",
+    "online snapshot selected by default",
+    "new no-SQL panel replaces formal execution UI",
+    "new revision detail API available through restarted frontend proxy",
+    "read-only page verification; no business tests or writes triggered"
+  ],
+  "pageErrors": [],
+  "blockedWrites": [],
+  "businessSqlExecuted": false
+}

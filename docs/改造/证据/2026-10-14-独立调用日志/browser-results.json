@@ -1,0 +1,1026 @@
+{
+  "status": "passed",
+  "base": "http://127.0.0.1:59355",
+  "checks": [
+    {
+      "name": "L14_real_sidebar_paging_refresh",
+      "kind": "real-http-ui",
+      "status": "passed",
+      "detail": {
+        "total": 88,
+        "firstPageCount": 50,
+        "secondPageCount": 38
+      }
+    },
+    {
+      "name": "L14_real_filters_url_back_forward",
+      "kind": "real-http-ui",
+      "status": "passed",
+      "detail": {
+        "appRows": 86,
+        "endpointRows": 71,
+        "successfulRows": 66,
+        "secondAppRows": 1,
+        "failedRows": 4
+      }
+    },
+    {
+      "name": "L14_real_endpoint_only_deep_link_can_clear_to_all_records",
+      "kind": "real-http-ui",
+      "status": "passed",
+      "detail": {
+        "endpointTotal": 71,
+        "allTotalAfterClear": 88,
+        "endpointOnlyFilterClearable": true
+      }
+    },
+    {
+      "name": "L15_editor_removes_embedded_logs_and_preserves_guarded_link",
+      "kind": "real-http-ui",
+      "status": "passed",
+      "detail": {
+        "editorAutomaticLogRequests": 0,
+        "link": "/call-logs?appId=51544e3c-e545-4dbc-b4ac-9b8f90771e5f&endpointId=d7afa5b1-f730-475e-b058-20a50b17f1ef",
+        "unsavedDraftNotSaved": true
+      }
+    },
+    {
+      "name": "L16_mock_colors_zero_duration_versions_details_and_deleted_names",
+      "kind": "isolated-page-route",
+      "status": "passed",
+      "detail": {
+        "colors": {
+          "success": {
+            "color": "rgb(22, 163, 74)",
+            "background": "rgb(220, 252, 231)",
+            "className": "log-status-pill success"
+          },
+          "failed": {
+            "color": "rgb(220, 38, 38)",
+            "background": "rgb(254, 226, 226)",
+            "className": "log-status-pill failed"
+          },
+          "unknown": {
+            "color": "rgb(71, 85, 105)",
+            "background": "rgb(241, 245, 249)",
+            "className": "log-status-pill unknown"
+          }
+        },
+        "overflow": {
+          "document": 1920,
+          "viewport": 1920
+        },
+        "rows": 3,
+        "responseBodiesInvented": false
+      }
+    },
+    {
+      "name": "L16_mock_empty_error_retry_and_loading",
+      "kind": "isolated-page-route",
+      "status": "passed",
+      "detail": {
+        "emptyDistinctFromError": true,
+        "real503": true,
+        "loadingVisible": true,
+        "retryRecovered": true
+      }
+    },
+    {
+      "name": "L16_mock_late_response_cannot_replace_newer_route",
+      "kind": "isolated-page-route",
+      "status": "passed",
+      "detail": {
+        "slowerResponseReleasedAfterNewFilter": true,
+        "staleResponseRendered": false
+      }
+    },
+    {
+      "name": "L16_mock_old_application_metadata_cannot_replace_new_options",
+      "kind": "isolated-page-route",
+      "status": "passed",
+      "detail": {
+        "selectedApp": "1ed19a04-5ca4-4cb0-86c9-9e73bf23c087",
+        "endpointOptions": [
+          "全部接口",
+          "FAST_B_ONLY_ENDPOINT (GET /second)"
+        ]
+      }
+    },
+    {
+      "name": "L16_mock_cleared_application_cannot_resurrect_old_options",
+      "kind": "isolated-page-route",
+      "status": "passed",
+      "detail": {
+        "endpointOptions": [
+          "全部接口"
+        ],
+        "disabled": true
+      }
+    },
+    {
+      "name": "L16_mock_logs_load_while_apps_metadata_is_pending",
+      "kind": "isolated-page-route",
+      "status": "passed",
+      "detail": {
+        "resource": "apps",
+        "logRowsLoadedBeforeMetadata": true
+      }
+    },
+    {
+      "name": "L16_mock_logs_load_while_endpoints_metadata_is_pending",
+      "kind": "isolated-page-route",
+      "status": "passed",
+      "detail": {
+        "resource": "endpoints",
+        "logRowsLoadedBeforeMetadata": true
+      }
+    },
+    {
+      "name": "L16_mock_metadata_failure_preserves_logs_without_false_archive_labels",
+      "kind": "isolated-page-route",
+      "status": "passed",
+      "detail": {
+        "appLabel": "调用日志验收应用 (calllogs_boot) [当前筛选]",
+        "endpointLabel": "默认前缀正式接口 (POST /acceptance/ui/metadata-error-known/complete-request-path) [当前筛选]",
+        "rowsVisibleDespiteMetadataErrors": true
+      }
+    },
+    {
+      "name": "L14_mock_page_two_deep_link_and_out_of_range_recovery",
+      "kind": "isolated-page-route",
+      "status": "passed",
+      "detail": {
+        "initialPageTwoOffset": 50,
+        "recoveredPage": 2,
+        "offsets": [
+          50,
+          49900,
+          50
+        ]
+      }
+    },
+    {
+      "name": "L14_mock_invalid_page_values_fall_back_to_first_page",
+      "kind": "isolated-page-route",
+      "status": "passed",
+      "detail": {
+        "offsets": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "L17_real_vite_spa_api_and_reserved_path_boundary",
+      "kind": "real-http-ui",
+      "status": "passed",
+      "detail": {
+        "policy": {
+          "reserved": "自定义路径不能使用系统保留路径：/call-logs",
+          "reservedChild": "自定义路径不能使用系统保留路径：/call-logs/demo",
+          "boundary": null,
+          "spa": true,
+          "boundaryBypass": false,
+          "apiBypass": false
+        },
+        "boundaryStatus": 200,
+        "boundaryResponse": {
+          "rows": [
+            {
+              "n": 1
+            }
+          ]
+        },
+        "hmrConnections": 20
+      }
+    },
+    {
+      "name": "L14_L17_no_page_errors_or_management_mutations",
+      "kind": "browser-observation",
+      "status": "passed",
+      "detail": {
+        "pageErrors": 0,
+        "mutations": 0
+      }
+    },
+    {
+      "name": "L18_browser_cleanup",
+      "status": "passed",
+      "detail": {
+        "closed": true,
+        "trackedBrowserPids": [
+          74443,
+          74449,
+          74450,
+          74451,
+          74452,
+          74605,
+          74465,
+          74463
+        ],
+        "screenServiceStarted": false
+      }
+    }
+  ],
+  "pageErrors": [],
+  "requests": [
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "50"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "50"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "endpointId": "d7afa5b1-f730-475e-b058-20a50b17f1ef",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "endpointId": "d7afa5b1-f730-475e-b058-20a50b17f1ef",
+        "outcome": "success",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps/1ed19a04-5ca4-4cb0-86c9-9e73bf23c087/endpoints",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "1ed19a04-5ca4-4cb0-86c9-9e73bf23c087",
+        "outcome": "success",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "endpointId": "d7afa5b1-f730-475e-b058-20a50b17f1ef",
+        "outcome": "success",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps/1ed19a04-5ca4-4cb0-86c9-9e73bf23c087/endpoints",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "1ed19a04-5ca4-4cb0-86c9-9e73bf23c087",
+        "outcome": "success",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "endpointId": "d7afa5b1-f730-475e-b058-20a50b17f1ef",
+        "outcome": "failed",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "endpointId": "d7afa5b1-f730-475e-b058-20a50b17f1ef",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/datasources",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/sql-assets",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints/d7afa5b1-f730-475e-b058-20a50b17f1ef",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "query": {},
+      "mocked": false
+    },
+    {
+      "tag": "real",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "endpointId": "d7afa5b1-f730-475e-b058-20a50b17f1ef",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": false
+    },
+    {
+      "tag": "visual-edge",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "visual-edge",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "empty-error",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "empty-error",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "empty-error",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "empty-error",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "race",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "race",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "race",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "race",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "race",
+      "method": "GET",
+      "path": "/api/apps/1ed19a04-5ca4-4cb0-86c9-9e73bf23c087/endpoints",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "race",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "1ed19a04-5ca4-4cb0-86c9-9e73bf23c087",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "metadata-race",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-race",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "metadata-race",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-race",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "metadata-race",
+      "method": "GET",
+      "path": "/api/apps/1ed19a04-5ca4-4cb0-86c9-9e73bf23c087/endpoints",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-race",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "1ed19a04-5ca4-4cb0-86c9-9e73bf23c087",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "metadata-clear",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-clear",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "metadata-clear",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-clear",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "metadata-clear",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "metadata-independent-apps",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-independent-apps",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-independent-apps",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "metadata-independent-endpoints",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-independent-endpoints",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-independent-endpoints",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "metadata-failure",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-failure",
+      "method": "GET",
+      "path": "/api/apps/51544e3c-e545-4dbc-b4ac-9b8f90771e5f/endpoints",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "metadata-failure",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "appId": "51544e3c-e545-4dbc-b4ac-9b8f90771e5f",
+        "endpointId": "d7afa5b1-f730-475e-b058-20a50b17f1ef",
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "pagination-deep-link",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "pagination-deep-link",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "50"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "pagination-deep-link",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "pagination-deep-link",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "49900"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "pagination-deep-link",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "50"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "invalid-pages",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "invalid-pages",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "invalid-pages",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "invalid-pages",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "invalid-pages",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "invalid-pages",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "invalid-pages",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "invalid-pages",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    },
+    {
+      "tag": "invalid-pages",
+      "method": "GET",
+      "path": "/api/apps",
+      "query": {},
+      "mocked": true
+    },
+    {
+      "tag": "invalid-pages",
+      "method": "GET",
+      "path": "/api/admin/call-logs",
+      "query": {
+        "limit": "50",
+        "offset": "0"
+      },
+      "mocked": true
+    }
+  ],
+  "hmr": [
+    {
+      "tag": "real",
+      "path": "/"
+    },
+    {
+      "tag": "real",
+      "path": "/"
+    },
+    {
+      "tag": "real",
+      "path": "/"
+    },
+    {
+      "tag": "real",
+      "path": "/"
+    },
+    {
+      "tag": "real",
+      "path": "/"
+    },
+    {
+      "tag": "visual-edge",
+      "path": "/"
+    },
+    {
+      "tag": "empty-error",
+      "path": "/"
+    },
+    {
+      "tag": "race",
+      "path": "/"
+    },
+    {
+      "tag": "metadata-race",
+      "path": "/"
+    },
+    {
+      "tag": "metadata-clear",
+      "path": "/"
+    },
+    {
+      "tag": "metadata-independent-apps",
+      "path": "/"
+    },
+    {
+      "tag": "metadata-independent-endpoints",
+      "path": "/"
+    },
+    {
+      "tag": "metadata-failure",
+      "path": "/"
+    },
+    {
+      "tag": "pagination-deep-link",
+      "path": "/"
+    },
+    {
+      "tag": "pagination-deep-link",
+      "path": "/"
+    },
+    {
+      "tag": "invalid-pages",
+      "path": "/"
+    },
+    {
+      "tag": "invalid-pages",
+      "path": "/"
+    },
+    {
+      "tag": "invalid-pages",
+      "path": "/"
+    },
+    {
+      "tag": "invalid-pages",
+      "path": "/"
+    },
+    {
+      "tag": "invalid-pages",
+      "path": "/"
+    }
+  ],
+  "cleanup": {
+    "closed": true,
+    "browserPids": [
+      74443,
+      74449,
+      74450,
+      74451,
+      74452,
+      74605,
+      74465,
+      74463
+    ],
+    "remaining": [],
+    "terminated": [],
+    "newScreenServices": [],
+    "at": "2026-10-14T04:42:46.543Z",
+    "userBrowserPidsPreserved": true,
+    "userBrowserProcessCount": 21
+  }
+}

@@ -2,6 +2,7 @@ package com.lingye.server.bootstrap.web;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,6 +28,10 @@ public class InfraController {
         body.put("openPathPrefix", "/api/open/{code}{path}");
         body.put("offlinePolicy", "in-flight-with-snapshot-finish; new-requests-410");
         body.put("auth", "disabled-this-round");
+        body.put("pathModes", List.of("prefixed", "custom"));
+        body.put("customRequestPath", true);
+        body.put("successHttpStatusRange", "200-299");
+        body.put("successHttpStatusExcludes", List.of(204, 205));
         return body;
     }
 }

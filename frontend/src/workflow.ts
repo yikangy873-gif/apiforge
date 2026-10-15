@@ -138,7 +138,10 @@ export function testRequest(input: EndpointInput, payload: unknown): ScriptTestR
     maxReturnRows: input.maxReturnRows, maxAffectedRows: input.maxAffectedRows,
     responseEncoding: input.responseEncoding, responseShape: input.responseShape, responseTemplate: input.responseTemplate,
     successCode: input.successCode, successMessage: input.successMessage,
-    failureCode: input.failureCode, failureMessage: input.failureMessage }
+    failureCode: input.failureCode, failureMessage: input.failureMessage,
+    pathMode: input.pathMode === undefined ? 'prefixed' : input.pathMode,
+    path: input.path,
+    successHttpStatus: input.successHttpStatus === undefined ? 200 : input.successHttpStatus }
 }
 
 export interface ExampleFillResult {

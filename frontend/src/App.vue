@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Layers, Database, Search, Bell } from 'lucide-vue-next'
+import { Layers, Database, Search, Bell, ScrollText } from 'lucide-vue-next'
 
 const route = useRoute()
 const router = useRouter()
-const onSources = computed(() => route.path.startsWith('/datasources'))
+const onSources = computed(() => route.path === '/datasources' || route.path.startsWith('/datasources/'))
+const onCallLogs = computed(() => route.path === '/call-logs' || route.path.startsWith('/call-logs/'))
 const onEditor = computed(() => route.name === 'endpoint' || route.name === 'endpoint-new')
-const onApis = computed(() => !onSources.value)
+const onApis = computed(() => !onSources.value && !onCallLogs.value)
 </script>
 
 <template>
@@ -37,6 +38,10 @@ const onApis = computed(() => !onSources.value)
         <button type="button" :class="{ on: onSources }" @click="router.push('/datasources')">
           <Database class="nav-ico" :size="16" aria-hidden="true" />
           <span>数据源管理</span>
+        </button>
+        <button type="button" :class="{ on: onCallLogs }" @click="router.push('/call-logs')">
+          <ScrollText class="nav-ico" :size="16" aria-hidden="true" />
+          <span>调用日志</span>
         </button>
       </aside>
       <main>

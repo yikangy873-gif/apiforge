@@ -1,0 +1,12 @@
+{
+  "status": "failed",
+  "checks": [
+    "only retained snapshots, no SQL preview or formal invocation control",
+    "real HTTP version result shown; historical test cannot unlock publish"
+  ],
+  "failures": [
+    "switching version during trial leaves permanent busy state",
+    "GET example goes into body instead of query"
+  ],
+  "pageErrors": []
+}

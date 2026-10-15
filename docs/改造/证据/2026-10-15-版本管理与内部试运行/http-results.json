@@ -1,0 +1,26 @@
+[
+  {
+    "entry": "legacy",
+    "status": "passed",
+    "checks": [
+      "version 1 frozen result, rollback, unchanged proof/metadata/logs",
+      "version 2 frozen result, rollback, unchanged proof/metadata/logs",
+      "unpublished draft unavailable, override/invalid inputs rejected, trial cannot authorize publication",
+      "actual published URL logs; workbench test does not",
+      "GET binds query; workflow preserves old SQL and request headers",
+      "source reconfiguration does not change frozen version; no trial writes"
+    ]
+  },
+  {
+    "entry": "boot",
+    "status": "passed",
+    "checks": [
+      "version 1 frozen result, rollback, unchanged proof/metadata/logs",
+      "version 2 frozen result, rollback, unchanged proof/metadata/logs",
+      "unpublished draft unavailable, override/invalid inputs rejected, trial cannot authorize publication",
+      "actual published URL logs; workbench test does not",
+      "GET binds query; workflow preserves old SQL and request headers",
+      "source reconfiguration does not change frozen version; no trial writes"
+    ]
+  }
+]

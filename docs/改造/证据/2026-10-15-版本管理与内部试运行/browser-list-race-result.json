@@ -1,0 +1,6 @@
+{
+  "status": "passed",
+  "checks": [
+    "late version-list response cannot replace publication refresh"
+  ]
+}

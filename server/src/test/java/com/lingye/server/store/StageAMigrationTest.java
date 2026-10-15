@@ -93,6 +93,36 @@ class StageAMigrationTest {
    }
   }
  }
+ @Test void legacyEffectiveResponseCodesStaySeparateFromHistoricalCodes()throws Exception {
+  try(IsolatedPostgres pg=new IsolatedPostgres(dir)) {
+   Path data=dir.resolve("legacy-codes");String url="jdbc:postgresql://127.0.0.1:"+pg.port+"/postgres";
+   String app,ep;
+   try(Platform file=Platform.open(data)) {
+    app=(String)file.createApp(json.readTree("{\"name\":\"codes\",\"code\":\"codes\"}")).get("id");
+    ObjectNode source=json.valueToTree(Map.of("name","pg","dbType","postgresql","host","127.0.0.1","port",pg.port,"database","postgres","schema","public","username","lingye","password","fixture-password"));
+    file.testConnection(source);String ds=(String)file.createSource(source).get("id");
+    ObjectNode body=json.createObjectNode().put("name","query").put("path","/query").put("method","GET").put("datasourceId",ds).put("sql","SELECT 1 AS value").put("successCode","OLD");
+    ep=(String)file.createEndpoint(app,body).get("id");
+    file.testEndpoint(app,ep,json.createObjectNode());file.publish(app,ep);
+    body.put("successCode","EFFECTIVE");file.updateEndpoint(app,ep,body);
+   }
+   Path catalog=data.resolve("contract-catalog.json");
+   ObjectNode legacy=(ObjectNode)json.readTree(Files.readString(catalog));legacy.remove("schemaVersion");Files.writeString(catalog,legacy.toString());
+   assertTrue(new CatalogMigrator().run(data,url,"lingye","fixture-password",false).ok);
+   try(Platform meta=Platform.openPostgres(data,url,"lingye","fixture-password")) {
+    assertEquals("EFFECTIVE",json.valueToTree(meta.getEndpoint(app,ep).get("publishedContract")).path("successCode").asString());
+    ObjectNode retained;
+    try(var tx=new PostgresCatalogRepository(url,"lingye","fixture-password").begin()) {
+     retained=(ObjectNode)tx.read().path("endpoints").get(0);
+     assertEquals("OLD",retained.path("revisionHistory").get(0).path("successCode").asString());
+    }
+    meta.createApp(json.readTree("{\"name\":\"persist\",\"code\":\"persist\"}"));
+    try(var c=pg.connection();var stmt=c.createStatement();var rows=stmt.executeQuery("SELECT count(*) FROM ly_endpoint_revision")) {
+     assertTrue(rows.next());assertEquals(2,rows.getInt(1),"旧历史与不同的旧线上配置各一份，重复保存不新增");
+    }
+   }
+  }
+ }
  @Test void legacyMissingDefaultsMigrateAcrossDraftPublishedAndHistory()throws Exception {
   try(IsolatedPostgres pg=new IsolatedPostgres(dir)) {
    Path data=dir.resolve("legacy");String url="jdbc:postgresql://127.0.0.1:"+pg.port+"/postgres";

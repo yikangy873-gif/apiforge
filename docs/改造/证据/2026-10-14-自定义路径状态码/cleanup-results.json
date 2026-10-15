@@ -1,0 +1,9 @@
+{
+  "status": "passed",
+  "runtimeStatus": "stopped",
+  "ownProcessSurvivors": [],
+  "ownPortsListening": [],
+  "screenControlStarted": false,
+  "skyProcesses": [],
+  "browserClosed": true
+}
