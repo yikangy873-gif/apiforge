@@ -1,0 +1,551 @@
+{
+  "result": "passed",
+  "backend": {
+    "suites": 64,
+    "tests": 286,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "package": "passed",
+    "validationDirectory": "/var/folders/66/ctdl8v215ybbrfzn77z4p3b80000gn/T/lingye-integrated-acceptance-qk2_hgkv",
+    "jar": "/var/folders/66/ctdl8v215ybbrfzn77z4p3b80000gn/T/lingye-integrated-acceptance-qk2_hgkv/target/lingye-server-0.1.0-SNAPSHOT.jar",
+    "jarSha256": "92fa2798e27b7c4c0dd7af7dd520651be1f457287cd5b9dbbcd43fa23f0b540e",
+    "suitesDetail": [
+      {
+        "name": "com.lingye.server.api.BackendFlowTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.034
+      },
+      {
+        "name": "com.lingye.server.api.HttpApiTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.009
+      },
+      {
+        "name": "com.lingye.server.contract.BootHttpConcurrencyTest",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 7.349
+      },
+      {
+        "name": "com.lingye.server.contract.CallLogDurabilityTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.037
+      },
+      {
+        "name": "com.lingye.server.contract.ComplexSqlPgTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 2.037
+      },
+      {
+        "name": "com.lingye.server.contract.ContractFlowTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.088
+      },
+      {
+        "name": "com.lingye.server.contract.ContractOptimizeTest",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.186
+      },
+      {
+        "name": "com.lingye.server.contract.ContractPgTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.335
+      },
+      {
+        "name": "com.lingye.server.contract.CrudPgTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.308
+      },
+      {
+        "name": "com.lingye.server.contract.CustomRouteConfigurationTest",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.168
+      },
+      {
+        "name": "com.lingye.server.contract.CustomRouteHttpTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 6.574
+      },
+      {
+        "name": "com.lingye.server.contract.CustomRoutePostgresTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 6.268
+      },
+      {
+        "name": "com.lingye.server.contract.CustomRouteReviewRegressionTest",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.763
+      },
+      {
+        "name": "com.lingye.server.contract.GetTransportContractTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.058
+      },
+      {
+        "name": "com.lingye.server.contract.HttpConcurrencyTest",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.013
+      },
+      {
+        "name": "com.lingye.server.contract.IndependentCallLogTest",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 3.342
+      },
+      {
+        "name": "com.lingye.server.contract.NestedRequestPathTest",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 5.997
+      },
+      {
+        "name": "com.lingye.server.contract.OptimisticLockAndRollbackTest",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.421
+      },
+      {
+        "name": "com.lingye.server.contract.ParameterContractTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.16
+      },
+      {
+        "name": "com.lingye.server.contract.PlatformExecutionBudgetTest",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 2.354
+      },
+      {
+        "name": "com.lingye.server.contract.PlatformPoolOwnershipTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.992
+      },
+      {
+        "name": "com.lingye.server.contract.ProofConcurrencyTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.032
+      },
+      {
+        "name": "com.lingye.server.contract.ProofIsolationTest",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.337
+      },
+      {
+        "name": "com.lingye.server.contract.PublishOnlySnapshotTest",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 4.117
+      },
+      {
+        "name": "com.lingye.server.contract.PublishRevisionGuardTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 2.644
+      },
+      {
+        "name": "com.lingye.server.contract.RevisionNumberTest",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 2.016
+      },
+      {
+        "name": "com.lingye.server.contract.RevisionTrialTest",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 2.276
+      },
+      {
+        "name": "com.lingye.server.contract.SqlAnalyzeContractTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.111
+      },
+      {
+        "name": "com.lingye.server.contract.StructuredParamPgTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.759
+      },
+      {
+        "name": "com.lingye.server.contract.TableMetadataHttpTest",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 3.103
+      },
+      {
+        "name": "com.lingye.server.contract.TableSelectionPersistenceTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.086
+      },
+      {
+        "name": "com.lingye.server.contract.TableSelectionPostgresTest",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 2.995
+      },
+      {
+        "name": "com.lingye.server.contract.TestInputPersistenceTest",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.801
+      },
+      {
+        "name": "com.lingye.server.contract.WorkflowContextBudgetTest",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 2.416
+      },
+      {
+        "name": "com.lingye.server.contract.WorkflowIntegrationTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 3.94
+      },
+      {
+        "name": "com.lingye.server.datasource.ConnectionProbeDeadlineTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 3.061
+      },
+      {
+        "name": "com.lingye.server.datasource.PgLocalTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.724
+      },
+      {
+        "name": "com.lingye.server.engine.ParamBinderTest",
+        "tests": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.007
+      },
+      {
+        "name": "com.lingye.server.http.HttpTransportTest",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 6.019
+      },
+      {
+        "name": "com.lingye.server.http.RequestAdmissionTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.009
+      },
+      {
+        "name": "com.lingye.server.metadata.MetadataLoadProtectionTest",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.021
+      },
+      {
+        "name": "com.lingye.server.metadata.MetadataServiceTest",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 7.592
+      },
+      {
+        "name": "com.lingye.server.metadata.PgMetadataPayloadTest",
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.565
+      },
+      {
+        "name": "com.lingye.server.metadata.SqlTableReferencesTest",
+        "tests": 21,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.029
+      },
+      {
+        "name": "com.lingye.server.sql.AffectedRowsGuardTest",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.02
+      },
+      {
+        "name": "com.lingye.server.sql.ExecutionDeadlineTest",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 8.096
+      },
+      {
+        "name": "com.lingye.server.sql.ParameterPolicyTest",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.002
+      },
+      {
+        "name": "com.lingye.server.sql.PreCommitResponseTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.001
+      },
+      {
+        "name": "com.lingye.server.sql.ScriptExecutorTest",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.012
+      },
+      {
+        "name": "com.lingye.server.sql.ScriptPolicyTest",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.025
+      },
+      {
+        "name": "com.lingye.server.sql.SqlAnalysisTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.01
+      },
+      {
+        "name": "com.lingye.server.sql.SqlTextTest",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.002
+      },
+      {
+        "name": "com.lingye.server.sql.UnknownTransactionTest",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.001
+      },
+      {
+        "name": "com.lingye.server.sqlasset.SqlAssetLibraryTest",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.006
+      },
+      {
+        "name": "com.lingye.server.store.BusinessPoolDeadlineTest",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 11.711
+      },
+      {
+        "name": "com.lingye.server.store.BusinessPoolLifecycleTest",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 2.12
+      },
+      {
+        "name": "com.lingye.server.store.CatalogRepositoryLifecycleTest",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 7.442
+      },
+      {
+        "name": "com.lingye.server.store.DurableCallLogStoreTest",
+        "tests": 21,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 12.663
+      },
+      {
+        "name": "com.lingye.server.store.MetadataIsolationTest",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 5.07
+      },
+      {
+        "name": "com.lingye.server.store.MetadataSourceIsolationTest",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 12.408
+      },
+      {
+        "name": "com.lingye.server.store.PostgresCatalogTest",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 3.735
+      },
+      {
+        "name": "com.lingye.server.store.StageAMigrationTest",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 7.027
+      },
+      {
+        "name": "com.lingye.server.workflow.WorkflowDeadlinePgTest",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 1.394
+      },
+      {
+        "name": "com.lingye.server.workflow.WorkflowEngineTest",
+        "tests": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 0.02
+      }
+    ]
+  },
+  "frontend": {
+    "files": 32,
+    "tests": 378,
+    "failures": 0,
+    "build": "passed",
+    "validationDirectory": "/var/folders/66/ctdl8v215ybbrfzn77z4p3b80000gn/T/lingye-integrated-front-project-k3ogasmu/frontend",
+    "warning": "Existing JavaScript chunk exceeds 500 kB"
+  },
+  "integration": {
+    "files": 56,
+    "verifiedSourceFiles": 221,
+    "originalCheckout": "/Users/yangyikang/lp/lingye",
+    "preIntegrationBackup": "/var/folders/66/ctdl8v215ybbrfzn77z4p3b80000gn/T/lingye-before-stability-integration-gjjk4lr_",
+    "sourceChangedAfterValidation": false
+  },
+  "cleanup": {
+    "taskTestProcessesRemaining": [],
+    "screenControlUsed": false,
+    "testBrowserStarted": false,
+    "productionBackendReplaced": false
+  },
+  "authenticationChanged": false,
+  "userBranchCommitCreated": false
+}

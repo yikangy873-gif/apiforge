@@ -33,7 +33,7 @@ import type {
   ListCallLogsParams,
 } from '../types'
 import type { PublishedContract } from '../publishedContract'
-import { extractEndpointCalls, normalizeCallLogsResult } from '../open/call'
+import { extractEndpointCalls, normalizeCallLogsResult, normalizeCallLogPersistence } from '../open/call'
 import { validRevisionNumber } from '../revisionNumber'
 import { endpointRouteErrors, validSuccessHttpStatus } from '../endpointRoute'
 
@@ -142,7 +142,7 @@ function unreachableConnection(): ConnectionTestResult {
 function unreachableScript(path: string, reason?: string): Extract<ScriptTestResult, { unreachable: true }> {
   return {
     unreachable: true,
-    reason: reason || '测试整份脚本没有连上后端，没有执行，也没有当成测过。不会自动再请求一次。',
+    reason: reason || '测试请求未收到完整响应，结果未确认，也没有当成测过。不会自动再请求一次。',
     request: { method: 'POST', path, bodyFields: TEST_SCRIPT_FIELDS },
     responseFields: TEST_SCRIPT_RESPONSE,
   }
@@ -164,27 +164,49 @@ function reasonOf(data: unknown, status: number): string {
   return `请求失败（${status}）`
 }
 
+const MANAGEMENT_WAIT_MS = 30_000
+const EXECUTION_RESPONSE_GRACE_MS = 15_000
+
+/** A historical/published configuration may be unavailable; allow the server's maximum budget then. */
+function executionWaitMs(timeoutSec?: number): number {
+  const seconds = typeof timeoutSec === 'number' && Number.isFinite(timeoutSec) && timeoutSec >= 1
+    ? Math.min(timeoutSec, 3600) : 3600
+  return seconds * 1000 + EXECUTION_RESPONSE_GRACE_MS
+}
+
+/** Keep the abort active until the entire body has arrived, and always release its timer. */
+async function fetchText(path: string, init: RequestInit, timeoutMs: number): Promise<{ res: Response; text: string }> {
+  const controller = new AbortController()
+  let timedOut = false
+  let requestId: string | null = null
+  const timer = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
+  try {
+    const res = await fetch(`${apiBase()}${path}`, { ...init, signal: controller.signal })
+    requestId = res.headers.get('X-Request-Id')
+    const text = res.status === 204 ? '' : await res.text()
+    return { res, text }
+  } catch (error) {
+    if (timedOut) {
+      throw new ApiError('等待响应超时，结果未确认。请先核对调用记录，避免重复提交；本次不会自动重试。', 0, null, { code: 'REQUEST_TIMEOUT', requestId })
+    }
+    if (isNetworkError(error)) throw new TypeError(error instanceof Error ? error.message : 'Failed to fetch')
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** 只发一次。204 空响应不当成失败。不打印请求体，避免密码进日志。 */
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, timeoutMs = MANAGEMENT_WAIT_MS): Promise<T> {
   const headers: Record<string, string> = {}
   let payload: string | undefined
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     payload = JSON.stringify(body)
   }
-  let res: Response
-  try {
-    res = await fetch(`${apiBase()}${path}`, { method, headers, body: payload })
-  } catch (error) {
-    if (isNetworkError(error)) {
-      const wrapped = new TypeError(error instanceof Error ? error.message : 'Failed to fetch')
-      throw wrapped
-    }
-    throw error
-  }
+  const { res, text } = await fetchText(path, { method, headers, body: payload }, timeoutMs)
   const headerRequestId = res.headers.get('X-Request-Id') || res.headers.get('x-request-id')
   if (res.status === 204) return undefined as T
-  const text = await res.text()
   let data: unknown
   if (text) {
     try {
@@ -416,6 +438,7 @@ export function normalizeRevisionDetail(data: unknown): RevisionDetail {
     contentType: typeof r.contentType === 'string' ? r.contentType : 'application/json',
     datasourceId: typeof r.datasourceId === 'string' ? r.datasourceId : null,
     datasourceName: typeof r.datasourceName === 'string' ? r.datasourceName : '',
+    timeoutSec: typeof r.timeoutSec === 'number' && Number.isInteger(r.timeoutSec) && r.timeoutSec >= 1 && r.timeoutSec <= 3600 ? r.timeoutSec : undefined,
     jsonExample: typeof r.jsonExample === 'string' ? r.jsonExample : '',
     params: Array.isArray(r.params) ? (r.params as import('../types').ParamRow[]) : [],
     responseEncoding: r.responseEncoding === 'structured' ? 'structured' : 'legacy',
@@ -463,6 +486,7 @@ export async function testRevision(
   endpointId: string,
   revisionId: string,
   body?: RevisionTestRequest,
+  timeoutSec?: number,
 ): Promise<ScriptTestResult> {
   const path = `/api/apps/${appId}/endpoints/${endpointId}/revisions/${revisionId}/test`
   const requestBody = {
@@ -471,7 +495,7 @@ export async function testRevision(
     query: body?.query && typeof body.query === 'object' && !Array.isArray(body.query) ? body.query : {},
   }
   try {
-    const data = await request<unknown>('POST', path, requestBody)
+    const data = await request<unknown>('POST', path, requestBody, executionWaitMs(timeoutSec))
     const parsed = asScriptTest(data)
     if (!parsed) {
       return unreachableScript(path, '后端没有返回可识别的测试结果，没有当成成功，也没有在本地补一条。')
@@ -567,7 +591,7 @@ export async function testScript(appId: string, endpointId: string, body: Script
   validateRouteInput(body)
   const path = `/api/apps/${appId}/endpoints/${endpointId}/test`
   try {
-    const data = await request<unknown>('POST', path, body)
+    const data = await request<unknown>('POST', path, body, executionWaitMs(body.timeoutSec))
     const parsed = asScriptTest(data)
     if (!parsed) {
       return unreachableScript(path, '后端没有返回可识别的测试结果，没有当成成功，也没有在本地补一条。')
@@ -691,6 +715,8 @@ export type OpenInvokeOptions = {
   query?: Record<string,unknown>
   /** 接口配置的 method；缺省 POST（兼容旧调用方只传 path+body）。 */
   method?: string
+  /** Immutable published execution budget; excludes the response/cleanup grace period. */
+  timeoutSec?: number
 }
 
 /**
@@ -705,14 +731,14 @@ export async function invokeOpen(path: string, payload: unknown = {}, opts?: Ope
   const built = buildOpenFetch(targetPath, method, payload)
   built.init.headers={...opts?.headers,...built.init.headers}
   let res: Response
+  let text: string
   try {
-    res = await fetch(`${apiBase()}${built.url}`, built.init)
+    ;({ res, text } = await fetchText(built.url, built.init, executionWaitMs(opts?.timeoutSec)))
   } catch (error) {
     if (isNetworkError(error)) return { ok: false, status: 0, text: '', data: null, requestId: null }
     throw error
   }
   const headerRequestId = res.headers.get('X-Request-Id') || res.headers.get('x-request-id')
-  const text = await res.text()
   let data: unknown = null
   if (text) {
     try {
@@ -774,7 +800,8 @@ export async function listEndpointCalls(
   const path = `/api/apps/${appId}/endpoints/${endpointId}/calls?limit=${limit}&offset=${offset}`
   try {
     const data = await request<unknown>('GET', path)
-    return { calls: extractEndpointCalls(data) as EndpointCall[] }
+    const persistence = normalizeCallLogPersistence(data && typeof data === 'object' ? (data as Record<string, unknown>).persistence : undefined)
+    return { calls: extractEndpointCalls(data) as EndpointCall[], ...(persistence ? { persistence } : {}) }
   } catch (error) {
     if (isNetworkError(error)) {
       return { calls: [], unavailableReason: '连不上后端，暂无调用记录。' }
@@ -818,4 +845,4 @@ export function createSqlAsset(appId: string, body: import('../types').SqlAssetI
 export function updateSqlAsset(appId: string, id: string, body: import('../types').SqlAssetInput): Promise<import('../types').SqlAsset> { return request('PUT', `/api/apps/${appId}/sql-assets/${id}`, body) }
 export function deleteSqlAsset(appId: string, id: string): Promise<void> { return request('DELETE', `/api/apps/${appId}/sql-assets/${id}`) }
 export function sqlAssetReferences(appId: string, id: string): Promise<import('../types').SqlAssetReference[]> { return request('GET', `/api/apps/${appId}/sql-assets/${id}/references`) }
-export function testSqlAsset(appId: string, id: string, revision: number, payload: unknown): Promise<RealScriptTest> { return request('POST', `/api/apps/${appId}/sql-assets/${id}/test`, {revision,payload}) }
+export function testSqlAsset(appId: string, id: string, revision: number, payload: unknown, timeoutSec?: number): Promise<RealScriptTest> { return request('POST', `/api/apps/${appId}/sql-assets/${id}/test`, {revision,payload}, executionWaitMs(timeoutSec)) }

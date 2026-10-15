@@ -5,6 +5,9 @@ import java.util.List;
 public interface SqlSession extends AutoCloseable {
     default void setResponseEncoding(String encoding) {}
 
+    /** Set once before begin; implementations may enforce subsecond remaining budgets. */
+    default void setDeadlineNanos(long deadlineNanos) {}
+
     void begin(int timeoutSeconds);
 
     QueryResult execute(String sql, List<Object> params, int timeoutSeconds, int maxRows);

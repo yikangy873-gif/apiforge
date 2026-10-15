@@ -13,6 +13,7 @@ import com.lingye.server.datasource.PgConnections;
 import com.lingye.server.datasource.SecretBox;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.sql.ExecutionReport;
+import com.lingye.server.sql.ExecutionDeadline;
 import com.lingye.server.sql.ResultSelector;
 import com.lingye.server.sql.JdbcSqlSession;
 import com.lingye.server.sql.ScriptExecutor;
@@ -64,6 +65,7 @@ public final class Platform implements AutoCloseable {
     private final ConnectionTester connections;
     private final VersionRegistry versions;
     private final SessionOpener sessions;
+    private final boolean pooledSessions;
     private final ObjectMapper mapper = new ObjectMapper();
     private final ResponseRenderer renderer = new ResponseRenderer(mapper);
     private final List<App> apps = new ArrayList<>();
@@ -71,12 +73,13 @@ public final class Platform implements AutoCloseable {
     private final List<Endpoint> endpoints = new ArrayList<>();
     private final List<Proof> proofs = new ArrayList<>();
     private final Path dataDir;
-    private final Path callsFile;
+    private final com.lingye.server.store.DurableCallLogStore callLogs;
     private final Path errorLog;
     private final int callLogMax;
-    private final List<Map<String, Object>> openCalls = new ArrayList<>();
     private int listenPort = 18080;
     private Platform callOwner;
+    private long executionStartedNanos;
+    private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
 
     public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions) {
         this(dataDir, connections, versions, sessions, null);
@@ -84,26 +87,42 @@ public final class Platform implements AutoCloseable {
 
     public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions, com.lingye.server.store.CatalogRepository repository) {
         this.repository = repository;
+        if (repository != null) repository.retain();
         try {
             Files.createDirectories(dataDir);
             this.dataDir = dataDir;
             this.file = dataDir.resolve("contract-catalog.json");
-            this.callsFile = dataDir.resolve("open-calls.json");
             this.errorLog = dataDir.resolve("error.log");
             this.callLogMax = callLogMaxFromEnv();
             this.secrets = SecretBox.load(dataDir);
             this.audit = new AuditLog();
             this.connections = connections;
             this.versions = versions;
-            this.sessions = sessions == null ? this::openPooled : sessions;
+            this.pooledSessions = sessions == null;
+            this.sessions = sessions;
+            this.callLogs = new com.lingye.server.store.DurableCallLogStore(dataDir, callLogMax, callLogRetention());
             if (repository == null) load();
-            else try (var transaction = repository.begin()) { loadRoot(transaction.read()); transaction.commit(); }
-            loadCalls();
+            else try (var transaction = repository.beginRead()) { loadRoot(transaction.read()); transaction.commit(); }
         } catch (RuleException e) {
+            if (repository != null) repository.release();
             throw e;
         } catch (Exception e) {
+            if (repository != null) repository.release();
             throw new IllegalStateException("无法打开目录", e);
         }
+    }
+
+    /** Lightweight immutable request state; the owner keeps credentials, pools and call-log lifecycle. */
+    private Platform(Platform owner, ObjectNode root, long started) {
+        this.repository = owner.repository;
+        this.dataDir = owner.dataDir; this.file = owner.file; this.callLogs = owner.callLogs;
+        this.errorLog = owner.errorLog; this.callLogMax = owner.callLogMax;
+        this.secrets = owner.secrets; this.audit = owner.audit;
+        this.connections = owner.connections; this.versions = owner.versions; this.sessions = owner.sessions;
+        this.pooledSessions = owner.pooledSessions;
+        this.listenPort = owner.listenPort; this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
+        this.executionStartedNanos = started;
+        loadRoot(root);
     }
 
     public static Platform open(Path dataDir) {
@@ -124,10 +143,18 @@ public final class Platform implements AutoCloseable {
                 new com.lingye.server.store.PostgresCatalogRepository(url, user, password));
     }
 
-    @Override public void close() { pools.closeAll(); }
+    @Override public void close() {
+        if (callOwner == null && closed.compareAndSet(false, true)) {
+            try { pools.closeAll(); }
+            finally {
+                try { callLogs.close(); }
+                finally { if (repository != null) repository.release(); }
+            }
+        }
+    }
 
     private <T> T catalogOperation(java.util.function.Supplier<T> action) {
-        if (repository == null) return action.get();
+        if (repository == null) { synchronized (this) { return action.get(); } }
         synchronized (this) {
         if (catalogSession != null) return action.get();
         try (var transaction = repository.begin()) {
@@ -145,20 +172,61 @@ public final class Platform implements AutoCloseable {
     /** Business execution uses a detached request snapshot; no metadata lock is held while SQL runs. */
     private <T> T executionOperation(java.util.function.Function<Platform,T> action) {
         if (repository == null) return action.apply(this);
-        Platform request = new Platform(dataDir, connections, versions, sessions, repository);
-        request.listenPort = listenPort;
-        request.callOwner = callOwner == null ? this : callOwner;
-        return action.apply(request);
+        long started = System.nanoTime();
+        ObjectNode root;
+        try (var transaction = repository.beginRead()) {
+            root = transaction.read();
+            transaction.commit();
+        }
+        return action.apply(new Platform(this, root, started));
     }
 
-    private SqlSession openPooled(Source source, SecretBox secrets, int timeoutSec) {
+    private <T> T catalogRead(java.util.function.Function<Platform,T> action) {
+        if (repository == null) { synchronized (this) { return action.apply(this); } }
+        return executionOperation(action);
+    }
+
+    private <T> T invocationOperation(String method, String rawPath, java.util.function.Function<Platform,T> action) {
+        if (repository == null) return action.apply(this);
+        long started = System.nanoTime();
+        String path = EndpointRoutePolicy.routingKey(rawPath);
+        ObjectNode root;
+        try (var transaction = repository.beginRead()) {
+            root = transaction.readInvocation(method, path == null ? "" : path);
+            transaction.commit();
+        }
+        return action.apply(new Platform(this, root, started));
+    }
+
+    private long operationDeadline(int timeoutSec) {
+        return (executionStartedNanos == 0 ? System.nanoTime() : executionStartedNanos) + timeoutSec * 1_000_000_000L;
+    }
+
+    private SqlSession openSession(Source source, int timeoutSec, long deadline) {
+        int remaining;
+        try { remaining = ExecutionDeadline.remainingSeconds(deadline); }
+        catch (com.lingye.server.sql.SqlFault e) { throw executionTimeout(); }
+        if (!pooledSessions) return sessions.open(source, secrets, remaining);
+        Platform owner = callOwner == null ? this : callOwner;
+        return owner.openPooled(source, deadline, !livePoolKeys().contains(source.id + "@" + source.configVersion));
+    }
+
+    private static RuleException executionTimeout() {
+        return new RuleException(504, "超过总执行超时", null, "超时", null, RuleException.newErrorId(), "TIMEOUT");
+    }
+
+    private SqlSession openPooled(Source source, long deadline, boolean temporary) {
         String password = secrets.decrypt(source.passwordCipher);
         try {
             PgConnections.requireSafe(source.host, source.port, source.database, source.schema, source.username);
             var config = new com.lingye.server.datasource.BusinessDataSourcePool.PoolConfig(
                 PgConnections.jdbcUrl(source.host, source.port, source.database, parseOptions(source.options)),
-                source.username, password, source.schema, 8, 0, Math.min(5000L, timeoutSec * 1000L));
-            return new JdbcSqlSession(pools.getOrCreate(source.id + "@" + source.configVersion, config).borrow(), source.schema);
+                source.username, password, source.schema, 8, 0, 5000L);
+            String key = source.id + "@" + source.configVersion;
+            try { return new JdbcSqlSession(pools.getOrCreate(key, config).borrow(deadline), source.schema); }
+            finally { if (temporary) pools.evict(key); }
+        } catch (java.sql.SQLTimeoutException e) {
+            throw executionTimeout();
         } catch (Exception e) {
             throw RuleException.coded(503, "数据库连接失败：" + PgConnections.redact(e.getMessage(), password));
         }
@@ -184,34 +252,20 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private void loadCalls() {
-        try {
-            if (!Files.exists(callsFile)) return;
-            JsonNode root = mapper.readTree(Files.readString(callsFile));
-            if (!root.isArray()) return;
-            for (JsonNode node : root) {
-                if (!node.isObject()) continue;
-                Map<String, Object> row = mapper.convertValue(node, OBJECT_MAP);
-                openCalls.add(row);
-            }
-        } catch (Exception ignored) {
-        }
+    private static java.time.Duration callLogRetention() {
+        String value = System.getenv("LINGYE_CALL_LOG_RETENTION_DAYS");
+        if (value == null || value.isBlank()) return java.time.Duration.ZERO;
+        try { return java.time.Duration.ofDays(Math.max(0, Math.min(3650, Long.parseLong(value.trim())))); }
+        catch (NumberFormatException error) { return java.time.Duration.ZERO; }
     }
 
-    private void saveCalls() {
-        try {
-            Files.writeString(callsFile, mapper.writeValueAsString(openCalls));
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void recordOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId) {
+    private void recordOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId) {
         if (hit == null || !hit.recordable) return;
         if (callOwner != null) {
-            callOwner.recordOpenCall(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId);
+            callOwner.recordOpenCall(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId);
             return;
         }
-        synchronized (this) {
+        {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", id());
             row.put("at", now());
@@ -233,11 +287,10 @@ public final class Platform implements AutoCloseable {
             row.put("rowCount", rowCount);
             row.put("errorMessage", errorMessage);
             row.put("errorId", errorId);
+            row.put("requestId", com.lingye.server.support.RequestIds.resolve(requestId));
             row.put("test", false);
             row.put("source", "published");
-            openCalls.add(0, row);
-            while (openCalls.size() > callLogMax) openCalls.remove(openCalls.size() - 1);
-            saveCalls();
+            callLogs.append(row);
         }
     }
 
@@ -259,8 +312,8 @@ public final class Platform implements AutoCloseable {
 
     private List<Map<String, Object>> selectCalls(String appId, String endpointId, String outcome) {
         List<Map<String, Object>> matched = new ArrayList<>();
-        synchronized (this) {
-            for (Map<String, Object> row : openCalls) {
+        {
+            for (Map<String, Object> row : callLogs.snapshot()) {
                 if (!confirmableCall(row)) continue;
                 if (!filterText(appId).isEmpty() && !filterText(appId).equals(String.valueOf(row.get("appId")))) continue;
                 if (!filterText(endpointId).isEmpty() && !filterText(endpointId).equals(String.valueOf(row.get("endpointId")))) continue;
@@ -287,6 +340,7 @@ public final class Platform implements AutoCloseable {
             body.put("total", total);
             body.put("items", items);
         }
+        body.put("persistence", callLogs.status());
         return body;
     }
 
@@ -455,8 +509,12 @@ public final class Platform implements AutoCloseable {
 
     private Map<String, Object> testConnectionLocal(JsonNode body) {
         String existingId = body.path("id").asString("").trim();
-        Draft draft;
-        synchronized (this) { draft = draft(body, existingId.isBlank() ? null : requireSource(existingId)); }
+        Instant started = Instant.now();
+        ProbeCandidate candidate = catalogRead(current -> {
+            Source source = existingId.isBlank() ? null : current.requireSource(existingId);
+            return new ProbeCandidate(current.draft(body, source), source == null ? null : source.configVersion);
+        });
+        Draft draft = candidate.draft;
         String label = draft.name.isBlank() ? draft.host : draft.name;
         ConnectionTester.Probe probe = connections.test(new ConnectionTester.Request(draft.host, draft.port, draft.database, draft.schema, draft.username, draft.password, parseOptions(draft.options)));
         if (!probe.ok() || !probe.live()) {
@@ -465,10 +523,20 @@ public final class Platform implements AutoCloseable {
             return Map.of("ok", false, "reason", reason);
         }
         versions.recordLive(probe.major());
-        synchronized (this) { proofs.add(new Proof(fingerprint(draft), Instant.now())); }
+        if (candidate.revision != null && !catalogRead(current -> current.sources.stream()
+                .anyMatch(source -> source.id.equals(existingId) && source.configVersion == candidate.revision))) {
+            return Map.of("ok", false, "reason", "连接测试期间数据源配置已变化，请重新测试");
+        }
+        synchronized (this) {
+            // Proofs that began before an explicit invalidation cannot reactivate that configuration.
+            proofs.add(new Proof(fingerprint(draft), started));
+            while (proofs.size() > 256) proofs.remove(0);
+        }
         note("datasource.test", label, "connected");
         return Map.of("ok", true);
     }
+
+    private record ProbeCandidate(Draft draft, Long revision) {}
 
     private synchronized Map<String, Object> createSourceLocal(JsonNode body) {
         Draft draft = draft(body, null);
@@ -715,6 +783,7 @@ public final class Platform implements AutoCloseable {
         } catch (RuleException e) {
             result = failedBody(sql, method, e.getMessage());
             result.put("responsePreview", failurePreview(response, e));
+            result.put("code", e.resolvedCode()); result.put("limitExceeded", "超时".equals(e.limit) ? "timeout" : e.limit);
             if (e.field != null) result.put("field", e.field);
         }
         // 试跑只用请求里的临时配置；绝不改已保存的 sql/params/method/limits/datasourceId/published。
@@ -915,11 +984,10 @@ public final class Platform implements AutoCloseable {
 
     private Map<String, Object> testRevisionLocal(String appId, String endpointId, String revisionId, JsonNode body, String requestId) {
         TrialRequest input = trialRequest(body);
-        RevisionTrial trial = catalogOperation(() -> {
-            synchronized (this) {
-                return captureRevision(appId, endpointId, revisionId, true);
-            }
-        });
+        RevisionTrial trial;
+        synchronized (this) {
+            trial = captureRevision(appId, endpointId, revisionId, true);
+        }
         long started = System.nanoTime();
         Map<String, Object> result = runRevisionTrial(trial, input, requestId);
         result.put("durationMs", Math.max(0L, (System.nanoTime() - started) / 1_000_000L));
@@ -987,6 +1055,7 @@ public final class Platform implements AutoCloseable {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("revisionId", trial.revisionId);
         row.put("revisionNumber", trial.revisionNumber);
+        row.put("timeoutSec", trial.timeoutSec);
         row.put("published", trial.published);
         row.put("currentDraft", trial.currentDraft);
         row.put("mode", trial.mode);
@@ -1057,8 +1126,15 @@ public final class Platform implements AutoCloseable {
 
     private Map<String, Object> runWorkflowTrial(RevisionTrial trial, TrialRequest input, String requestId) {
         if (trial.plan == null || !trial.plan.isObject()) return failedTrial(trial, "这个版本没有可执行的流程快照");
-        RollbackProbe probe = new RollbackProbe(sessions.open(trial.source, secrets, trial.timeoutSec));
-        long deadline = System.nanoTime() + trial.timeoutSec * 1_000_000_000L;
+        long deadline = operationDeadline(trial.timeoutSec);
+        RollbackProbe probe;
+        try { probe = new RollbackProbe(openSession(trial.source, trial.timeoutSec, deadline)); }
+        catch (RuleException error) {
+            var result = failedTrial(trial, error.getMessage());
+            result.put("code", error.resolvedCode()); result.put("limitExceeded", "超时".equals(error.limit) ? "timeout" : error.limit);
+            result.put("responsePreview", failurePreview(trial.response, error));
+            return result;
+        }
         Map<String, Object> result = workflowTestResult(WorkflowEngine.execute(trial.plan, new WorkflowEngine.Request(input.payload, input.query, input.headers, workflowContext(requestId, trial.method, trial.requestPath)), new ScriptExecutor.Limits(trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows), probe, false, trial.responseEncoding, deadline), trial.successHttpStatus);
         honorRollback(result, probe);
         return result;
@@ -1167,10 +1243,10 @@ public final class Platform implements AutoCloseable {
             if (!"connected".equals(activeStatus(source))) throw RuleException.coded(503, "数据库不可用：数据源还没连接成功");
             Map<String, Object> safeHeaders = headers == null ? Map.of() : headers;
             if ("workflow".equals(snap.mode)) {
-                long deadline = System.nanoTime() + snap.timeoutSec * 1_000_000_000L;
-                var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), sessions.open(source, secrets, snap.timeoutSec), true, snap.responseEncoding, deadline);
+                long deadline = operationDeadline(snap.timeoutSec);
+                var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), openSession(source, snap.timeoutSec, deadline), true, snap.responseEncoding, deadline);
                 if (!result.ok()) throw new RuleException("TIMEOUT".equals(result.code()) ? 504 : "unknown".equals(result.transactionStatus()) ? 500 : 400, result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
-                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null);
+                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId);
                 return new InvocationResponse(snap.successHttpStatus, result.body());
             }
             Map<String, Object> payload;
@@ -1178,17 +1254,18 @@ public final class Platform implements AutoCloseable {
             else payload = payload(node);
             requestParams = maskParams(payload);
             Map<String, Object> values = ParamBinder.bind(snap.params, payload);
+            long deadline = operationDeadline(snap.timeoutSec);
             try {
                 ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(snap.sql, snap.method, secrets.decrypt(source.passwordCipher));
                 requireReliableAffectedCount(prepared);
                 ParameterPolicy.validate(snap.sql, snap.method, snap.params);
-                try (SqlSession session = sessions.open(source, secrets, snap.timeoutSec)) {
+                try (SqlSession session = openSession(source, snap.timeoutSec, deadline)) {
                     session.setResponseEncoding(snap.responseEncoding);
-                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> renderer.render(responseConfig(snap), ResultSelector.select(r).rows()));
+                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> renderer.render(responseConfig(snap), ResultSelector.select(r).rows()), deadline);
                     if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw openFault(report);
                     List<Map<String, Object>> rows = ResultSelector.select(report).rows();
                     Object presented = renderer.render(responseConfig(snap), rows);
-                    recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null);
+                    recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null, requestId);
                     note("endpoint.invoke", hit.endpoint.name, "ok");
                     return new InvocationResponse(snap.successHttpStatus, presented);
                 }
@@ -1206,7 +1283,7 @@ public final class Platform implements AutoCloseable {
             if (err.responseShell == null && hit.snap != null) err.responseShell = failureShell(hit.snap, err);
             String outcome = "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
             if (hit.recordable) {
-                recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId);
+                recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId, requestId);
             }
             if (hit.endpoint != null) note("endpoint.invoke", hit.endpoint.name, outcome);
             throw err;
@@ -1341,7 +1418,7 @@ public final class Platform implements AutoCloseable {
         if ("未知".equals(report.outcome())) return RuleException.coded(500, "结果未知，没有自动重试。");
         if (report.limit() != null) {
             return switch (report.limit()) {
-                case "超时" -> RuleException.coded(504, "执行超时");
+                case "超时" -> executionTimeout();
                 case "返回条数" -> RuleException.coded(400, report.error());
                 case "影响行数" -> RuleException.coded(400, "超过的是写入影响行数");
                 default -> RuleException.coded(500, report.error() == null || report.error().isBlank() ? "调用失败，已回滚" : sanitizeClientMessage(report.error()));
@@ -1373,11 +1450,12 @@ public final class Platform implements AutoCloseable {
         while (cur != null) {
             String name = cur.getClass().getName();
             String msg = cur.getMessage() == null ? "" : cur.getMessage().toLowerCase();
+            if (cur instanceof java.sql.SQLTimeoutException || cur instanceof com.lingye.server.sql.SqlFault fault && fault.kind == com.lingye.server.sql.SqlFault.Kind.TIMEOUT) return executionTimeout();
             if (cur instanceof java.sql.SQLException || name.contains("SQLException") || msg.contains("connection") || msg.contains("连接")) {
                 return RuleException.coded(503, "数据库连接失败");
             }
             if (msg.contains("timeout") || msg.contains("timed out") || msg.contains("超时")) {
-                return RuleException.coded(504, "执行超时");
+                return executionTimeout();
             }
             if (name.contains("Json") || msg.contains("json") || msg.contains("转换")) {
                 return RuleException.coded(500, "返回结果无法转换");
@@ -1705,6 +1783,7 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload, int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response, int successStatus, RollbackProbe[] rollbackProbe) {
+        long deadline = operationDeadline(timeout);
         try {
             ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(sql, method, secrets.decrypt(source.passwordCipher));
             requireReliableAffectedCount(prepared);
@@ -1715,9 +1794,9 @@ public final class Platform implements AutoCloseable {
                 }
             }
             Map<String, Object> values = ParamBinder.bind(params, payload);
-            try (SqlSession session = trackRollback(sessions.open(source, secrets, timeout), rollbackProbe)) {
+            try (SqlSession session = trackRollback(openSession(source, timeout, deadline), rollbackProbe)) {
                 session.setResponseEncoding(response.responseEncoding());
-                ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> renderer.render(response,ResultSelector.select(r).rows()));
+                ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> renderer.render(response,ResultSelector.select(r).rows()), deadline);
                 Map<String, Object> result = toTestResponse(prepared, report);
                 Object previewBody;
                 int status;
@@ -1736,6 +1815,7 @@ public final class Platform implements AutoCloseable {
         } catch (RuleException e) {
             Map<String, Object> result = failedBody(sql, method, e.getMessage());
             result.put("responsePreview", failurePreview(response, e));
+            result.put("code", e.resolvedCode()); result.put("limitExceeded", "超时".equals(e.limit) ? "timeout" : e.limit);
             if (e.field != null) result.put("field", e.field);
             return result;
         }
@@ -2488,6 +2568,16 @@ public final class Platform implements AutoCloseable {
         return endpoint;
     }
 
+    private synchronized Set<String> livePoolKeys() {
+        Set<String> keys = new java.util.HashSet<>();
+        for (Source source : sources) keys.add(source.id + "@" + source.configVersion);
+        for (Endpoint endpoint : endpoints) if (endpoint.published && endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.frozenSource != null) {
+            JsonNode frozen = endpoint.publishedSnapshot.frozenSource;
+            keys.add(frozen.path("id").asString() + "@" + frozen.path("configVersion").asLong(1));
+        }
+        return keys;
+    }
+
     private void save() {
         try {
             ObjectNode root = catalogExtras == null ? mapper.createObjectNode() : catalogExtras.deepCopy();
@@ -2505,13 +2595,7 @@ public final class Platform implements AutoCloseable {
             }
             ArrayNode endpointNodes = root.putArray("endpoints");
             for (Endpoint endpoint : endpoints) endpointNodes.add(mapper.valueToTree(endpointRecord(endpoint)));
-            Set<String> livePoolKeys = new java.util.HashSet<>();
-            for (Source source : sources) livePoolKeys.add(source.id + "@" + source.configVersion);
-            for (Endpoint endpoint : endpoints) if (endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.frozenSource != null) {
-                JsonNode frozen = endpoint.publishedSnapshot.frozenSource;
-                livePoolKeys.add(frozen.path("id").asString() + "@" + frozen.path("configVersion").asLong(1));
-            }
-            pools.retainKeys(livePoolKeys);
+            (callOwner == null ? this : callOwner).pools.retainKeys(livePoolKeys());
             if (catalogSession != null) catalogSession.save(root);
             else Files.writeString(file, mapper.writeValueAsString(root));
         } catch (RuleException e) {
@@ -2611,26 +2695,26 @@ public final class Platform implements AutoCloseable {
         return snapshot;
     }
 
-    public Map<String, Object> listCalls(String appId, String endpointId, int limit, int offset) { return catalogOperation(() -> listCallsLocal(appId, endpointId, limit, offset)); }
+    public Map<String, Object> listCalls(String appId, String endpointId, int limit, int offset) { return listCallsLocal(appId, endpointId, limit, offset); }
     public Map<String, Object> listCallLogs(String appId, String endpointId, String outcome, String limit, String offset) {
-        return catalogOperation(() -> listCallLogsLocal(appId, endpointId, outcome, limit, offset));
+        return listCallLogsLocal(appId, endpointId, outcome, limit, offset);
     }
-    public List<Map<String, Object>> listApps() { return catalogOperation(() -> listAppsLocal()); }
-    public Map<String, Object> getApp(String id) { return catalogOperation(() -> getAppLocal(id)); }
+    public List<Map<String, Object>> listApps() { return catalogRead(p -> p.listAppsLocal()); }
+    public Map<String, Object> getApp(String id) { return catalogRead(p -> p.getAppLocal(id)); }
     public Map<String, Object> createApp(JsonNode body) { return catalogOperation(() -> createAppLocal(body)); }
     public Map<String, Object> updateApp(String id, JsonNode body) { return catalogOperation(() -> updateAppLocal(id, body)); }
     public void deleteApp(String id) { catalogOperation(() -> { deleteAppLocal(id); return null; }); }
-    public List<Map<String, Object>> listSources() { return catalogOperation(() -> listSourcesLocal()); }
-    public Map<String, Object> getSource(String id) { return catalogOperation(() -> getSourceLocal(id)); }
-    public List<Map<String, Object>> references(String id) { return catalogOperation(() -> referencesLocal(id)); }
-    public Map<String, Object> testConnection(JsonNode body) { return catalogOperation(() -> testConnectionLocal(body)); }
+    public List<Map<String, Object>> listSources() { return catalogRead(p -> p.listSourcesLocal()); }
+    public Map<String, Object> getSource(String id) { return catalogRead(p -> p.getSourceLocal(id)); }
+    public List<Map<String, Object>> references(String id) { return catalogRead(p -> p.referencesLocal(id)); }
+    public Map<String, Object> testConnection(JsonNode body) { return testConnectionLocal(body); }
     public Map<String, Object> createSource(JsonNode body) { return catalogOperation(() -> createSourceLocal(body)); }
     public Map<String, Object> updateSource(String id, JsonNode body) { return catalogOperation(() -> updateSourceLocal(id, body)); }
     public Map<String, Object> invalidate(String id) { return catalogOperation(() -> invalidateLocal(id)); }
     public Map<String, Object> invalidateActive(String id) { return catalogOperation(() -> invalidateActiveLocal(id)); }
     public Map<String, Object> deleteSource(String id, boolean force) { return catalogOperation(() -> deleteSourceLocal(id, force)); }
-    public List<Map<String, Object>> listEndpoints(String appId) { return catalogOperation(() -> listEndpointsLocal(appId)); }
-    public Map<String, Object> getEndpoint(String appId, String id) { return catalogOperation(() -> getEndpointLocal(appId, id)); }
+    public List<Map<String, Object>> listEndpoints(String appId) { return catalogRead(p -> p.listEndpointsLocal(appId)); }
+    public Map<String, Object> getEndpoint(String appId, String id) { return catalogRead(p -> p.getEndpointLocal(appId, id)); }
     public Map<String, Object> createEndpoint(String appId, JsonNode body) { return catalogOperation(() -> createEndpointLocal(appId, body)); }
     public Map<String, Object> updateEndpoint(String appId, String id, JsonNode body) { return catalogOperation(() -> updateEndpointLocal(appId, id, body)); }
     public void deleteEndpoint(String appId, String id) { catalogOperation(() -> { deleteEndpointLocal(appId, id); return null; }); }
@@ -2663,11 +2747,11 @@ public final class Platform implements AutoCloseable {
     }
     public Map<String, Object> offline(String appId, String id) { return catalogOperation(() -> offlineLocal(appId, id)); }
     public Map<String, Object> rollback(String appId, String id, JsonNode body) { return catalogOperation(() -> rollbackLocal(appId, id, body)); }
-    public List<Map<String, Object>> listRevisions(String appId, String id) { return catalogOperation(() -> listRevisionsLocal(appId, id)); }
+    public List<Map<String, Object>> listRevisions(String appId, String id) { return catalogRead(p -> p.listRevisionsLocal(appId, id)); }
 
     /** 只读取已保留快照。当前草稿没有快照时返回 404，不为它临时构造可测试历史。 */
     public Map<String, Object> getRevision(String appId, String endpointId, String revisionId) {
-        return catalogOperation(() -> getRevisionLocal(appId, endpointId, revisionId));
+        return catalogRead(p -> p.getRevisionLocal(appId, endpointId, revisionId));
     }
 
     public Map<String, Object> testRevision(String appId, String endpointId, String revisionId, JsonNode body) {
@@ -2687,8 +2771,8 @@ public final class Platform implements AutoCloseable {
         Source source=requireSource(body.path("datasourceId").asString());
         if(!"connected".equals(source.status))throw RuleException.bad("数据源还没连接成功");
     }
-    public List<JsonNode> listSqlAssets(String appId) { return catalogOperation(()->{requireApp(appId);List<JsonNode> result=new ArrayList<>();for(JsonNode a:sqlAssets())if(a.path("appId").asString().equals(appId))result.add(a.deepCopy());return result;}); }
-    public JsonNode getSqlAsset(String appId,String id) { return catalogOperation(()->{requireApp(appId);return SqlAssetLibrary.get(sqlAssets(),appId,id).deepCopy();}); }
+    public List<JsonNode> listSqlAssets(String appId) { return catalogRead(p->{p.requireApp(appId);List<JsonNode> result=new ArrayList<>();for(JsonNode a:p.sqlAssets())if(a.path("appId").asString().equals(appId))result.add(a.deepCopy());return result;}); }
+    public JsonNode getSqlAsset(String appId,String id) { return catalogRead(p->{p.requireApp(appId);return SqlAssetLibrary.get(p.sqlAssets(),appId,id).deepCopy();}); }
     public JsonNode createSqlAsset(String appId,JsonNode body) { return catalogOperation(()->{requireApp(appId);validateAssetSource(body);JsonNode asset=SqlAssetLibrary.create(sqlAssets(),appId,body);save();return asset;}); }
     public JsonNode updateSqlAsset(String appId,String id,JsonNode body) { return catalogOperation(()->{requireApp(appId);validateAssetSource(body);JsonNode asset=SqlAssetLibrary.update(sqlAssets(),appId,id,body);save();return asset;}); }
     public JsonNode sqlAssetRevisions(String appId,String id) { return getSqlAsset(appId,id).path("revisions"); }
@@ -2701,7 +2785,7 @@ public final class Platform implements AutoCloseable {
             for(PublishedSnapshot r:e.revisionHistory)if(usesAsset(r.workflow,code))refs.add(Map.of("endpointId",e.id,"name",e.name,"revisionId",r.revisionId,"kind","history"));
         }return refs;
     }
-    public List<Map<String,Object>> sqlAssetReferences(String appId,String id) {return catalogOperation(()->assetReferences(appId,id));}
+    public List<Map<String,Object>> sqlAssetReferences(String appId,String id) {return catalogRead(p->p.assetReferences(appId,id));}
     public void deleteSqlAsset(String appId,String id) {catalogOperation(()->{var refs=assetReferences(appId,id);if(!refs.isEmpty())throw RuleException.conflict("SQL 资产仍被接口修订引用",Map.of("references",refs));SqlAssetLibrary.remove(sqlAssets(),appId,id);save();return null;});}
     public Map<String,Object> testSqlAsset(String appId,String id,JsonNode body) {return executionOperation(p->{
         JsonNode a=SqlAssetLibrary.get(p.sqlAssets(),appId,id);JsonNode r=SqlAssetLibrary.resolve(p.sqlAssets(),appId,a.path("code").asString(),body.path("revision").asInt(a.path("latestRevision").asInt()));
@@ -2713,18 +2797,24 @@ public final class Platform implements AutoCloseable {
         for(String pair:query.split("&")){String[] kv=pair.split("=",2);String key=java.net.URLDecoder.decode(kv[0],StandardCharsets.UTF_8);if(result.containsKey(key))throw RuleException.bad("查询参数不可重复："+key);result.put(key,java.net.URLDecoder.decode(kv.length==2?kv[1]:"",StandardCharsets.UTF_8));}return result;
     }
     private Map<String,Object> workflowTestResult(WorkflowEngine.Result r, int successStatus) {
-        Map<String,Object> out=new LinkedHashMap<>();out.put("committed",r.committed());out.put("rolledBack",r.rolledBack());out.put("transactionStatus",r.transactionStatus());out.put("outcome",r.ok()?"passed":"unknown".equals(r.transactionStatus())?"unknown":"failed");out.put("testedAt",now());out.put("limitExceeded",null);out.put("statements",List.of());out.put("outputFields",List.of());out.put("workflowSteps",r.steps());out.put("failedStep",r.failedStep());out.put("code",r.code());out.put("message",r.error());out.put("responsePreview",renderer.preview(r.ok()?successStatus:"TIMEOUT".equals(r.code())?504:"unknown".equals(r.transactionStatus())?500:400,r.ok()?r.body():Map.of("message",r.error()==null?"执行失败":r.error())));return out;
+        Map<String,Object> out=new LinkedHashMap<>();out.put("committed",r.committed());out.put("rolledBack",r.rolledBack());out.put("transactionStatus",r.transactionStatus());out.put("outcome",r.ok()?"passed":"unknown".equals(r.transactionStatus())?"unknown":"failed");out.put("testedAt",now());out.put("limitExceeded","TIMEOUT".equals(r.code())?"timeout":null);out.put("statements",List.of());out.put("outputFields",List.of());out.put("workflowSteps",r.steps());out.put("failedStep",r.failedStep());out.put("code",r.code());out.put("message",r.error());out.put("responsePreview",renderer.preview(r.ok()?successStatus:"TIMEOUT".equals(r.code())?504:"unknown".equals(r.transactionStatus())?500:400,r.ok()?r.body():Map.of("message",r.error()==null?"执行失败":r.error())));return out;
     }
     private static Map<String,Object> workflowContext(String requestId,String method,String path) {
         return Map.of("requestId",com.lingye.server.support.RequestIds.resolve(requestId),"method",method,"path",path,"serverTime",Instant.now().toString());
+    }
+    private WorkflowEngine.Result executeWorkflowTest(JsonNode plan, WorkflowEngine.Request request, ScriptExecutor.Limits limits, Source source, String encoding, long deadline) {
+        SqlSession session;
+        try { session = openSession(source, limits.timeoutSeconds(), deadline); }
+        catch (RuleException error) { return new WorkflowEngine.Result(false, false, false, "not_started", null, List.of(), null, error.getMessage(), error.resolvedCode()); }
+        return WorkflowEngine.execute(plan, request, limits, session, false, encoding, deadline);
     }
     private Map<String,Object> testWorkflow(String appId,String id,JsonNode body,Endpoint saved,String requestId) {
         ObjectNode merged=mapper.valueToTree(endpointView(saved));for(var entry:body.properties())merged.set(entry.getKey(),entry.getValue());
         Endpoint temporary=endpointFrom(appId,id,merged,saved);Source source=sourceSnapshot(temporary.datasourceId);long version=source.configVersion;
         Map<String,Object> requestBody=payload(body.path("payload"));Map<String,Object> query=body.path("query").isObject()?payload(body.path("query")):"GET".equals(temporary.method)?requestBody:Map.of();
-        long deadline=System.nanoTime()+temporary.timeoutSec*1_000_000_000L;
+        long deadline=operationDeadline(temporary.timeoutSec);
         String requestPath=EndpointRoutePolicy.requestPath(requireApp(appId).code,temporary.pathMode,temporary.path);
-        var result=workflowTestResult(WorkflowEngine.execute(temporary.frozenWorkflow,new WorkflowEngine.Request(requestBody,query,payload(body.path("headers")),workflowContext(requestId,temporary.method,requestPath)),new ScriptExecutor.Limits(temporary.timeoutSec,temporary.maxReturnRows,temporary.maxAffectedRows),sessions.open(source,secrets,temporary.timeoutSec),false,temporary.responseEncoding,deadline),temporary.successHttpStatus);
+        var result=workflowTestResult(executeWorkflowTest(temporary.frozenWorkflow,new WorkflowEngine.Request(requestBody,query,payload(body.path("headers")),workflowContext(requestId,temporary.method,requestPath)),new ScriptExecutor.Limits(temporary.timeoutSec,temporary.maxReturnRows,temporary.maxAffectedRows),source,temporary.responseEncoding,deadline),temporary.successHttpStatus);
         return catalogOperation(()->{synchronized(this){Endpoint current=requireEndpoint(appId,id);
             boolean matches=Objects.equals(current.revisionId,saved.revisionId)&&configStamp(temporary).equals(configStamp(current))&&!body.path("draft").asBoolean(false)&&(!body.has("revisionId")||saved.revisionId.equals(body.path("revisionId").asString()))&&sources.stream().anyMatch(s->s.id.equals(temporary.datasourceId)&&s.configVersion==version&&"connected".equals(s.status));
             result.put("draft",!matches);result.put("revisionId",saved.revisionId);result.put("revisionNumber",saved.revisionNumber);result.put("testedRevisionId",matches?current.revisionId:null);result.put("testedRevisionNumber",matches?current.revisionNumber:null);
@@ -2735,18 +2825,18 @@ public final class Platform implements AutoCloseable {
     }
 
     public Map<String,Object> testEndpoint(String appId,String id,JsonNode body,String requestId) {return executionOperation(p->p.testEndpointLocal(appId,id,body,requestId));}
-    public Object openInvoke(String method,String path,JsonNode body,String address,String query,Map<String,Object> headers,String requestId) {return executionOperation(p->p.openInvokeLocal(method,path,body,address,query,headers,requestId));}
-    public Object openInvoke(String method,String path,JsonNode body,String address,String query,Map<String,Object> headers) { return executionOperation(p -> p.openInvokeLocal(method,path,body,address,query,headers)); }
-    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body) { return executionOperation(request -> request.openInvokeLocal(httpMethod, appCodeAndPath, body)); }
-    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress) { return executionOperation(request -> request.openInvokeLocal(httpMethod, appCodeAndPath, body, clientAddress)); }
-    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress, String queryString) { return executionOperation(request -> request.openInvokeLocal(httpMethod, appCodeAndPath, body, clientAddress, queryString)); }
-    public Object openFailure(String appCodeAndPath, String reason) { return catalogOperation(() -> openFailureLocal(appCodeAndPath, reason)); }
-    public Object openFailure(String appCodeAndPath, String reason, String errorId) { return catalogOperation(() -> openFailureLocal(appCodeAndPath, reason, errorId)); }
+    public Object openInvoke(String method,String path,JsonNode body,String address,String query,Map<String,Object> headers,String requestId) {return invocationOperation(method,"/api/open/"+path,p->p.openInvokeLocal(method,path,body,address,query,headers,requestId));}
+    public Object openInvoke(String method,String path,JsonNode body,String address,String query,Map<String,Object> headers) { return invocationOperation(method,"/api/open/"+path,p -> p.openInvokeLocal(method,path,body,address,query,headers)); }
+    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body) { return invocationOperation(httpMethod,"/api/open/"+appCodeAndPath,request -> request.openInvokeLocal(httpMethod, appCodeAndPath, body)); }
+    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress) { return invocationOperation(httpMethod,"/api/open/"+appCodeAndPath,request -> request.openInvokeLocal(httpMethod, appCodeAndPath, body, clientAddress)); }
+    public Object openInvoke(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress, String queryString) { return invocationOperation(httpMethod,"/api/open/"+appCodeAndPath,request -> request.openInvokeLocal(httpMethod, appCodeAndPath, body, clientAddress, queryString)); }
+    public Object openFailure(String appCodeAndPath, String reason) { return catalogRead(p -> p.openFailureLocal(appCodeAndPath, reason)); }
+    public Object openFailure(String appCodeAndPath, String reason, String errorId) { return catalogRead(p -> p.openFailureLocal(appCodeAndPath, reason, errorId)); }
     public InvocationResponse openHttp(String method, String rawPath, String rawBody, String query, Map<String, Object> headers, String address, String requestId) {
-        return executionOperation(p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId));
+        return invocationOperation(method,rawPath,p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId));
     }
     public InvocationResponse openPrepared(String method, String rawPath, JsonNode body, String query, Map<String, Object> headers, String address, String requestId) {
-        return executionOperation(p -> {
+        return invocationOperation(method,rawPath,p -> {
             try {
                 return p.dispatch(method, rawPath, body == null ? p.mapper.createObjectNode() : body, null, address, query, headers, requestId);
             } catch (RuleException e) {
@@ -2757,7 +2847,7 @@ public final class Platform implements AutoCloseable {
         });
     }
     public boolean hasPublishedRoute(String method, String rawPath) {
-        try { return Boolean.TRUE.equals(catalogOperation(() -> publishedHit(method, rawPath))); }
+        try { return Boolean.TRUE.equals(invocationOperation(method, rawPath, p -> p.publishedHit(method, rawPath))); }
         catch (RuleException error) { throw error; }
         catch (RuntimeException error) {
             RuleException mapped = classifyUnexpected(error);
@@ -2964,6 +3054,7 @@ public final class Platform implements AutoCloseable {
         RollbackProbe(SqlSession delegate) { this.delegate = delegate; }
 
         public void setResponseEncoding(String encoding) { delegate.setResponseEncoding(encoding); }
+        public void setDeadlineNanos(long deadline) { delegate.setDeadlineNanos(deadline); }
         public void begin(int timeoutSeconds) { delegate.begin(timeoutSeconds); }
         public SqlSession.QueryResult execute(String sql, List<Object> params, int timeoutSeconds, int maxRows) { return delegate.execute(sql, params, timeoutSeconds, maxRows); }
         public void commit() {

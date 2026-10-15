@@ -1,7 +1,18 @@
-import type { App, EndpointSummary } from './types'
+import type { App, EndpointSummary, CallLogPersistence } from './types'
 import type { NormalizedEndpointCall } from './open/call'
 
 export type CallLogOutcomeFilter = 'all' | 'success' | 'failed' | 'unknown'
+
+export function callLogPersistenceWarning(status?: CallLogPersistence | null): string {
+  if (!status) return ''
+  const pending = status.pendingCount ?? 0
+  const dropped = status.droppedCount ?? 0
+  if (status.durable !== false && pending === 0 && dropped === 0) return ''
+  const details: string[] = []
+  if (pending > 0) details.push(`${pending} 条等待保存`)
+  if (dropped > 0) details.push(`${dropped} 条未保留`)
+  return `日志保存异常，当前列表可能不完整。${details.length ? `${details.join('，')}。` : ''}刷新可查看保存状态；请勿因日志缺失重复提交请求。`
+}
 
 export interface CallLogsFilter {
   appId: string

@@ -44,6 +44,13 @@ beforeEach(() => { api.getRevision.mockReset(); api.testRevision.mockReset(); ap
 afterEach(() => { unmount?.(); unmount = undefined })
 
 describe('revision trial interactions', () => {
+  it('passes the selected historical execution budget separately from the business payload', async () => {
+    api.getRevision.mockImplementation(async (_a, _e, id) => ({ ...detail(id), timeoutSec: 120 }))
+    api.testRevision.mockResolvedValue({ outcome: 'passed', responsePreview: { status: 200, body: {} } })
+    const { state } = mount(); await tick(); await state.runTrial()
+    expect(api.testRevision.mock.calls[0][4]).toBe(120)
+    expect(api.testRevision.mock.calls[0][3]).not.toHaveProperty('timeoutSec')
+  })
   it('clears busy when switching versions and ignores late results', async () => {
     const pending = deferred(); api.testRevision.mockReturnValueOnce(pending.promise)
     const { state } = mount(); await tick(); void state.runTrial(); await tick()

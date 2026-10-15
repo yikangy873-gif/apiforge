@@ -3,7 +3,7 @@
  * 不写死某一个应用。后端若已经给出调用地址，用后端的。
  * 没有该字段时不报错。不把发布状态写进 localStorage。
  */
-import type { ResponseShape } from '../types'
+import type { ResponseShape, CallLogPersistence } from '../types'
 import { effectiveRequestPath, type PathMode } from '../endpointRoute'
 import { validRevisionNumber } from '../revisionNumber'
 
@@ -705,6 +705,8 @@ export function callOutcome(call: unknown): CallOutcomeType {
 
 export type NormalizedEndpointCall = {
   id: string
+  requestId: string
+  durable: boolean | null
   time: string
   method: string
   path: string
@@ -782,6 +784,8 @@ export function normalizeEndpointCall(raw: unknown): NormalizedEndpointCall {
 
   return {
     id,
+    requestId: pickString(r.requestId),
+    durable: typeof r.durable === 'boolean' ? r.durable : null,
     time,
     method,
     path,
@@ -814,6 +818,22 @@ export interface CallLogsResultPayload {
   total: number
   limit: number
   offset: number
+  persistence?: CallLogPersistence
+}
+
+export function normalizeCallLogPersistence(raw: unknown): CallLogPersistence | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const r = raw as Record<string, unknown>
+  const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+  return {
+    durable: typeof r.durable === 'boolean' ? r.durable : null,
+    failureCount: count(r.failureCount),
+    pendingCount: count(r.pendingCount),
+    pendingLimit: count(r.pendingLimit),
+    droppedCount: count(r.droppedCount),
+    lastFailureAt: pickString(r.lastFailureAt) || null,
+    lastFailureCode: pickString(r.lastFailureCode) || null,
+  }
 }
 
 /** 规范化全局调用日志列表响应 */
@@ -827,7 +847,8 @@ export function normalizeCallLogsResult(data: unknown): CallLogsResultPayload {
   const total = typeof r.total === 'number' && Number.isFinite(r.total) && r.total >= 0 ? r.total : items.length
   const limit = typeof r.limit === 'number' && Number.isFinite(r.limit) && r.limit > 0 ? r.limit : 50
   const offset = typeof r.offset === 'number' && Number.isFinite(r.offset) && r.offset >= 0 ? r.offset : 0
-  return { items, total, limit, offset }
+  const persistence = normalizeCallLogPersistence(r.persistence)
+  return { items, total, limit, offset, ...(persistence ? { persistence } : {}) }
 }
 
 /** 从调用记录列表响应里抽出数组；支持 items/calls/data/rows 或裸数组。 */

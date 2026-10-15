@@ -12,7 +12,7 @@ public final class TransactionStatus {
     private TransactionStatus() {}
 
     public static String from(ExecutionReport report) {
-        if (report == null) return NOT_STARTED;
+        if (report == null || !report.transactionStarted()) return NOT_STARTED;
         if (report.committed()) return COMMITTED;
         if (report.rolledBack()) return ROLLED_BACK;
         if ("未知".equals(report.outcome())) return UNKNOWN;

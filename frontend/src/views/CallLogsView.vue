@@ -19,11 +19,12 @@ import {
   normalizePageBound,
   deriveAppOptions,
   deriveEndpointOptions,
+  callLogPersistenceWarning,
   PAGE_SIZE,
   type CallLogOutcomeFilter,
 } from '../callLogsState'
 import UiSelect, { type SelectOption } from '../components/UiSelect.vue'
-import type { App, EndpointSummary } from '../types'
+import type { App, EndpointSummary, CallLogPersistence } from '../types'
 
 const route = useRoute()
 const router = useRouter()
@@ -49,6 +50,8 @@ const items = ref<NormalizedEndpointCall[]>([])
 const total = ref(0)
 const loading = ref(false)
 const loadError = ref('')
+const persistence = ref<CallLogPersistence | null>(null)
+const persistenceWarning = computed(() => callLogPersistenceWarning(persistence.value))
 
 const detailLog = ref<NormalizedEndpointCall | null>(null)
 const copiedField = ref('')
@@ -181,6 +184,7 @@ async function fetchLogs(targetPage?: number) {
 
     items.value = Array.isArray(res?.items) ? res.items : []
     total.value = typeof res?.total === 'number' ? res.total : 0
+    persistence.value = res.persistence ?? null
 
     // 针对被删除记录导致的页码越界做幂等校正（静默 replace URL）
     const bound = normalizePageBound(pageToFetch, total.value, pageSize)
@@ -461,6 +465,11 @@ watch(
         </div>
       </div>
 
+      <div v-if="persistenceWarning" class="persistence-warning" role="alert">
+        <AlertTriangle :size="16" />
+        <span>{{ persistenceWarning }}</span>
+      </div>
+
       <!-- Error State -->
       <div v-if="loadError" class="badbox error-box">
         <AlertCircle :size="16" />
@@ -478,7 +487,7 @@ watch(
       <div v-else-if="!items.length" class="state-placeholder empty-placeholder">
         <ScrollText :size="32" class="text-muted" />
         <p class="empty-title">暂无调用记录</p>
-        <p class="empty-desc text-muted">当前筛选条件下未产生任何接口请求日志</p>
+        <p class="empty-desc text-muted">{{ persistenceWarning ? '日志保存尚未确认，暂时没有可显示的记录。' : '当前筛选条件下暂无调用记录' }}</p>
       </div>
 
       <!-- Logs Table -->
@@ -532,6 +541,7 @@ watch(
                 >
                   {{ item.result }}
                 </span>
+                <span v-if="item.durable === false" class="pending-log-badge" title="该日志尚未确认保存，执行结果以请求响应为准">待保存</span>
               </td>
               <td class="font-mono" :title="`HTTP ${item.httpStatus ?? '—'}`">
                 {{ item.httpStatus ?? '—' }}
@@ -648,6 +658,19 @@ watch(
           <section class="detail-section">
             <h4 class="section-title">请求基本信息</h4>
             <div class="kv-grid">
+              <div class="kv-item col-2" v-if="detailLog.requestId">
+                <span class="kv-label">请求 ID (requestId)</span>
+                <span class="kv-value font-mono">
+                  {{ detailLog.requestId }}
+                  <button type="button" class="btn ghost btn-xs" @click="doCopy(detailLog.requestId, 'requestId')" title="复制请求 ID">
+                    <Check v-if="copiedField === 'requestId'" :size="12" /><Copy v-else :size="12" />
+                  </button>
+                </span>
+              </div>
+              <div class="kv-item">
+                <span class="kv-label">日志保存状态</span>
+                <span class="kv-value">{{ detailLog.durable === true ? '已保存' : detailLog.durable === false ? '等待保存' : '未提供' }}</span>
+              </div>
               <div class="kv-item">
                 <span class="kv-label">调用时间</span>
                 <span class="kv-value font-mono">{{ detailLog.time }}</span>
@@ -748,6 +771,21 @@ watch(
 </template>
 
 <style scoped>
+.persistence-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 16px;
+  padding: 10px 12px;
+  color: #854d0e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.persistence-warning svg { flex-shrink: 0; margin-top: 2px; }
+.pending-log-badge { display: block; margin-top: 4px; color: #854d0e; font-size: 11px; }
 .call-logs-page {
   padding: 20px 24px;
   display: flex;

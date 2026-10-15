@@ -62,7 +62,7 @@ class WorkflowContextBudgetTest {
                 assertEquals("***",row.path("requestParams").path("body").path("apiToken").asString());
                 assertEquals(42,row.path("requestParams").path("query").path("id").asInt());
                 assertEquals("***",row.path("requestParams").path("query").path("accessToken").asString());
-                String raw=java.nio.file.Files.readString(dir.resolve("open-calls.json"));
+                String raw=java.nio.file.Files.readString(dir.resolve("open-calls.jsonl"));
                 assertFalse(raw.contains("body-secret"));
                 assertFalse(raw.contains("query-secret"));
             }finally{server.stop();}

@@ -83,14 +83,14 @@ public final class WorkflowEngine {
     }
     /** The caller captures this deadline before acquiring the business connection. */
     public static Result execute(JsonNode plan,Request request,ScriptExecutor.Limits limits,SqlSession session,boolean formal,String encoding,long deadline) {
-        List<Map<String,Object>> reports=new ArrayList<>();String current=null;boolean write=false,commitAttempted=false,begun=false;long totalAffected=0;
+        List<Map<String,Object>> reports=new ArrayList<>();String current=null;boolean commitAttempted=false,begun=false;long totalAffected=0;
         ObjectNode root=JSON.createObjectNode(), req=root.putObject("request");
         req.set("body",JSON.valueToTree(request.body()));req.set("query",JSON.valueToTree(request.query()));
         Map<String,Object> normalizedHeaders=new LinkedHashMap<>();request.headers().forEach((name,value)->normalizedHeaders.put(name.toLowerCase(Locale.ROOT),value));
         ObjectNode headers=req.putObject("headers");for(JsonNode h:plan.path("allowedHeaders")){Object value=normalizedHeaders.get(h.asString());if(value!=null)headers.set(h.asString(),JSON.valueToTree(value));}
         root.set("context",JSON.valueToTree(request.context()));ObjectNode outputs=root.putObject("steps");
         try {
-            session.setResponseEncoding(encoding);session.begin(remaining(deadline));begun=true;
+            int beginBudget=remaining(deadline);session.setDeadlineNanos(deadline);session.setResponseEncoding(encoding);begun=true;session.begin(beginBudget);
             for(JsonNode step:plan.path("steps")) {
                 current=step.path("name").asString();long started=System.nanoTime();remaining(deadline);
                 boolean condition=!step.has("condition")||WorkflowValues.condition(step.get("condition"),root);
@@ -119,7 +119,6 @@ public final class WorkflowEngine {
                 var prepared=ScriptPolicy.prepare(step.path("sql").asString(),plan.path("method").asString("POST"),null);
                 for(var stmt:prepared.statements()) {
                     if(stmt.affectedCountMode()==ScriptPolicy.AffectedCountMode.UNRELIABLE)throw RuleException.bad("无法可靠统计影响行数");
-                    if(stmt.write())write=true;
                     var result=StatementExecutor.query(stmt,values,remaining(deadline),limits.maxRows(),session);remaining(deadline);
                     if(result.rows().size()>limits.maxRows())throw RuleException.limit("maxReturnRows","超过返回条数上限");
                     int count=StatementExecutor.affected(stmt,result);
@@ -131,14 +130,14 @@ public final class WorkflowEngine {
                 add(reports,outputs,current,"success",data,affected,started);
                 if(JSON.writeValueAsBytes(outputs).length>MAX_BYTES)throw RuleException.limit("maxResultBytes","流程结果超过 1 MiB");
             }
-            current="response";Object body=WorkflowValues.map(plan.path("responseMapping"),root);
+            current="response";remaining(deadline);Object body=WorkflowValues.map(plan.path("responseMapping"),root);
             if(JSON.writeValueAsBytes(body).length>MAX_BYTES)throw RuleException.limit("maxResultBytes","组合响应超过 1 MiB");remaining(deadline);
             if(formal){commitAttempted=true;session.commit();return new Result(true,true,false,"committed",body,List.copyOf(reports),null,null,null);}
             boolean rolled=session.rollback();if(!rolled) return new Result(false,false,false,"unknown",null,List.copyOf(reports),current,"结果未知","UNKNOWN");
             return new Result(true,false,true,"rolled_back",body,List.copyOf(reports),null,null,null);
         } catch(RuntimeException error) {
-            boolean rolled=false;try{if(begun)rolled=session.rollback();}catch(RuntimeException ignored){}
-            boolean unknown=commitAttempted||(write&&!rolled);String message=unknown?"结果未知":error.getMessage();
+            boolean rolled=false;try{if(begun&&!commitAttempted)rolled=session.rollback();}catch(RuntimeException ignored){}
+            boolean unknown=commitAttempted||(begun&&!rolled);String message=unknown?"结果未知":error.getMessage();
             Map<String,Object> failed=new LinkedHashMap<>();failed.put("name",current==null?"connection":current);failed.put("status","failed");failed.put("error",message);reports.add(failed);
             String code=unknown?"UNKNOWN":error instanceof SqlFault fault && fault.kind==SqlFault.Kind.TIMEOUT?"TIMEOUT":error instanceof RuleException r?(r.status==504?"TIMEOUT":r.resolvedCode()):"EXECUTION_FAILED";
             return new Result(false,false,!unknown&&rolled,unknown?"unknown":begun?"rolled_back":"not_started",null,List.copyOf(reports),current,message,code);

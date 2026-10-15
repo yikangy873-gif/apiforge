@@ -217,7 +217,7 @@ async function runTrial() {
       payload: parsed.payload,
       headers: parsed.headers,
       query: parsed.query,
-    })
+    }, detail.value.timeoutSec)
     if (token !== sequence) return
     trialResult.value = res
 

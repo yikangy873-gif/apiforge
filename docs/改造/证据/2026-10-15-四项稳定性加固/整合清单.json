@@ -1,0 +1,338 @@
+[
+  {
+    "path": "docs/superpowers/plans/2026-10-15-stability-hardening.md",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "0c4e7ca12b55a748adfe455572cbf2b4fd5ea0e6706ec52bab8a41f0db068ad6"
+  },
+  {
+    "path": "docs/改造/2026-10-15-四项稳定性加固验收.md",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "b4c461f13fb1c609ca07bcd1fc465f5e85ddfcd9b0f5f77012bca2293b20ff53"
+  },
+  {
+    "path": "frontend/src/api/client.test.ts",
+    "kind": "task delta; original unchanged",
+    "before": "207a56eaba8e27bb3fbc20082ad87c1a446bccb65f6e4d81055c4873315e654e",
+    "after": "3d93a4630e4c32a00ac0632c6d3c7800557f8ff972837ce76a813f04934b95ff"
+  },
+  {
+    "path": "frontend/src/api/client.ts",
+    "kind": "task delta; original unchanged",
+    "before": "330eb2f43ab53ca2fcc03dd171ecf70645ba77dbbede222c9a009e4cea2d8eb0",
+    "after": "a70d75ff48e31459f55ed66654577344e3862669472146f220b491fc5e56b8c1"
+  },
+  {
+    "path": "frontend/src/api/requestDeadline.test.ts",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "6a2d3310b8894bdda453ad5df87036c12367214e24e276cfebd55ae315be8b6b"
+  },
+  {
+    "path": "frontend/src/callLogPersistence.test.ts",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "42cd0afa07f28d568720420c6d23874a2cfc4827aea09554817d298ef2bad0d1"
+  },
+  {
+    "path": "frontend/src/callLogsState.ts",
+    "kind": "task delta; original unchanged",
+    "before": "018ba7e471c0b61f752a54c23f9d3c1324c6f9942db260096653961dc49abff5",
+    "after": "0e52b71972b530ca668c10e86dbee7e52e7119966876c6f71afa5c0a572c9540"
+  },
+  {
+    "path": "frontend/src/components/editor/RevisionTrialPanel.behavior.test.ts",
+    "kind": "task delta; original unchanged",
+    "before": "96680d853d40d1a7f1755203af043ddba944ddb33eb64979743acdfac927fdcc",
+    "after": "cc4e945c233697b23fbf96339d8da9ec0737e77a2a9f3430d835dc8d3875bd77"
+  },
+  {
+    "path": "frontend/src/components/editor/RevisionTrialPanel.vue",
+    "kind": "task delta; original unchanged",
+    "before": "4c4e2560d4c39986106cc7f729bd66f084eb7c8ed455c69840361670b9287d11",
+    "after": "92b07ef5281f5944098b575269a6a9125f18e17b2435643933bb701ed4b3cc7f"
+  },
+  {
+    "path": "frontend/src/open/call.ts",
+    "kind": "task delta; original unchanged",
+    "before": "87b658f359d11d0237a4e7655ab01d3f42187d05bd2d9d74fe17e604d8fd35dd",
+    "after": "fd61c288e03b20645cba81325e47b05fe9b0b7980efb9892e01a9d961e2a4b05"
+  },
+  {
+    "path": "frontend/src/types.ts",
+    "kind": "task delta; original unchanged",
+    "before": "94bf2d1007046a13b1c65759f5acd3376d00bff4a1c1c85f86d711c65490198e",
+    "after": "805ca9fce496763f6df2f58b9f02a33cec4ac3af115f24b5323abd15ecfb378d"
+  },
+  {
+    "path": "frontend/src/views/CallLogsView.behavior.test.ts",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "9d0ff754f412698d5eb2ced3171ebadb04e9ad8ba3f7c9d6a5e403bbe880b8cc"
+  },
+  {
+    "path": "frontend/src/views/CallLogsView.vue",
+    "kind": "task delta; original unchanged",
+    "before": "176f21a284cc560c547c884f7dc78461491a60b065e5dc72a400ec42de6a3ec9",
+    "after": "aabfb7854e5b80b809b464765a9af26726057a5a5dde594c0017a1399ea31585"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/Main.java",
+    "kind": "task delta; original unchanged",
+    "before": "9a11da627b67cd022eadaa8224875f45d82e8f04d9d8cdccf9cb7861aa9a5873",
+    "after": "ca44510f08a0a66d5e069842d67877a07f678add80214a16e2d4487db2f7d03e"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/bootstrap/web/HttpTransportConfiguration.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "90f6a3065b63e781ef1187d55638341da14f6d965892d26e2c082253f1d16375"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/bootstrap/web/RequestAdmissionFilter.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "9fb43b51aa69990ea6429a1f42427b54da87aaa97d1498521b62e06daec4c4d2"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/contract/ContractServer.java",
+    "kind": "task delta; original unchanged",
+    "before": "72d87b9e6dd2c61d832d011f65e16df4f7a7a4f72fd52f9b626b845382506925",
+    "after": "81b457a97dddd8814961be28140cfc74bade716413dff1c2dec89b1332ff4a05"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/contract/Platform.java",
+    "kind": "three-way merge",
+    "before": "a8b726b80174e7a30076a8f48854e2ab55cea79200fb3ee09740759977c1abba",
+    "after": "01c6e7aa2598da25e012c1fcbbb3d7fb67a94420cd16dd42c668672d7431b734"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/datasource/BusinessDataSourcePool.java",
+    "kind": "task delta; original unchanged",
+    "before": "df202c77a82264622a31735cb1365fe7f0bad180b91d6c04ee82c3f0c5f6dde5",
+    "after": "5588b9c0feba120c5f1fab3d079d6299e9a148a474559ffb096c78e833be34dc"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/datasource/HikariBusinessDataSourcePool.java",
+    "kind": "task delta; original unchanged",
+    "before": "a838ea6be5059b44cd1987aeefe274af20d1c11d5cd1457ee92f3ef33c4d1aaa",
+    "after": "72ad67ef5084ccde503829612487eaf7f4894a09f195fbef9d670af6da4cfa57"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/datasource/PgConnectionTester.java",
+    "kind": "task delta; original unchanged",
+    "before": "1026e0d8da69f8f8da7e8b30a1571b36ab346d188a376bc0d8f014103f6851fa",
+    "after": "172c4e6efc20e2e1932f03679b7c640a11cd796372bde5f97483cef05ce245b7"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/engine/TransactionStatus.java",
+    "kind": "task delta; original unchanged",
+    "before": "ca04547a47c15c70da21c4be9438ff7227594942e54ccc1794194695aba9e2ea",
+    "after": "b9f7ff5b5e458b25b7959d68a7d3580aebda0cba9f194ad2260662cc8ed23b41"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/http/HttpTransport.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "cf0f81ee638f685266dd25a5780f18e4407df80c5d4a0416c30bbc884571d014"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/http/RequestAdmission.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "34c54cc2a9c00333bbe8d7fd9672649b5d56d5c5dcc75c63455b3250a7676cdb"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/migrate/CatalogMigrator.java",
+    "kind": "task delta; original unchanged",
+    "before": "13a7c57df50982302470bdaa9199d82f3858c21f57bc1e2f0cfe416abf752248",
+    "after": "37bbcd116e8f20ec24569f7cf490403ee1717dd5109fdc67e49ae59fa2ff2777"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/sql/ExecutionDeadline.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "869a94593297a06ce8a58ea63432414f054e76ee70cc2f8981896459d1615352"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/sql/ExecutionReport.java",
+    "kind": "task delta; original unchanged",
+    "before": "35b86a762ee237d23e91fef8bd8f0dfb7fcb39d06f29860da969e3b95b8a4216",
+    "after": "33b21304c70984283c0538fde1cf289513e83c7d106d9d8fc55f69c286837d8d"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/sql/JdbcSqlSession.java",
+    "kind": "task delta; original unchanged",
+    "before": "871e75c356bf8980e17dd68e3455cc27432daf486179361a28f413501f35bb1d",
+    "after": "81511cdbc494287ccd3054b33fb0d891dc59e24f62eaa334bfb610e5180c53cd"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/sql/ScriptExecutor.java",
+    "kind": "task delta; original unchanged",
+    "before": "9ec791eb3aab9dd7ff370065adc92fbcbdb951052970f00c35160018018308fb",
+    "after": "746e21066d77e13774e40212f11ccb9583e68e41aac4a02fc20f3f2f48ddb68f"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/sql/SqlSession.java",
+    "kind": "task delta; original unchanged",
+    "before": "d8993a1808e5c4916ddccd0b975350d88857f939c8d2113ffd70711ada323fe6",
+    "after": "4bb7853cb0cad9d88e4a9959b8cf2689c7778548b941e299bd8ff4748b259f46"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/store/CatalogRepository.java",
+    "kind": "manually combined readSource with pool/snapshot changes; original hash verified",
+    "before": "7744e70ade1f5dd577042c67c513dfcf9407c87545cce39c44fa6cb232ed8669",
+    "after": "83b3116bb8fe3af2ba7972ecca554c5c29fc2feaff7ae3d0bcf2a8cee7cf9078"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/store/DurableCallLogStore.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "86b07f3815875814573fbd88ff07cb649d904f15401bb4948f7ea7e5b42fb2b6"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/store/PostgresCatalogRepository.java",
+    "kind": "manually combined readSource with pool/snapshot changes; original hash verified",
+    "before": "6a8f7105f38d3260024e7d93b3f3e707a0becb4b2b57fa8ae9542c9fa8d63d04",
+    "after": "39d52ce6ddb381fd4fe0c54a4366c2a1ab8febc8119df8bc0d38d85100e38858"
+  },
+  {
+    "path": "server/src/main/java/com/lingye/server/workflow/WorkflowEngine.java",
+    "kind": "task delta; original unchanged",
+    "before": "24ab1c99d23d628f3995510a18ed357104027d5874f1757961b4822772856073",
+    "after": "1b56e383adfc01fdf0e6acabb01edbddf279f16ff28db5e3acf81b7c7c0814d1"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/contract/BootHttpConcurrencyTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "255da5748438385f7e0e68a2738bae5769506b118b4ed26c3ee405c6db8fa1bc"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/contract/CallLogDurabilityTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "1595b7ab37637fc8b323d45aceecebb340dc94771cf97c47d2aac6b9aa3168a8"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/contract/HttpConcurrencyTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "e350919890535f546e819cff519654404bdc55ab7bc25b8739031b0c13a3bd89"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/contract/IndependentCallLogTest.java",
+    "kind": "task delta; original unchanged",
+    "before": "0bbf0f74190563f946f4823ec9076e635ece6d4b353ddb50ec7ba2363ffebeb0",
+    "after": "298653a6d746deb843e091a43482f5daf52f345f85c30e0171b05a782d3c1be9"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/contract/PlatformExecutionBudgetTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "2b2b3d428eff30e4c2861547b23cc8047fed01a699bfee803f25b86daacb124e"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/contract/PlatformPoolOwnershipTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "e55007d9f6e507e8e6e80d09b9a7ebb9aa6a0a02e79f9494914873b13e3cc881"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/contract/RevisionTrialTest.java",
+    "kind": "task delta; original unchanged",
+    "before": "7726881dc14f83c63d5f3f6d0e03e02ab66261ba8af6df0cf3301d8a5e434f3d",
+    "after": "a2eefbe23eb9b74e7f6fc9fec3da6a8e9df9fbabd1a78335de68ba8d9f90b2aa"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/contract/WorkflowContextBudgetTest.java",
+    "kind": "task delta; original unchanged",
+    "before": "20f9191aac0e8f936e023983861420c89f5265958560bd6c40e80826ef52c139",
+    "after": "55e27b67ec19e7ad8fc798b1b3f51ee96714fc1546893d0cd8cb661269d872ed"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/datasource/ConnectionProbeDeadlineTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "49f5264c109da58dc4304cf55ba6275388bd6e8b9b48e9ef9935979ef9ce86a3"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/http/HttpTransportProcess.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "55380e94b2128c8b6891a2640d5027028e4f33bb3fe56125bef3aa964ebfce9b"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/http/HttpTransportTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "26ef61d6f4b9ec3b834d2d997a8a5cadaba722d13fe89a03dfac8e35afa8bbe7"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/http/RequestAdmissionTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "6939db78a128da6bbee4bf56df363c8eda148c23cd5f0b5a38262f6e6c52a31e"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/sql/ExecutionDeadlineTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "e2779b3ca9a4da385ce35968c91e2dda62a31c1a50808b5ac82ae414f0398f4c"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/store/BusinessPoolDeadlineTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "4acfb8cc154d2c412fccc04e709a3d12ef4f17a7cdca7db1cb20f04fadbfc4e4"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/store/BusinessPoolLifecycleTest.java",
+    "kind": "task delta; original unchanged",
+    "before": "b1bca10a84020a5ce1666d814e29c244d1400d4eb61ad912fed5ed162a5be61a",
+    "after": "bef6af6da9cd89ebb40daf17ee82f85250db65f5588f3daf1ed8c681783077be"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/store/CatalogRepositoryLifecycleTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "e086f9f5a2bf340401ca40e5a72f15d33346a825eff4b570d25314eb3a0f8d67"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/store/DurableCallLogLockProcess.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "1cd3d8dfae666709c0ffd25b93e16fce676c28a6637e7e656b81dc3803987330"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/store/DurableCallLogStoreTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "b717bf7d40485a0e4badc9265280dbe0461e1360f4d90243548360954ad15744"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/store/DurableCallLogWriterProcess.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "d48edb1940b91c1542fa521f91a23ab6bb0ef9f7cbdbda1104a135c3c7f8d960"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/store/MetadataIsolationTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "fe3fafbb7d2942e1c85cbc53796007382cc403604ab2b0f508f5ca7c7821092c"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/workflow/WorkflowDeadlinePgTest.java",
+    "kind": "task delta; original unchanged",
+    "before": null,
+    "after": "6285a4a3b82c882e43b0c257a1489b559413ad7471df67dd6846780dde7400b3"
+  },
+  {
+    "path": "server/src/test/java/com/lingye/server/workflow/WorkflowEngineTest.java",
+    "kind": "task delta; original unchanged",
+    "before": "89724a30cedcd65050ea65aac02f9816f867c8d3d850665d877ab7a60d2f9e5d",
+    "after": "38a0fb51ccbf13cf596a4631098b2a4056ae3f11bbf45352fdc2ee568de467d2"
+  }
+]

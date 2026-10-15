@@ -6,6 +6,7 @@ import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.sql.SqlFault;
 import com.lingye.server.sql.SqlSession;
+import com.lingye.server.store.DurableCallLogStore;
 import com.lingye.server.support.IsolatedPostgres;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -45,7 +46,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 版本详情只读已保留快照。试运行执行那份快照并强制回滚，不写调用日志，也不改草稿或发布证明。 */
 class RevisionTrialTest {
     private static final Set<String> DETAIL_FIELDS = Set.of(
-            "revisionId", "revisionNumber", "published", "currentDraft", "mode", "method", "path", "pathMode",
+            "revisionId", "revisionNumber", "timeoutSec", "published", "currentDraft", "mode", "method", "path", "pathMode",
             "successHttpStatus", "requestPath", "contentType", "datasourceId", "datasourceName", "jsonExample",
             "params", "responseEncoding", "responseShape", "responseTemplate", "successCode", "successMessage",
             "failureCode", "failureMessage", "createdAt", "publishedAt");
@@ -87,6 +88,7 @@ class RevisionTrialTest {
             assertEquals("/api/open/staff_query/staff", detail.get("requestPath"));
             assertEquals("本机演示库", detail.get("datasourceName"));
             assertEquals(publishedId, detail.get("revisionId"));
+            assertEquals(((Number)platform.getEndpoint(app,id).get("timeoutSec")).intValue(), ((Number)detail.get("timeoutSec")).intValue());
             JsonNode listed = json.valueToTree(platform.listRevisions(app, id));
             JsonNode listedRow = rowById(listed, publishedId);
             assertEquals(listedRow.path("revisionNumber").asLong(), ((Number) detail.get("revisionNumber")).longValue());
@@ -194,7 +196,7 @@ class RevisionTrialTest {
             assertEquals(true, platform.publish(app, id).get("ok"));
             String revision = (String) platform.getEndpoint(app, id).get("publishedRevisionId");
             byte[] catalog = Files.readAllBytes(dir.resolve("contract-catalog.json"));
-            byte[] calls = bytes(dir.resolve("open-calls.json"));
+            byte[] calls = bytes(dir.resolve("open-calls.jsonl"));
 
             RuleException array = assertThrows(RuleException.class, () -> platform.testRevision(app, id, revision, json.readTree("[1]")));
             assertEquals(400, array.status);
@@ -224,7 +226,7 @@ class RevisionTrialTest {
             assertEquals("请求头的值必须是字符串", header.getMessage());
             assertEquals(0, harness.commits.get());
             assertArrayEquals(catalog, Files.readAllBytes(dir.resolve("contract-catalog.json")));
-            assertArrayEquals(calls, bytes(dir.resolve("open-calls.json")));
+            assertArrayEquals(calls, bytes(dir.resolve("open-calls.jsonl")));
 
             ContractServer server = new ContractServer(platform);
             int port = server.start(0);
@@ -281,7 +283,7 @@ class RevisionTrialTest {
             assertEquals("untested", afterEdit.path("testStatus").asString());
             assertNotEquals(revision, afterEdit.path("revisionId").asString());
             byte[] catalog = Files.readAllBytes(dir.resolve("contract-catalog.json"));
-            byte[] calls = bytes(dir.resolve("open-calls.json"));
+            byte[] calls = bytes(dir.resolve("open-calls.jsonl"));
             int commits = harness.commits.get();
             int historicalSql = harness.sqls.size();
             Map<String, Object> historical = platform.testRevision(app, id, revision, json.valueToTree(Map.of(
@@ -293,7 +295,7 @@ class RevisionTrialTest {
             assertEquals(afterEdit, json.valueToTree(platform.getEndpoint(app, id)));
             assertEquals(commits, harness.commits.get());
             assertArrayEquals(catalog, Files.readAllBytes(dir.resolve("contract-catalog.json")));
-            assertArrayEquals(calls, bytes(dir.resolve("open-calls.json")));
+            assertArrayEquals(calls, bytes(dir.resolve("open-calls.jsonl")));
 
             ObjectNode getter = endpoint(datasourceId, "查询", "/lookup", "GET", "SELECT :q AS q");
             getter.set("params", json.valueToTree(List.of(Map.of("sourceKey", "q", "name", "q", "type", "string", "required", true))));
@@ -392,11 +394,12 @@ class RevisionTrialTest {
             String revision = (String) platform.getEndpoint(app, id).get("publishedRevisionId");
             harness.rollbackOk.set(false);
             Map<String, Object> workbench = platform.testEndpoint(app, id, json.createObjectNode());
-            assertEquals("passed", workbench.get("outcome"));
-            assertEquals(true, workbench.get("rolledBack"));
+            assertEquals("unknown", workbench.get("outcome"));
+            assertEquals(false, workbench.get("rolledBack"));
+            assertEquals("unknown", workbench.get("transactionStatus"));
             JsonNode proof = json.valueToTree(platform.getEndpoint(app, id));
             byte[] catalog = Files.readAllBytes(dir.resolve("contract-catalog.json"));
-            byte[] calls = bytes(dir.resolve("open-calls.json"));
+            byte[] calls = bytes(dir.resolve("open-calls.jsonl"));
             int commits = harness.commits.get();
             Map<String, Object> honest = platform.testRevision(app, id, revision, json.createObjectNode());
             assertEquals("unknown", honest.get("outcome"));
@@ -409,7 +412,7 @@ class RevisionTrialTest {
             assertEquals(proof, json.valueToTree(platform.getEndpoint(app, id)));
             assertEquals(commits, harness.commits.get());
             assertArrayEquals(catalog, Files.readAllBytes(dir.resolve("contract-catalog.json")));
-            assertArrayEquals(calls, bytes(dir.resolve("open-calls.json")));
+            assertArrayEquals(calls, bytes(dir.resolve("open-calls.jsonl")));
 
             harness.rollbackOk.set(true);
             String writeId = publish(platform, datasourceId, app, "写入", "/write", "POST", "INSERT INTO trial_rows(n) VALUES (7)", 200);
@@ -591,7 +594,7 @@ class RevisionTrialTest {
             assertEquals(7, json.readTree(official.body()).path("rows").get(0).path("n").asInt());
             assertEquals(1, rows(pg));
             assertEquals(1, calls(data));
-            JsonNode logged = json.readTree(Files.readString(data.resolve("open-calls.json"))).get(0);
+            JsonNode logged = json.valueToTree(storedCalls(data)).get(0);
             assertEquals(false, logged.path("test").asBoolean());
             assertEquals("published", logged.path("source").asString());
             assertEquals(revision, logged.path("revisionId").asString());
@@ -645,7 +648,7 @@ class RevisionTrialTest {
             assertEquals(400, denied.statusCode(), denied.body());
             assertEquals("method", json.readTree(denied.body()).path("field").asString());
 
-            byte[] callBytes = Files.readAllBytes(data.resolve("open-calls.json"));
+            byte[] callBytes = Files.readAllBytes(data.resolve("open-calls.jsonl"));
             bootPlatform = Platform.openPostgres(data, url, "lingye", "fixture-password");
             SpringApplication application = new SpringApplication(LingyeApplication.class);
             Platform replacement = bootPlatform;
@@ -684,7 +687,7 @@ class RevisionTrialTest {
             assertEquals(revisionsAfterDetach, count(pg, "SELECT count(*) FROM ly_endpoint_revision"));
             assertEquals(draftsAfterDetach, count(pg, "SELECT count(*) FROM ly_endpoint_draft_state"));
             assertEquals(runsAfterDetach, count(pg, "SELECT count(*) FROM ly_test_run"));
-            assertArrayEquals(callBytes, Files.readAllBytes(data.resolve("open-calls.json")));
+            assertArrayEquals(callBytes, Files.readAllBytes(data.resolve("open-calls.jsonl")));
             assertEquals("untested", platform.getEndpoint(app, id).get("testStatus"));
         } finally {
             if (boot != null) boot.close();
@@ -830,9 +833,15 @@ class RevisionTrialTest {
     }
 
     private int calls(Path data) throws Exception {
-        Path file = data.resolve("open-calls.json");
-        if (!Files.exists(file)) return 0;
-        return json.readTree(Files.readString(file)).size();
+        return storedCalls(data).size();
+    }
+
+    private List<Map<String, Object>> storedCalls(Path data) throws Exception {
+        if (!Files.exists(data.resolve("open-calls.jsonl"))) return List.of();
+        try (var store = new DurableCallLogStore(data, 100_000, Duration.ZERO)) {
+            assertEquals(true, store.status().get("durable"));
+            return store.snapshot();
+        }
     }
 
     private final class Harness implements AutoCloseable {

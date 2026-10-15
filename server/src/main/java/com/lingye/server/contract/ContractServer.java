@@ -2,6 +2,8 @@ package com.lingye.server.contract;
 
 import com.lingye.server.RuleException;
 import com.lingye.server.support.RequestIds;
+import com.lingye.server.http.RequestAdmission;
+import com.lingye.server.http.HttpTransport;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -15,21 +17,29 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** 只暴露 tasks/03-fin.md 里的路径。 */
-public final class ContractServer {
+public final class ContractServer implements AutoCloseable {
     private final Platform platform;
     private final ObjectMapper mapper = new ObjectMapper();
     private HttpServer server;
     private final com.lingye.server.metadata.MetadataService metadata;
-    // Only editor metadata requests use these workers; the existing invocation handler stays available.
-    private final java.util.concurrent.ThreadPoolExecutor metadataRequests = new java.util.concurrent.ThreadPoolExecutor(
-            0, 4, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>(), task -> {
-                Thread worker = new Thread(task, "table-metadata-http"); worker.setDaemon(true); return worker;
-            }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+    private final RequestAdmission admission;
+    private final java.util.concurrent.ExecutorService requests;
+    private final java.util.concurrent.atomic.AtomicBoolean stopped = new java.util.concurrent.atomic.AtomicBoolean();
 
-    public ContractServer(Platform platform) { this.platform = platform; this.metadata = new com.lingye.server.metadata.MetadataService(platform); }
+    public ContractServer(Platform platform) { this(platform, RequestAdmission.Limits.configured()); }
+
+    public ContractServer(Platform platform, RequestAdmission.Limits limits) {
+        this.platform = platform;
+        this.metadata = new com.lingye.server.metadata.MetadataService(platform);
+        this.admission = new RequestAdmission(limits);
+        this.requests = HttpTransport.executor(limits);
+    }
 
     public int start(int port) throws IOException {
+        if (stopped.get()) throw new IllegalStateException("Server already stopped");
+        HttpTransport.configureJdk();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        server.setExecutor(requests);
         server.createContext("/", this::handle);
         server.start();
         int bound = server.getAddress().getPort();
@@ -37,21 +47,29 @@ public final class ContractServer {
         return bound;
     }
 
-    public void stop() { if (server != null) server.stop(0); metadataRequests.shutdownNow(); metadata.close(); platform.close(); }
+    public void stop() {
+        if (!stopped.compareAndSet(false, true)) return;
+        admission.stopAccepting();
+        admission.awaitDrained(admission.limits().drainTimeout());
+        if (server != null) server.stop(0);
+        requests.shutdownNow();
+        try { requests.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+        try { metadata.close(); } finally { platform.close(); }
+    }
+
+    @Override public void close() { stop(); }
 
     private void handle(HttpExchange exchange) throws IOException {
-        String path = exchange.getRequestURI().getRawPath();
-        if ("/api/sql/tables".equals(path) || path != null && path.matches("/api/datasources/[^/]+/(tables|table-structure)")) {
-            try {
-                metadataRequests.execute(() -> {
-                    try { handleRequest(exchange); } catch (IOException error) { exchange.close(); }
-                });
-            } catch (java.util.concurrent.RejectedExecutionException error) {
-                write(exchange, 429, Map.of("code", "METADATA_BUSY", "message", "数据表正在加载，请稍后重试"), resolveRequestId(exchange), true);
+        RequestAdmission.Lane lane = RequestAdmission.lane(exchange.getRequestMethod(), exchange.getRequestURI().getRawPath());
+        try (RequestAdmission.Permit permit = admission.tryAcquire(lane)) {
+            if (permit == null) {
+                exchange.getResponseHeaders().set("Connection", "close");
+                write(exchange, 429, lane.busyBody(), resolveRequestId(exchange), true);
+                return;
             }
-            return;
-        }
-        handleRequest(exchange);
+            handleRequest(exchange);
+        } finally { exchange.close(); }
     }
 
     private void handleRequest(HttpExchange exchange) throws IOException {
@@ -60,9 +78,8 @@ public final class ContractServer {
         if (path == null || path.isBlank()) path = exchange.getRequestURI().getPath();
         String query = exchange.getRequestURI().getRawQuery();
         String requestId = resolveRequestId(exchange);
-        exchange.setAttribute("lingye.requestId",requestId);
         try {
-            if (!management(path) && ("GET".equals(method) || "POST".equals(method))) {
+            if (!RequestAdmission.management(path) && ("GET".equals(method) || "POST".equals(method))) {
                 Map<String, Object> headers = new LinkedHashMap<>();
                 exchange.getRequestHeaders().forEach((k, v) -> headers.put(k.toLowerCase(java.util.Locale.ROOT), v.isEmpty() ? "" : v.getFirst()));
                 Platform.InvocationResponse response = platform.openHttp(method, path, read(exchange, false), query, headers, clientAddress(exchange), requestId);
@@ -71,11 +88,11 @@ public final class ContractServer {
                 return;
             }
             if ("DELETE".equals(method) && (path.matches("/api/apps/[^/]+") || path.matches("/api/apps/[^/]+/endpoints/[^/]+"))) {
-                route(method, path, query, "", exchange);
+                route(method, path, query, "", requestId);
                 writeEmpty(exchange, requestId);
                 return;
             }
-            Object body = route(method, path, query, read(exchange), exchange);
+            Object body = route(method, path, query, read(exchange), requestId);
             int status = body instanceof Map<?, ?> map && Boolean.FALSE.equals(map.get("deleted")) ? 409 : 200;
             boolean callLogs = "GET".equals(method) && "/api/admin/call-logs".equals(path);
             write(exchange, status, body == null ? Map.of() : body, requestId, !callLogs);
@@ -97,13 +114,7 @@ public final class ContractServer {
         }
     }
 
-    private static boolean management(String path) {
-        return "/api/sql/analyze".equals(path) || "/api/sql/tables".equals(path) || "/api/apps".equals(path) || "/api/datasources".equals(path)
-                || path.startsWith("/api/apps/") || path.startsWith("/api/datasources/")
-                || "/api/admin/call-logs".equals(path);
-    }
-
-    private Object route(String method, String path, String query, String raw, HttpExchange exchange) {
+    private Object route(String method, String path, String query, String raw, String requestId) {
         JsonNode body = raw == null || raw.isBlank() ? mapper.createObjectNode() : readJson(raw);
         if ("POST".equals(method) && "/api/sql/tables".equals(path)) {
             if (!body.path("sql").isString()) throw RuleException.bad("sql 必须是字符串", "sql");
@@ -136,7 +147,7 @@ public final class ContractServer {
         if("POST".equals(method)&&path.matches("/api/apps/[^/]+/sql-assets/[^/]+/test"))return platform.testSqlAsset(seg(path,3),seg(path,5),body);
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints")) return platform.listEndpoints(seg(path, 3));
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints")) return platform.createEndpoint(seg(path, 3), body);
-        if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/test")) return platform.testEndpoint(seg(path, 3), seg(path, 5), body,(String)exchange.getAttribute("lingye.requestId"));
+        if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/test")) return platform.testEndpoint(seg(path, 3), seg(path, 5), body,requestId);
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/publish")) return platform.publish(seg(path, 3), seg(path, 5), body);
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/offline")) return platform.offline(seg(path, 3), seg(path, 5));
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/rollback")) return platform.rollback(seg(path, 3), seg(path, 5), body);
@@ -145,7 +156,7 @@ public final class ContractServer {
             return platform.listCalls(seg(path, 3), seg(path, 5), queryInt(query, "limit", 50), queryInt(query, "offset", 0));
         }
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/revisions/[^/]+")) return platform.getRevision(seg(path, 3), seg(path, 5), seg(path, 7));
-        if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/revisions/[^/]+/test")) return platform.testRevision(seg(path, 3), seg(path, 5), seg(path, 7), body, (String) exchange.getAttribute("lingye.requestId"));
+        if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/revisions/[^/]+/test")) return platform.testRevision(seg(path, 3), seg(path, 5), seg(path, 7), body, requestId);
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/revisions")) return platform.listRevisions(seg(path, 3), seg(path, 5));
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+")) return platform.getEndpoint(seg(path, 3), seg(path, 5));
         if ("PUT".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+")) return platform.updateEndpoint(seg(path, 3), seg(path, 5), body);

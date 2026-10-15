@@ -1,0 +1,66 @@
+package com.lingye.server.bootstrap.web;
+
+import com.lingye.server.http.RequestAdmission;
+import com.lingye.server.support.RequestIds;
+import jakarta.annotation.PreDestroy;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.time.Duration;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+import tools.jackson.databind.ObjectMapper;
+
+/** Reject overload before MVC binding, custom-route lookup, body reads or any database operation. */
+@Component
+@Order(Ordered.HIGHEST_PRECEDENCE + 1)
+public final class RequestAdmissionFilter extends OncePerRequestFilter {
+    private final RequestAdmission admission;
+    private final ObjectMapper json = new ObjectMapper();
+
+    public RequestAdmissionFilter(Environment environment) {
+        RequestAdmission.Limits defaults = RequestAdmission.Limits.configured();
+        admission = new RequestAdmission(new RequestAdmission.Limits(
+                environment.getProperty("lingye.http.management-limit", Integer.class, defaults.management()),
+                environment.getProperty("lingye.http.execution-limit", Integer.class, defaults.execution()),
+                environment.getProperty("lingye.http.published-limit", Integer.class, defaults.published()),
+                environment.getProperty("lingye.http.metadata-limit", Integer.class, defaults.metadata()),
+                Duration.ofMillis(environment.getProperty("lingye.http.drain-timeout-ms", Long.class, defaults.drainTimeout().toMillis()))));
+    }
+
+    @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
+        // Servlet mapping uses a decoded/normalized path; raw %74est must not evade the test budget.
+        // The actual invocation handlers still receive the unchanged raw URI for their route contract.
+        String path = request.getServletPath();
+        if (path == null || path.isBlank()) path = request.getRequestURI();
+        RequestAdmission.Lane lane = RequestAdmission.lane(request.getMethod(), path);
+        try (RequestAdmission.Permit permit = admission.tryAcquire(lane)) {
+            if (permit == null) {
+                String requestId = RequestIdFilter.current(request);
+                if (requestId == null) requestId = RequestIds.resolve(request.getHeader(RequestIds.HEADER));
+                response.setStatus(429);
+                response.setHeader("Connection", "close");
+                response.setContentType("application/json; charset=utf-8");
+                response.setHeader(RequestIds.HEADER, requestId);
+                response.getOutputStream().write(json.writeValueAsBytes(RequestIds.attach(lane.busyBody(), requestId)));
+                return;
+            }
+            chain.doFilter(request, response);
+        }
+    }
+
+    @EventListener public void stopAccepting(ContextClosedEvent event) { admission.stopAccepting(); }
+
+    @PreDestroy public void drain() {
+        admission.stopAccepting();
+        admission.awaitDrained(admission.limits().drainTimeout());
+    }
+}

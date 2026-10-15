@@ -22,9 +22,16 @@ public final class JdbcSqlSession implements SqlSession {
     private final String schema;
     private boolean finished;
     private boolean structured;
+    private long deadlineNanos;
+    private boolean deadlineSet;
+    // Allow the server's cancellation response to arrive before closing the socket.
+    private static final int NETWORK_GRACE_MS = 1000;
+    private static final int ROLLBACK_TIMEOUT_MS = 2000;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Override public void setResponseEncoding(String encoding) { structured = "structured".equals(encoding); }
+
+    @Override public void setDeadlineNanos(long deadlineNanos) { this.deadlineNanos = deadlineNanos; deadlineSet = true; }
 
     public JdbcSqlSession(Connection connection, String schema) {
         this.connection = connection;
@@ -33,14 +40,17 @@ public final class JdbcSqlSession implements SqlSession {
 
     @Override
     public void begin(int timeoutSeconds) {
+        if (!deadlineSet) setDeadlineNanos(ExecutionDeadline.afterSeconds(timeoutSeconds));
         try {
+            boundNetworkWait();
             connection.setAutoCommit(false);
+            configureOperation();
             try (Statement statement = connection.createStatement()) {
+                statement.setQueryTimeout(ExecutionDeadline.remainingSeconds(deadlineNanos));
                 if (schema != null && !schema.isBlank()) {
                     if (!schema.matches("[A-Za-z_][A-Za-z0-9_]*")) throw RuleException.bad("Schema 不合法");
                     statement.execute("SET LOCAL search_path TO \"" + schema + "\"");
                 }
-                statement.execute("SET LOCAL statement_timeout = '" + (timeoutSeconds * 1000L) + "ms'");
             }
         } catch (RuleException e) {
             throw e;
@@ -53,10 +63,12 @@ public final class JdbcSqlSession implements SqlSession {
     public QueryResult execute(String sql, List<Object> params, int timeoutSeconds, int maxRows) {
         List<java.sql.Array> boundArrays = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setQueryTimeout(timeoutSeconds);
             statement.setMaxRows(maxRows + 1);
             for (int i = 0; i < params.size(); i++) bind(statement, i + 1, params.get(i), boundArrays);
+            configureOperation();
+            statement.setQueryTimeout(ExecutionDeadline.remainingSeconds(deadlineNanos));
             boolean hasResult = statement.execute();
+            ExecutionDeadline.remainingMillis(deadlineNanos);
             List<String> columns = List.of();
             List<List<Object>> rows = List.of();
             List<ColumnMetadata> metadata = new ArrayList<>();
@@ -75,6 +87,7 @@ public final class JdbcSqlSession implements SqlSession {
                     }
                     List<List<Object>> body = new ArrayList<>();
                     while (rs.next() && body.size() <= maxRows) {
+                        ExecutionDeadline.remainingMillis(deadlineNanos);
                         List<Object> row = new ArrayList<>();
                         for (int c = 1; c <= count; c++) row.add(cell(rs.getObject(c)));
                         body.add(Collections.unmodifiableList(new ArrayList<>(row)));
@@ -104,6 +117,16 @@ public final class JdbcSqlSession implements SqlSession {
     @Override
     public void commit() {
         try {
+            configureOperation();
+        } catch (SQLException e) {
+            // No COMMIT was sent; the transaction can still be rolled back.
+            throw map(e, false);
+        }
+        ExecutionDeadline.remainingMillis(deadlineNanos);
+        try {
+            // COMMIT can run deferred triggers. Waiting beyond this point is ambiguous, so
+            // bound the socket to the remaining budget without statement-cancellation grace.
+            connection.setNetworkTimeout(Runnable::run, ExecutionDeadline.remainingMillis(deadlineNanos));
             connection.commit();
             finished = true;
         } catch (SQLException e) {
@@ -115,6 +138,7 @@ public final class JdbcSqlSession implements SqlSession {
     public boolean rollback() {
         if (finished) return true;
         try {
+            connection.setNetworkTimeout(Runnable::run, ROLLBACK_TIMEOUT_MS);
             connection.rollback();
             finished = true;
             return true;
@@ -130,6 +154,21 @@ public final class JdbcSqlSession implements SqlSession {
         } catch (SQLException ignored) {
             // 不再打开第二条连接重试
         }
+    }
+
+    private void boundNetworkWait() throws SQLException {
+        int remaining = ExecutionDeadline.remainingMillis(deadlineNanos);
+        connection.setNetworkTimeout(Runnable::run, (int) Math.min(Integer.MAX_VALUE, (long) remaining + NETWORK_GRACE_MS));
+    }
+
+    private void configureOperation() throws SQLException {
+        boundNetworkWait();
+        int remaining = ExecutionDeadline.remainingMillis(deadlineNanos);
+        try (Statement settings = connection.createStatement()) {
+            settings.setQueryTimeout(ExecutionDeadline.remainingSeconds(deadlineNanos));
+            settings.execute("SET LOCAL statement_timeout = '" + remaining + "ms'; SET LOCAL lock_timeout = '" + remaining + "ms'");
+        }
+        ExecutionDeadline.remainingMillis(deadlineNanos);
     }
 
     private static void bind(PreparedStatement statement, int index, Object value, List<java.sql.Array> boundArrays) throws SQLException {

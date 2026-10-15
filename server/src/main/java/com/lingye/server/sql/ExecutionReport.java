@@ -12,7 +12,16 @@ public record ExecutionReport(
         Integer failedStep,
         int attempts,
         boolean retried,
-        List<Step> steps) {
+        List<Step> steps, boolean transactionStarted) {
+
+    public ExecutionReport(boolean ok, boolean committed, boolean rolledBack, String outcome, String error,
+                           String limit, Integer failedStep, int attempts, boolean retried, List<Step> steps) {
+        this(ok, committed, rolledBack, outcome, error, limit, failedStep, attempts, retried, steps, true);
+    }
+
+    public static ExecutionReport timedOutBeforeBegin(int attempts) {
+        return new ExecutionReport(false, false, false, "失败", "超过总执行超时，尚未开始事务", "超时", 0, attempts, false, List.of(), false);
+    }
 
     public record Step(int index, boolean ok, String error, Integer affected, List<String> columns, List<List<Object>> rows,
                        boolean hasResultSet, List<SqlSession.ColumnMetadata> metadata) {

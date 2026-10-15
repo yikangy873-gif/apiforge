@@ -16,7 +16,15 @@ public final class Main {
         Path dir = DataDirectory.requireFromEnv();
         int port = Integer.parseInt(System.getenv().getOrDefault("LINGYE_PORT", "18080"));
         ContractServer server = new ContractServer(Platform.open(dir));
-        int bound = server.start(port);
+        Thread shutdown = new Thread(server::stop, "lingye-main-shutdown");
+        Runtime.getRuntime().addShutdownHook(shutdown);
+        int bound;
+        try { bound = server.start(port); }
+        catch (Exception error) {
+            server.stop();
+            Runtime.getRuntime().removeShutdownHook(shutdown);
+            throw error;
+        }
         System.out.println("lingye-server (legacy Main) http://127.0.0.1:" + bound);
         System.out.println("LINGYE_DATA=" + dir.toAbsolutePath().normalize());
     }

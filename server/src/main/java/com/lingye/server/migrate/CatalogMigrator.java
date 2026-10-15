@@ -90,8 +90,8 @@ public final class CatalogMigrator {
                 ep.set("publishedSnapshot", snap);
             }
         }
-        var repository = new com.lingye.server.store.PostgresCatalogRepository(url, user, password);
-        try (var transaction = repository.begin()) {
+        try (var repository = new com.lingye.server.store.PostgresCatalogRepository(url, user, password);
+             var transaction = repository.begin()) {
             ObjectNode existing = transaction.read();
             boolean empty = existing.path("apps").isEmpty() && existing.path("sources").isEmpty() && existing.path("endpoints").isEmpty() && existing.path("sqlAssets").isEmpty();
             if (!empty && !canonical(existing).equals(canonical(normalized))) throw new IllegalStateException("目标元库非空且内容不一致；拒绝覆盖，请选择空的隔离目标库");

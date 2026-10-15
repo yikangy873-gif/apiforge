@@ -8,8 +8,16 @@ import java.sql.Statement;
 public final class PgConnectionTester implements ConnectionTester {
     @Override
     public Probe test(Request request) {
-        try (Connection connection = PgConnections.open(request.host(), request.port(), request.database(), request.username(), request.password(), request.options())) {
+        var options = new java.util.HashMap<String, String>();
+        if (request.options() != null) options.putAll(request.options());
+        options.put("connectTimeout", "3");
+        options.put("loginTimeout", "3");
+        options.put("socketTimeout", "4");
+        options.put("cancelSignalTimeout", "1");
+        try (Connection connection = PgConnections.open(request.host(), request.port(), request.database(), request.username(), request.password(), options)) {
+            connection.setNetworkTimeout(Runnable::run, 4000);
             try (Statement statement = connection.createStatement()) {
+                statement.setQueryTimeout(3);
                 statement.execute("SELECT 1");
             }
             var meta = connection.getMetaData();

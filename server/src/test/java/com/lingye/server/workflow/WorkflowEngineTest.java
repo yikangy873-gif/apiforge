@@ -107,6 +107,15 @@ class WorkflowEngineTest {
         Session session=new Session();var result=run(plan,session,true);
         assertFalse(result.ok());assertTrue(result.rolledBack());assertEquals(0,session.commits);assertEquals(0,session.values.size());
     }
+    @Test void readOnlyFailureDoesNotClaimRollbackWhenRollbackFails() {
+        var plan=prepare("[{\"name\":\"read\",\"sql\":\"SELECT 1 AS id\"}]","{}");
+        Session session=new Session() {
+            @Override public QueryResult execute(String sql,List<Object> values,int timeout,int max) { throw new com.lingye.server.sql.SqlFault(com.lingye.server.sql.SqlFault.Kind.DISCONNECT,"连接中断"); }
+            @Override public boolean rollback() { rollbacks++; return false; }
+        };
+        var result=run(plan,session,false);
+        assertFalse(result.ok());assertFalse(result.rolledBack());assertEquals("unknown",result.transactionStatus());
+    }
     static class Session implements SqlSession {
         int begins,commits,rollbacks,closes,affected=1,rowCount=1;
         List<List<Object>> values=new ArrayList<>();

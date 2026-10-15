@@ -8,23 +8,75 @@ import tools.jackson.databind.node.ObjectNode;
 import java.sql.*;
 import java.util.*;
 import java.nio.charset.StandardCharsets;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 
 /** PostgreSQL catalog; transaction-scoped advisory lock serializes read/validate/write across processes. */
 public final class PostgresCatalogRepository implements CatalogRepository {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final java.util.concurrent.Semaphore METADATA_SOURCE_READS = new java.util.concurrent.Semaphore(2);
-    private final String url, user, password;
+    private final HikariDataSource readers, writers;
+    private int owners;
+    private boolean closeRequested;
+    private boolean poolsClosed;
     public PostgresCatalogRepository(String url, String user, String password) {
-        this.url=url; this.user=user; this.password=password;
         Flyway.configure().dataSource(url,user,password).locations("classpath:db/migration").load().migrate();
+        readers = pool(url, user, password, "read", 8);
+        try { writers = pool(url, user, password, "write", 2); }
+        catch (RuntimeException error) { readers.close(); throw error; }
     }
-    public Session begin() {
-        try { return new Transaction(DriverManager.getConnection(url,user,password)); }
-        catch(SQLException e) { throw new IllegalStateException("元库连接失败", e); }
+    private static HikariDataSource pool(String url, String user, String password, String role, int size) {
+        HikariConfig config = new HikariConfig();
+        config.setPoolName("lingye-catalog-" + role + "-" + UUID.randomUUID());
+        // pgjdbc URL options override connection properties; clamp the parsed URL first.
+        var bounded = new org.postgresql.ds.PGSimpleDataSource();
+        bounded.setUrl(url); bounded.setConnectTimeout(3); bounded.setLoginTimeout(3);
+        bounded.setSocketTimeout(5); bounded.setCancelSignalTimeout(1);
+        config.setJdbcUrl(bounded.getURL()); config.setUsername(user); config.setPassword(password);
+        config.setMaximumPoolSize(size); config.setMinimumIdle(0);
+        config.setConnectionTimeout(2000); config.setValidationTimeout(1000);
+        config.setInitializationFailTimeout(-1);
+        config.addDataSourceProperty("connectTimeout", "3");
+        config.addDataSourceProperty("socketTimeout", "5");
+        config.addDataSourceProperty("cancelSignalTimeout", "1");
+        config.addDataSourceProperty("ApplicationName", "lingye-catalog-" + role);
+        return new HikariDataSource(config);
     }
-
+    public Session begin() { return transaction(false); }
+    public Session beginRead() { return transaction(true); }
+    private Session transaction(boolean readOnly) {
+        requireOpen();
+        Connection connection = null;
+        try {
+            connection = (readOnly ? readers : writers).getConnection();
+            return new Transaction(connection, readOnly);
+        } catch (SQLException e) {
+            if (connection != null) try { connection.close(); } catch (SQLException ignored) {}
+            throw new IllegalStateException("元库连接或锁等待超时", e);
+        }
+    }
+    /** Retention and the last-owner transition must be atomic with respect to one another. */
+    public synchronized void retain() {
+        if (closeRequested) throw new IllegalStateException("元库仓库已关闭");
+        owners++;
+    }
+    public synchronized void release() {
+        if (owners <= 0) throw new IllegalStateException("元库仓库没有可释放的持有者");
+        if (--owners == 0) close();
+    }
+    /** Explicit close rejects future owners; existing owners keep their pools until their last release. */
+    public synchronized void close() {
+        closeRequested = true;
+        if (owners > 0 || poolsClosed) return;
+        poolsClosed = true;
+        try { readers.close(); } finally { writers.close(); }
+    }
+    private synchronized void requireOpen() {
+        if (poolsClosed) throw new IllegalStateException("元库仓库已关闭");
+    }
     /** One MVCC snapshot of the active revision, without hydrating or locking the whole catalog. */
     @Override public ObjectNode readSource(String id) {
+        requireOpen();
         UUID sourceId;
         try { sourceId = UUID.fromString(id); }
         catch (IllegalArgumentException | NullPointerException error) { throw RuleException.notFound("数据源不存在"); }
@@ -58,9 +110,9 @@ public final class PostgresCatalogRepository implements CatalogRepository {
     private Connection metadataSourceConnection() throws SQLException {
         // Parse URL settings first, then override deadlines: URL query parameters otherwise win over Properties.
         var source = new org.postgresql.ds.PGSimpleDataSource();
-        source.setUrl(url);
-        source.setUser(user);
-        source.setPassword(password);
+        source.setUrl(readers.getJdbcUrl());
+        source.setUser(readers.getUsername());
+        source.setPassword(readers.getPassword());
         source.setConnectTimeout(3);
         source.setLoginTimeout(3);
         source.setSocketTimeout(4);
@@ -97,9 +149,17 @@ public final class PostgresCatalogRepository implements CatalogRepository {
     private static final class Transaction implements Session {
         private final Connection c;
         private boolean committed;
-        Transaction(Connection c) throws SQLException {
-            this.c=c; c.setAutoCommit(false);
-            try(var s=c.createStatement()){ s.execute("SELECT pg_advisory_xact_lock(721906124111)"); }
+        Transaction(Connection c, boolean readOnly) throws SQLException {
+            this.c=c;
+            c.setReadOnly(readOnly);
+            c.setTransactionIsolation(readOnly ? Connection.TRANSACTION_REPEATABLE_READ : Connection.TRANSACTION_READ_COMMITTED);
+            c.setAutoCommit(false);
+            try(var s=c.createStatement()) {
+                s.execute("SET LOCAL statement_timeout = '5s'");
+                s.execute("SET LOCAL lock_timeout = '1s'");
+                s.execute("SET LOCAL idle_in_transaction_session_timeout = '10s'");
+                if (!readOnly) s.execute("SELECT pg_advisory_xact_lock(721906124111)");
+            }
         }
         public ObjectNode read() {
             try {
@@ -113,6 +173,94 @@ public final class PostgresCatalogRepository implements CatalogRepository {
                 hydrateRelations(root);
                 return root;
             } catch(Exception e){throw failure(e);}
+        }
+        /** Published calls never hydrate unrelated drafts, revision histories or SQL assets. */
+        public ObjectNode readInvocation(String method, String path) {
+            ObjectNode root = JSON.createObjectNode().put("schemaVersion", 2);
+            var apps = root.putArray("apps");
+            var endpoints = root.putArray("endpoints");
+            var sources = root.putArray("sources");
+            Set<String> appIds = new HashSet<>(), sourceIds = new HashSet<>();
+            try (var query = c.prepareStatement("""
+                    SELECT to_jsonb(a)::text,e.id,e.name,e.created_at,e.row_version,
+                           ar.snapshot_json::text,to_jsonb(r)::text,ar.method,ar.path_normalized,ar.request_path
+                      FROM ly_active_route ar
+                      JOIN ly_endpoint e ON e.id=ar.endpoint_id
+                      JOIN ly_app a ON a.id=e.app_id
+                      JOIN ly_endpoint_revision r ON r.id=ar.revision_id
+                     WHERE ar.request_path=? ORDER BY ar.method,e.id
+                    """)) {
+                query.setString(1, path);
+                try (var rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        ObjectNode app = invocationApp(JSON.readTree(rows.getString(1)));
+                        if (appIds.add(app.path("id").asString())) apps.add(app);
+                        ObjectNode snapshot = (ObjectNode) JSON.readTree(rows.getString(6));
+                        JsonNode revision = JSON.readTree(rows.getString(7));
+                        overlayRevision(snapshot, revision);
+                        snapshot.put("method", rows.getString(8)).put("path", rows.getString(9));
+                        if (!snapshot.has("revisionNumber") && revision.path("runtime_json").has("revisionNumber"))
+                            snapshot.set("revisionNumber", revision.path("runtime_json").get("revisionNumber"));
+                        if (!requestPath(app.path("code").asString(), snapshot).equals(rows.getString(10)))
+                            throw new IllegalStateException("生效路由路径不一致：endpoint=" + rows.getString(2));
+                        ObjectNode endpoint = snapshot.deepCopy();
+                        endpoint.put("id", rows.getString(2)).put("appId", app.path("id").asString())
+                                .put("name", rows.getString(3)).put("createdAt", rows.getString(4))
+                                .put("rowVersion", rows.getLong(5)).put("published", true);
+                        endpoint.set("publishedSnapshot", snapshot);
+                        endpoint.set("publishedStamp", snapshot.get("stamp"));
+                        endpoint.set("publishedRevisionId", snapshot.get("revisionId"));
+                        if (snapshot.has("revisionNumber")) endpoint.set("publishedRevisionNumber", snapshot.get("revisionNumber"));
+                        endpoint.remove("revisionHistory");
+                        endpoints.add(endpoint);
+                        String sourceId = snapshot.path("datasourceId").asString("");
+                        if (!sourceId.isBlank() && !snapshot.path("frozenSource").isObject() && sourceIds.add(sourceId)) {
+                            JsonNode source = invocationSource(UUID.fromString(sourceId));
+                            if (source != null) sources.add(source);
+                        }
+                    }
+                }
+                if (endpoints.isEmpty()) {
+                    // Preserve the existing unpublished-route response without scanning the whole catalog.
+                    try (var drafts = c.prepareStatement("""
+                            SELECT to_jsonb(a)::text,e.id,e.name,e.created_at,d.runtime_json::text
+                              FROM ly_endpoint_draft_state d JOIN ly_endpoint e ON e.id=d.endpoint_id
+                              JOIN ly_app a ON a.id=e.app_id
+                             WHERE (CASE WHEN d.path_mode='custom' THEN d.path ELSE '/api/open/'||a.code||d.path END)=?
+                               AND NOT EXISTS (SELECT 1 FROM ly_active_route ar WHERE ar.endpoint_id=e.id)
+                            """)) {
+                        drafts.setString(1, path);
+                        try (var rows = drafts.executeQuery()) {
+                            while (rows.next()) {
+                                ObjectNode app = invocationApp(JSON.readTree(rows.getString(1)));
+                                if (appIds.add(app.path("id").asString())) apps.add(app);
+                                ObjectNode endpoint = (ObjectNode) JSON.readTree(rows.getString(5));
+                                endpoint.put("id", rows.getString(2)).put("appId", app.path("id").asString())
+                                        .put("name", rows.getString(3)).put("createdAt", rows.getString(4)).put("published", false);
+                                endpoint.remove("publishedSnapshot"); endpoint.remove("revisionHistory");
+                                endpoints.add(endpoint);
+                            }
+                        }
+                    }
+                }
+                return root;
+            } catch (Exception error) { throw failure(error); }
+        }
+        private static ObjectNode invocationApp(JsonNode row) {
+            return JSON.createObjectNode().put("id", row.path("id").asString()).put("name", row.path("name").asString())
+                    .put("code", row.path("code").asString()).put("createdAt", row.path("created_at").asString())
+                    .put("updatedAt", row.path("updated_at").asString());
+        }
+        private JsonNode invocationSource(UUID id) throws Exception {
+            JsonNode row = one("SELECT to_jsonb(d)::text FROM ly_datasource d WHERE id=?", id);
+            if (row == null) return null;
+            ObjectNode source = ((ObjectNode) row.path("runtime_json")).deepCopy();
+            JsonNode revision = one("SELECT to_jsonb(r)::text FROM ly_datasource_active a JOIN ly_datasource_revision r ON r.id=a.revision_id WHERE a.datasource_id=?", id);
+            if (revision == null) throw new IllegalStateException("数据源生效修订缺失");
+            for (var field : Map.of("host","host","port","port","database","database_name","schema","schema_name","username","username","options","options","configVersion","revision_no").entrySet())
+                source.set(field.getKey(), revision.get(field.getValue()));
+            if (revision.path("runtime_json").has("passwordCipher")) source.set("passwordCipher", revision.path("runtime_json").get("passwordCipher"));
+            return source;
         }
         private void readEntities(ObjectNode root,String field,String table) throws Exception {
             var items=root.putArray(field);

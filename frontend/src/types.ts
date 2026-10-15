@@ -395,6 +395,8 @@ export interface PublishResult {
 
 /** 正式调用记录（字段名以 Bay 为准；前端兼容常见别名） */
 export interface EndpointCall {
+  requestId?: string
+  durable?: boolean
   time?: string
   at?: string
   createdAt?: string
@@ -425,12 +427,15 @@ export interface EndpointCall {
 
 export interface EndpointCallsResult {
   calls: EndpointCall[]
+  persistence?: CallLogPersistence
   /** 后端不可用或未实现时的说明；有值时页面展示空状态+原因，不造假数据 */
   unavailableReason?: string
 }
 
 export interface AdminCallLog {
   id?: string
+  requestId?: string
+  durable?: boolean
   at?: string
   time?: string
   appId?: string
@@ -460,11 +465,23 @@ export interface AdminCallLog {
   source?: string
 }
 
+/** Missing or invalid legacy metadata stays unconfirmed rather than becoming a success. */
+export interface CallLogPersistence {
+  durable: boolean | null
+  failureCount: number | null
+  pendingCount: number | null
+  pendingLimit: number | null
+  droppedCount: number | null
+  lastFailureAt: string | null
+  lastFailureCode: string | null
+}
+
 export interface CallLogsResult {
   items: import('./open/call').NormalizedEndpointCall[]
   total: number
   limit: number
   offset: number
+  persistence?: CallLogPersistence
 }
 
 export interface ListCallLogsParams {
@@ -506,6 +523,7 @@ export interface RevisionDetail {
   contentType?: string
   datasourceId?: string | null
   datasourceName?: string
+  timeoutSec?: number
   jsonExample?: string
   params?: ParamRow[]
   responseEncoding?: 'legacy' | 'structured'

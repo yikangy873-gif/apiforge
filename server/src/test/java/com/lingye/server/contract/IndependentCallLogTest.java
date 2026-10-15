@@ -6,6 +6,7 @@ import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.SecretBox;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.sql.SqlSession;
+import com.lingye.server.store.DurableCallLogStore;
 import com.lingye.server.support.IsolatedPostgres;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -77,7 +78,7 @@ class IndependentCallLogTest {
             int afterMissing = stored(dir);
             Platform.InvocationResponse invalid = platform.openHttp("POST", plainPath, "{", null, Map.of(), "127.0.0.1", "invalid-json");
             int afterInvalid = stored(dir);
-            String raw = Files.readString(dir.resolve("open-calls.json"));
+            String raw = Files.readString(dir.resolve("open-calls.jsonl"));
             JsonNode calls = json.valueToTree(platform.listCalls(app, plainId, 20, 0).get("items"));
             JsonNode found = null;
             for (JsonNode row : calls) if ("success".equals(row.path("outcome").asString())) found = row;
@@ -194,7 +195,8 @@ class IndependentCallLogTest {
             Map<String, Object> again = platform.listCalls("app-old", "ep-old", 50, 0);
             assertEquals("success", ((List<Map<String, Object>>) again.get("items")).get(0).get("outcome"));
             Map<String, Object> global = platform.listCallLogs("app-old", "ep-old", "success", "1", "0");
-            assertEquals(List.of("items", "total", "limit", "offset"), new ArrayList<>(global.keySet()));
+            assertEquals(List.of("items", "total", "limit", "offset", "persistence"), new ArrayList<>(global.keySet()));
+            assertEquals(true, ((Map<?, ?>) global.get("persistence")).get("durable"));
             assertEquals(1, global.get("total"));
             assertEquals(1, global.get("limit"));
             assertEquals(0, global.get("offset"));
@@ -401,7 +403,7 @@ class IndependentCallLogTest {
                 assertEquals("published", first.path("source").asString());
                 assertEquals("/api/open/demo/query", first.path("path").asString());
                 assertEquals(false, first.path("test").asBoolean());
-                assertEquals(9, json.readTree(Files.readString(data.resolve("open-calls.json"))).size());
+                assertEquals(9, stored(data));
             }
         }
     }
@@ -430,7 +432,7 @@ class IndependentCallLogTest {
                 duringExecute.set(() -> {});
             }
             Platform.InvocationResponse lookup = platform.openHttp("GET", getPath, null, "customer=ada&accessToken=" + queryToken + "&note=keep", Map.of("authorization", headerSecret), "127.0.0.1", "wf-get");
-            String raw = Files.readString(dir.resolve("open-calls.json"));
+            String raw = Files.readString(dir.resolve("open-calls.jsonl"));
             JsonNode postRows = json.valueToTree(platform.listCallLogs(app, postId, null, "20", "0").get("items"));
             JsonNode successRow = row(postRows, "success");
             JsonNode failedRow = row(postRows, "failed");
@@ -561,9 +563,11 @@ class IndependentCallLogTest {
     }
 
     private int stored(Path dir) throws Exception {
-        Path file = dir.resolve("open-calls.json");
+        Path file = dir.resolve("open-calls.jsonl");
         if (!Files.exists(file)) return 0;
-        JsonNode node = json.readTree(Files.readString(file));
-        return node.isArray() ? node.size() : -1;
+        try (var store = new DurableCallLogStore(dir, 100_000, Duration.ZERO)) {
+            assertEquals(true, store.status().get("durable"));
+            return store.snapshot().size();
+        }
     }
 }
