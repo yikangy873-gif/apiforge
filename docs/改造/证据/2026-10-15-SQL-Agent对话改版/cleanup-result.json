@@ -1,68 +1,21 @@
 {
   "result": "passed",
-  "verifiedAt": "2026-10-15T20:02:52.737976+08:00",
-  "fixture": "runtime-20261015-195846-be2504",
-  "shutdownMethod": "verified exact owned process identities and port owners, then used fixture stop file",
+  "verifiedAt": "2026-10-15T20:57:22.326176+08:00",
+  "fixture": "runtime-20261015-204821-c8d461",
   "finalPhase": "stopped",
-  "processes": [
-    {
-      "component": "supervisor",
-      "identityVerified": true,
-      "processExited": true
-    },
-    {
-      "component": "agent",
-      "identityVerified": true,
-      "processExited": true
-    },
-    {
-      "component": "workbench",
-      "identityVerified": true,
-      "processExited": true
-    },
-    {
-      "component": "frontend",
-      "identityVerified": true,
-      "processExited": true
-    },
-    {
-      "component": "postgres",
-      "identityVerified": true,
-      "processExited": true
-    }
-  ],
-  "ports": [
-    {
-      "service": "pg",
-      "port": 64624,
-      "listenerAbsent": true
-    },
-    {
-      "service": "agent",
-      "port": 64625,
-      "listenerAbsent": true
-    },
-    {
-      "service": "model",
-      "port": 64626,
-      "listenerAbsent": true
-    },
-    {
-      "service": "workbench",
-      "port": 64627,
-      "listenerAbsent": true
-    },
-    {
-      "service": "frontend",
-      "port": 64628,
-      "listenerAbsent": true
-    }
-  ],
-  "postgresPidFileRemoved": true,
   "allOwnProcessesExited": true,
   "allFivePortsClear": true,
+  "postgresPidFileRemoved": true,
   "fixtureDirectoryAndEvidencePreserved": true,
-  "historicalIntegrationResultModified": false,
-  "browserAction": "none; no new browser was launched in this cleanup",
-  "scope": "Only this disposable conversation QA fixture was stopped. No main application services, user Chrome, or existing screen-control processes were signalled."
+  "ownAutomationBrowsersClosed": true,
+  "mainServicesAndUserBrowsersPreserved": true,
+  "screenControlStartedByThisTask": false,
+  "shutdownMethod": "verified exact process commands, cwd and port owners; fixture stop file; checked PIDs and all listeners after exit",
+  "ports": {
+    "pg": 60631,
+    "agent": 60632,
+    "model": 60633,
+    "workbench": 60634,
+    "frontend": 60635
+  }
 }

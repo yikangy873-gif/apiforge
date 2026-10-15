@@ -138,7 +138,7 @@
     "savedEndpointChanged": false
   },
   "browserValidation": "separate root-owned final follow-up; no browser run during this final HTTP revalidation",
-  "fixtureStatus": "kept alive until final local rollout smoke; cleanup recorded separately",
+  "fixtureStatus": "stopped; all owned processes and five ports verified clear; see cleanup-result.json",
   "listenerVerification": [
     {
       "name": "pg",

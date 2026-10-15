@@ -1,0 +1,28 @@
+{
+  "result": "passed",
+  "realProviderTested": false,
+  "mutations": [],
+  "pageErrors": [],
+  "health": [
+    {
+      "name": "frontend",
+      "status": 200
+    },
+    {
+      "name": "workbench",
+      "status": 200
+    },
+    {
+      "name": "publicAgent",
+      "status": 200
+    },
+    {
+      "name": "modelConsole",
+      "status": 200
+    }
+  ],
+  "adapterEnabled": true,
+  "newFrontendModuleServed": true,
+  "ownAutomationBrowserClosed": true,
+  "verifiedAt": "2026-10-15T13:00:29.316Z"
+}

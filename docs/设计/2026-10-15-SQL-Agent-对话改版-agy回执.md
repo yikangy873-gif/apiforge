@@ -1,8 +1,8 @@
 # SQL Agent 对话改版前端实施回执 (agy)
 
-**日期**：2026-10-15  
-**工作目录**：`/Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye`  
-**分支**：`codex/sql-agent-conversation`（基于基线 `8661731`）  
+**日期**：2026-10-15
+**工作目录**：`/Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye`
+**分支**：`codex/sql-agent-conversation`（基于基线 `8661731`）
 **执行角色**：前端 agy CLI（后端与浏览器验收由 Codex 处理）
 
 ---
