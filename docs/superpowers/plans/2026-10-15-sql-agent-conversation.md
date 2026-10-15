@@ -12,14 +12,24 @@
 
 ## 0. 状态、基线及阅读顺序
 
-**本文件状态：仅完成计划和设计归档，尚未开始本轮功能实现。** 记录日期：2026-10-15。
+**本文件状态：用户已授权实施，Codex 后端、实际 agy CLI 前端并行推进。** 记录日期：2026-10-15。最新基线为 `8661731`；实施工作树 `/Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye`，分支 `codex/sql-agent-conversation`。工作记录见 [本轮工作记录](../../改造/2026-10-15-SQL-Agent对话改版工作记录.md)。
 
-写计划时只读核对：
+当前后端 `d424608`、`a166423` 已提交；实际 agy 完成前端并正常交付。最终前端 460 项、公共 143 项、后端 339 项测试通过，构建及 13 组 HTTP、10 + 6 项浏览器验证通过。本机整合与清理状态以工作记录最终段落为准；真实供应商未联调。
+
+### 本轮最新设计（覆盖下文旧三栏描述）
+
+- 用户确认采用 [精简对话版设计](../../设计/2026-10-15-SQL-Agent-精简对话版设计.png)。默认不展示表结构，选完表可收起管理区；顶部保留已选表摘要和“管理数据表”，按需展开真实结构。这里仅改变界面展示，不限制后端读取真实结构。
+- 默认两栏：左侧对话、请求／返回 JSON 与追问；右侧只展示 SQL、静态校验状态及复制，不再展示参数／响应／差异页签。
+- 右侧两个独立操作：“应用到草稿”调用既有 validate 并原子回填五字段；“前往测试工作台”仅导航，不隐式应用、保存或执行。存在尚未应用的当前提案时，测试入口提示先应用，避免测试旧 SQL。已应用后允许跳转，仍由用户点击测试。
+- 保留撤销和必要诊断；参数／响应仍由后端生成并随五字段补丁应用，预览精简不意味着丢弃契约数据。
+- 生图为布局参考，实际文案、状态和内容必须由真实任务驱动；不硬编码图中的员工案例或成功状态。
+
+历史记录：以下为写计划、尚未启动实施时的只读核对，不代表当前状态：
 - 主仓库 /Users/yangyikang/lp/lingye，分支 main，HEAD 为 8b5f6ba888341ca573a31f15c2a4fe0541b2b4ce。
 - 保留工作树 /Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye，同为 8b5f6ba，detached HEAD。
 - 检查时两个工作目录基线一致；主目录在本轮文档归档之前 git status --short 无输出。新会话必须重新检查，不能把本记录当作实时状态。
 - 提交链：145a6a7 → 74cb9bc → 70e9b96 → 8b5f6ba。本轮不是恢复到 70e9b96 或重新实施一期。
-- 本轮没有修改业务源码、提交 Git、运行模型或重启服务。
+- 当时没有修改业务源码、提交 Git、运行模型或重启服务；实施后的提交与验证以工作记录为准。
 
 按顺序读：
 1. 根目录 AGENTS.md。
@@ -29,8 +39,8 @@
 5. ../../改造/2026-10-15-公共Agent一期集成验收.md（一期历史测试证据，不等于本轮通过）。
 
 设计资料：
-- [本轮设计图](../../设计/2026-10-15-SQL-Agent-对话选表设计.png)。
-- [内置 image_gen 提示词与来源](../../设计/2026-10-15-SQL-Agent-对话选表生图提示词.txt)。
+- [本轮设计图](../../设计/2026-10-15-SQL-Agent-精简对话版设计.png)。
+- [内置 image_gen 提示词与来源](../../设计/2026-10-15-SQL-Agent-精简对话版生图提示词.txt)。
 
 图中表结构、连接状态及生成结果均为示意，不能作为数据库事实。实现时保留实际工作台导航、SQL 配置区和右侧现有标签；生图中背景导航的小幅变化不纳入改版。默认先按此图实施，用户的新反馈优先。
 
@@ -44,8 +54,8 @@
 4. 中间是聊天记录与输入框。用户自然语言说明业务逻辑、关联关系，直接粘贴请求／返回 JSON；不再要求填写四块表单才能生成。
 5. 请求与返回 JSON 有可编辑的独立卡片入口，便于校验和修正；自然语言混贴时，Agent 整理后通过摘要／追问确认含义，不用正则随意拆 JSON 或猜测用途。
 6. Agent 能追问有歧义的规则，生成后还能继续说“改成模糊查询”“再加一个输出字段”等。
-7. 右侧预览 SQL、参数、请求示例、响应形态／字段、与当前配置的差异。
-8. 点击“回填到工作台”前重新校验，只原子更新当前草稿的五个字段；保留现有撤销、保存、测试和发布流程。
+7. 右侧仅展示 SQL、复制和必要校验诊断。参数、请求示例及响应配置继续生成并应用，但不在右侧展开预览。
+8. 点击“应用到草稿”前重新校验，只原子更新当前草稿的五个字段；“前往测试工作台”仅导航，测试仍由用户发起。保留撤销、保存和发布流程。
 9. 失败保留输入，支持取消／重试；源版本、表结构、草稿或选表改变时，旧结果不能回填。
 10. 元数据及模型的缓存、超时、并发、容量、归属校验继续有效；Agent 不可用时现有业务接口正常运行。
 
@@ -90,7 +100,7 @@
 
 ## 2. 界面与交互规范（agy）
 
-弹窗三栏：左侧约 25% 选表／结构，中间约 40% 对话，右侧约 35% 配置预览。宽屏同时展示；窄屏通过“数据表／对话／配置”切换，不能将所有内容挤成不可读窄列。
+弹窗默认两栏：左侧约 57% 对话，右侧约 43% SQL 预览。顶部已选表摘要提供“管理数据表”，点击时按需打开选表／结构区，完成可收起；默认不展开结构。窄屏通过分区切换或纵向排列保证内容可读。
 
 左侧：
 - 显示当前工作台数据源，不在弹窗里悄悄切换数据源。
@@ -112,10 +122,10 @@
 - 关闭弹窗停止前端轮询，沿用现有关闭不等于取消的语义；重新打开同一接口时恢复内存记录与任务状态。
 
 右侧：
-- 默认 SQL；保留入参、请求示例、出参、差异对比。
+- 仅展示 SQL、复制和必要诊断；请求／返回 JSON 在对话区编辑，右侧不重复展示参数／响应／差异页签。
 - 只称“静态校验通过／待工作台测试”，不能把 ready 显示成“接口测试通过”。
 - 旧提案在继续生成时可查看但不可误回填；明确哪个版本是当前有效版本。
-- 主按钮“回填到工作台”；底部说明“回填后在工作台测试，测试通过后发布”。
+- 两个按钮：“应用到草稿”“前往测试工作台”。应用不关闭对话；未应用的当前提案须先应用再进入测试，导航本身不触发执行。
 - 保留 Escape 关闭、焦点返回、Tab 焦点约束、可访问名称以及各区独立滚动。
 
 ## 3. 最小技术方案与合同
@@ -231,7 +241,7 @@ export interface SqlAgentConversationExtension {
 | agy | frontend/src/api/sqlAgent.ts | 扩展输入类型 |
 | agy | frontend/src/sqlAgent.ts | 发送／追问／refine 与已有竞态、回填控制器衔接 |
 | agy | frontend/src/sqlAgentConversation.ts（新建） | 内存消息、示例编辑和本轮输入快照 |
-| agy | frontend/src/components/editor/SqlAgentDrawer.vue | 弹窗容器、三栏与事件接线 |
+| agy | frontend/src/components/editor/SqlAgentDrawer.vue | 弹窗容器、默认两栏与事件接线 |
 | agy | frontend/src/components/editor/SqlAgentChatPane.vue（新建） | 聊天与问题卡片 |
 | agy | frontend/src/components/editor/SqlAgentJsonExamples.vue（新建） | 请求／返回 JSON 卡片 |
 | agy | frontend/src/components/editor/TableContextPanel.vue | 提供弹窗紧凑布局／开启状态，复用现有选表及结构加载 |
@@ -243,7 +253,7 @@ export interface SqlAgentConversationExtension {
 
 ### Task 1：基线、隔离和合同冻结
 
-- [ ] 读取本计划和 AGENTS.md，执行下列只读检查，记录两个工作目录的 HEAD、状态及其他任务改动。
+- [x] 读取本计划和 AGENTS.md，执行下列只读检查，记录两个工作目录的 HEAD、状态及其他任务改动。
 ~~~bash
 git status --short
 git log -3 --oneline
@@ -251,10 +261,10 @@ git worktree list
 git -C /Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye status --short
 git -C /Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye rev-parse HEAD
 ~~~
-- [ ] 优先复用适合的现有工作树；若其中有其他修改，先完整备份并保留，再通过 Git 逐文件对齐最新基线。不得 reset --hard、clean、无差别 stash 或整目录覆盖。
-- [ ] 将第 3 节新输入写入现有合同文档与合成示例。先跑旧合同测试，确认未误改 sql.generate.v1 输出。
-- [ ] 将计划、设计图、准确工作目录和合同交给实际 agy CLI。先用 command -v agy、agy --help 核对本机用法，显式指定工作目录；不猜 CLI 参数、不触碰其他 agy 会话。
-- [ ] 固定文件所有者：agy 写 frontend/，Codex 写 server/、agent-service/。合同由 Codex 串行整合。
+- [x] 优先复用适合的现有工作树；若其中有其他修改，先完整备份并保留，再通过 Git 逐文件对齐最新基线。不得 reset --hard、clean、无差别 stash 或整目录覆盖。
+- [x] 将第 3 节新输入写入现有合同文档与合成示例。先跑旧合同测试，确认未误改 sql.generate.v1 输出。
+- [x] 将计划、设计图、准确工作目录和合同交给实际 agy CLI。先用 command -v agy、agy --help 核对本机用法，显式指定工作目录；不猜 CLI 参数、不触碰其他 agy 会话。
+- [x] 固定文件所有者：agy 写 frontend/，Codex 写 server/、agent-service/。合同由 Codex 串行整合。
 
 ### Task 2：JSON 示例输入与模型约束（Codex）
 
@@ -263,7 +273,7 @@ git -C /Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye rev-parse H
 - agent-service/src/test/java/com/sharedagent/sql/SqlExampleContractTest.java（新建）。
 - agent-service/src/test/java/com/sharedagent/sql/SqlProposalValidatorTest.java。
 
-- [ ] 先写以下失败用例，再补最小解析／校验；测试只用合成值。
+- [x] 先写以下失败用例，再补最小解析／校验；测试只用合成值。
 ~~~text
 request {"staffName":"XX"} → 有效对象，路径为 staffName
 request {"data":{"staffName":"XX"}} → 路径保留 data.staffName，不自动降为顶层
@@ -273,10 +283,10 @@ response 单对象 / 同形对象数组 → 保留形态及字段
 response [] / 混合数组 / 嵌套字段不支持 → 可读诊断，不能生成伪兼容提案
 response {"address":"nil"} → string，绝不转成 null
 ~~~
-- [ ] 实现 SqlAgentExamples、SqlExampleContract，并让现有严格未知字段校验接纳 examples。
-- [ ] 扩展公共 validateContext 和 systemPrompt，明确请求路径、输出形态、重名规则、匹配方式和未支持格式。
-- [ ] 用伪模型验证输入确实带入示例；模型返回未知列、错路径、数组参数或外壳时仍阻断。
-- [ ] 定向测试全部通过后再进入上下文修改链路，保留旧输入兼容用例。
+- [x] 实现 SqlAgentExamples、SqlExampleContract，并让现有严格未知字段校验接纳 examples。
+- [x] 扩展公共 validateContext 和 systemPrompt，明确请求路径、输出形态、重名规则、匹配方式和未支持格式。
+- [x] 用伪模型验证输入确实带入示例；模型返回未知列、错路径、数组参数或外壳时仍阻断。
+- [x] 定向测试全部通过后再进入上下文修改链路，保留旧输入兼容用例。
 
 ### Task 3：生成后继续对话（Codex）
 
@@ -285,11 +295,11 @@ response {"address":"nil"} → string，绝不转成 null
 - server/src/test/java/com/lingye/server/sqlagent/SqlAgentRouteTest.java。
 - agent-service/src/test/java/com/sharedagent/ServiceIntegrationTest.java。
 
-- [ ] 先增加行为用例：ready 的本资源提案可 refine；跨接口、已取消、非 ready、旧 sourceRevision 一律拒绝。
-- [ ] 实现服务端读取上一提案、投影与冻结；当前请求未知结果重试不重复读取变化的祖先结果。
-- [ ] 为澄清续轮复用冻结 previousProposal，避免重新取祖先；不改变公共 AgentTasks 的追问状态限制。
-- [ ] 验证上下文／请求预算、超时、并发、幂等冲突与 TTL；不得为了保存聊天另开无界缓存。
-- [ ] 加入完整链路测试，包含祖先任务过期但本轮仍在 TTL 内、最终刷新真实结构后校验。
+- [x] 先增加行为用例：ready 的本资源提案可 refine；跨接口、已取消、非 ready、旧 sourceRevision 一律拒绝。
+- [x] 实现服务端读取上一提案、投影与冻结；当前请求未知结果重试不重复读取变化的祖先结果。
+- [x] 为澄清续轮复用冻结 previousProposal，避免重新取祖先；不改变公共 AgentTasks 的追问状态限制。
+- [x] 验证上下文／请求预算、超时、并发、幂等冲突与 TTL；不得为了保存聊天另开无界缓存。
+- [x] 加入完整链路测试，包含祖先任务过期但本轮仍在 TTL 内、最终刷新真实结构后校验。
 ~~~text
 root ready
   → refine（要求包含匹配）
@@ -299,7 +309,7 @@ root ready
   → validate 返回五字段补丁
 验证期间不得调用 save / execute / publish
 ~~~
-- [ ] 草稿／数据源／结构变化后，要求新上下文；不自动覆盖或扩大表范围。
+- [x] 草稿／数据源／结构变化后，要求新上下文；不自动覆盖或扩大表范围。
 
 ### Task 4：弹窗内选表与结构（agy，可与后端 Task 2 并行）
 
@@ -307,11 +317,11 @@ root ready
 - frontend/src/components/editor/TableContextPanel.behavior.test.ts。
 - frontend/src/components/editor/SqlAgentDrawer.behavior.test.ts。
 
-- [ ] 在真实现有组件上增加紧凑布局，复用表搜索、分页、SQL 识别与结构接口。
-- [ ] 加 selectedTables 更新事件，由 EditorView 单点写入 form；弹窗与外层状态保持一致。
-- [ ] 测试选表自动读取、重复来源去重、取消手选保留 SQL 来源、读取失败重试及换源迟到响应。
-- [ ] 保留外层数据表默认关闭；关闭弹窗停止其元数据请求／计时器，原有工作台仍可正常打开数据表。
-- [ ] 校验没有因两处组件实例同时存在导致目录、结构轮询或并发翻倍；需要时只挂载当前可见的数据表交互组件。
+- [x] 在真实现有组件上增加紧凑布局，复用表搜索、分页、SQL 识别与结构接口。
+- [x] 加 selectedTables 更新事件，由 EditorView 单点写入 form；弹窗与外层状态保持一致。
+- [x] 测试选表自动读取、重复来源去重、取消手选保留 SQL 来源、读取失败重试及换源迟到响应。
+- [x] 保留外层数据表默认关闭；关闭弹窗停止其元数据请求／计时器，原有工作台仍可正常打开数据表。
+- [x] 校验没有因两处组件实例同时存在导致目录、结构轮询或并发翻倍；需要时只挂载当前可见的数据表交互组件。
 
 ### Task 5：聊天、示例与预览（agy，按已冻结合同）
 
@@ -320,26 +330,26 @@ root ready
 - frontend/src/sqlAgent.test.ts。
 - frontend/src/components/editor/SqlAgentDrawer.behavior.test.ts。
 
-- [ ] 编写内存消息／示例状态和不可变本轮快照；不存浏览器 localStorage／sessionStorage。
-- [ ] 实现聊天输入、JSON 卡片、真实运行状态、问题绑定与重试／取消。
-- [ ] 首轮调用现有 generate；ready 后使用 refineTaskId；澄清使用 previousTaskId。历史显示和传输合同分离，不把整段助手文本传成可信上下文。
-- [ ] 示例编辑、输入修改、选表修改进入过期检查；生成开始后保留原快照，用不同 UI 状态表示尚未发送的编辑。
-- [ ] 右侧显示当前提案与差异；回填沿用 validate + 等待期间本地快照二次检查 + 五字段原子应用。
-- [ ] 保留未定请求相同幂等键重试、关闭后迟到结果丢弃、切接口隔离及应用后编辑使撤销失效。
-- [ ] 增加 Enter／Cmd+Enter／中文输入法、Escape／焦点、窄屏三栏切换行为验证。
-- [ ] 不把模型错误伪装为聊天回复成功；401／配置禁用／超时均保留用户输入并显示可行动的错误。
+- [x] 编写内存消息／示例状态和不可变本轮快照；不存浏览器 localStorage／sessionStorage。
+- [x] 实现聊天输入、JSON 卡片、真实运行状态、问题绑定与重试／取消。
+- [x] 首轮调用现有 generate；ready 后使用 refineTaskId；澄清使用 previousTaskId。历史显示和传输合同分离，不把整段助手文本传成可信上下文。
+- [x] 示例编辑、输入修改、选表修改进入过期检查；生成开始后保留原快照，用不同 UI 状态表示尚未发送的编辑。
+- [x] 右侧显示当前 SQL 与校验状态；应用沿用 validate + 等待期间本地快照二次检查 + 五字段原子应用，测试入口只导航。
+- [x] 保留未定请求相同幂等键重试、关闭后迟到结果丢弃、切接口隔离及应用后编辑使撤销失效。
+- [x] 增加 Enter／Cmd+Enter／中文输入法、Escape／焦点、窄屏分区切换行为验证。
+- [x] 不把模型错误伪装为聊天回复成功；401／配置禁用／超时均保留用户输入并显示可行动的错误。
 
 ### Task 6：联合验收与运行隔离
 
-- [ ] 先用独立端口、临时 PostgreSQL、伪模型完成端到端自动化；不读取真实 bfm_user 业务行或修改用户业务表。
-- [ ] 测试库创建同名测试表及合成数据，包含重复姓名；元数据必须实际读取，不能浏览器硬编码。
-- [ ] 验证以下顺序：选表 → 粘贴报文 → 对话 → 追问 → 生成 → 继续修改 → 预览 → 回填 → 手动触发测试。测试执行仅针对隔离测试资源。
+- [x] 先用独立端口、临时 PostgreSQL、伪模型完成端到端自动化；不读取真实 bfm_user 业务行或修改用户业务表。
+- [x] 测试库创建同名测试表及合成数据，包含重复姓名；元数据必须实际读取，不能浏览器硬编码。
+- [x] 验证以下顺序：选表 → 粘贴报文 → 对话 → 追问 → 生成 → 继续修改 → 预览 → 回填 → 手动触发测试。测试执行仅针对隔离测试资源。
 - [ ] 对明确选择“对象”的场景，用唯一条件／确认的取一规则验证；对明确选择“列表”的场景返回全部符合条件的行。
 - [ ] 验证原有保存、测试证明失效、发布门禁；自动化需要发布时仅限自己创建的隔离测试接口，不发布用户现有接口。
 - [ ] 模型超时／取消／公共服务关闭时，原有已发布业务接口与工作台常规编辑仍能运行。
 - [ ] 管理台现有配置由用户维护。已知地址是 http://47.92.254.16:3065/v1，模型曾设置 deepseek-v4.1-flash；此前用户表示会自行填 API Key，当前状态必须重新确认，不能从历史推断已可调用。
 - [ ] 真实模型联调只使用当前已授权连接，先用合成案例。未配置／401 时报告真实状态，不从其他应用搜密钥、不自动换供应商，也不把伪模型通过记为真实模型通过。
-- [ ] 在 ../../改造/2026-10-15-SQL-Agent对话选表验收.md 记录实际测试数量、命令、截图、失败与限制；本轮计划中的预期结果不是完成证据。
+- [x] 在 ../../改造/2026-10-15-SQL-Agent对话改版工作记录.md 记录实际测试数量、命令、截图、失败与限制；本轮计划中的预期结果不是完成证据。
 - [ ] 若按用户既有／最新授权切换本机验收版本，先核对实际 PID、命令、工作目录、监听端口并备份；保留 PostgreSQL、master.key、catalog.env 和其他任务进程。
 - [ ] 关闭本次自动化浏览器及屏幕控制服务，确认退出；保留用户正常浏览器、Codex 与供用户验收的应用服务。
 
@@ -385,11 +395,11 @@ npm --prefix frontend run build
 
 把下面整段发到新会话即可开始：
 
-> 请在 /Users/yangyikang/lp/lingye 继续实现“对话式 SQL Agent”。先读根目录 AGENTS.md、docs/superpowers/plans/2026-10-15-sql-agent-conversation.md，并查看 docs/设计/2026-10-15-SQL-Agent-对话选表设计.png。
+> 请在 /Users/yangyikang/lp/lingye 继续“对话式 SQL Agent”。先读根目录 AGENTS.md、本计划和 docs/改造/2026-10-15-SQL-Agent对话改版工作记录.md，并查看 docs/设计/2026-10-15-SQL-Agent-精简对话版设计.png。
 >
-> 当前一期已提交到 main 的 8b5f6ba；先核对最新 HEAD 和未提交修改，保留独立工作树 /Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye 及其他会话代码，通过 Git 对齐，不把旧共享文件覆盖回来。
+> 本轮从 main 的 8661731 开始；先根据工作记录核对最新 HEAD、运行版本和未提交修改，保留独立工作树 /Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye 及其他会话代码，通过 Git 对齐，不把旧共享文件覆盖回来。
 >
-> 本次把现有 SQL Agent 改成三栏对话弹窗：左侧手选表／SQL 自动识别／真实结构，中间聊天及请求和返回 JSON，右侧 SQL 与接口配置预览。用户选 bfm_user，告诉它姓名查询逻辑和 {"staffName":"XX"} 及目标返回字段，它应基于真实结构生成配置，支持追问和继续修改。精确／模糊、重名时对象／列表有歧义就问，不能擅自 LIMIT 1 或写死示例值。
+> 本次把现有 SQL Agent 改成默认两栏对话弹窗：顶部保留选表入口且默认隐藏表结构，左侧聊天及请求和返回 JSON，右侧仅 SQL 与校验诊断，提供应用草稿和进入测试两个独立按钮。用户选 bfm_user，告诉它姓名查询逻辑和 {"staffName":"XX"} 及目标返回字段，它应基于真实结构生成配置，支持追问和继续修改。精确／模糊、重名时对象／列表有歧义就问，不能擅自 LIMIT 1 或写死示例值。
 >
 > 前端必须交给实际 agy CLI，显式设置工作目录；Codex 负责后端、公共合同、集成和验收。复用现有公共 Agent、模型配置台、表结构保护、任务与校验，不动灵页 Vue Agent。回填只改工作台草稿，之后由我测试、发布，不自动执行、保存或发布业务接口。
 >

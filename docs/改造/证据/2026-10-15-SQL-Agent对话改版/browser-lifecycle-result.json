@@ -1,0 +1,150 @@
+{
+  "result": "passed",
+  "startedAt": "2026-10-15T12:50:44.920Z",
+  "fixture": "runtime-20261015-204821-c8d461",
+  "browser": "isolated headless Google Chrome",
+  "models": "real Agent and legacy backend with deterministic local HTTP mock only",
+  "cases": [
+    {
+      "name": "late-create-new-chat",
+      "result": "passed",
+      "taskRequests": 1,
+      "taskPollRequests": 0,
+      "validateRequests": 0,
+      "blockedWrites": 0,
+      "checks": {
+        "actual202Held": true,
+        "late202Delivered": true,
+        "oldMessagesDiscarded": true,
+        "oldProposalDiscarded": true,
+        "newComposerUnchanged": true,
+        "workbenchSqlUnchanged": true
+      },
+      "syntheticResourceCreated": true,
+      "screenshots": [
+        "browser-lifecycle-late-create-new-chat-released.png"
+      ],
+      "savedEndpointUnchanged": true
+    },
+    {
+      "name": "late-validate-new-chat",
+      "result": "passed",
+      "taskRequests": 1,
+      "taskPollRequests": 1,
+      "validateRequests": 1,
+      "blockedWrites": 0,
+      "checks": {
+        "actualValidate200Held": true,
+        "validatedPatchFields": [
+          "jsonExample",
+          "params",
+          "responseShape",
+          "responseTemplate",
+          "sql"
+        ],
+        "lateValidateDelivered": true,
+        "workbenchSqlUnchanged": true,
+        "noStaleApply": true,
+        "newChatStillEmpty": true
+      },
+      "syntheticResourceCreated": true,
+      "screenshots": [
+        "browser-lifecycle-late-validate-new-chat-released.png"
+      ],
+      "savedEndpointUnchanged": true
+    },
+    {
+      "name": "503-idempotent-retry",
+      "result": "passed",
+      "taskRequests": 2,
+      "taskPollRequests": 0,
+      "validateRequests": 0,
+      "blockedWrites": 0,
+      "checks": {
+        "realCreateAcceptedBeforeInjectedFailure": true,
+        "failedComposerPreserved": true,
+        "sameIdempotencyKey": true,
+        "sameRawPayload": true,
+        "payloadSha256": "a9205040442d4a9943c5f485defbec0e6f4f2043fa543814ae9689dc888a3855",
+        "sameRealTask": true,
+        "userBubbleCount": 1,
+        "assistantBubbleCount": 1,
+        "finalReady": true
+      },
+      "syntheticResourceCreated": true,
+      "screenshots": [
+        "browser-lifecycle-503-idempotent-retry-ready.png"
+      ],
+      "savedEndpointUnchanged": true
+    },
+    {
+      "name": "503-poll-retry-original-task",
+      "result": "passed",
+      "taskRequests": 1,
+      "taskPollRequests": 5,
+      "validateRequests": 0,
+      "blockedWrites": 0,
+      "checks": {
+        "realPollFetchedBeforeInjected503": true,
+        "createCount": 1,
+        "pollRequests": 5,
+        "retryUsesOriginalTask": true,
+        "noDuplicateUserBubble": true,
+        "finalReady": true
+      },
+      "syntheticResourceCreated": true,
+      "screenshots": [
+        "browser-lifecycle-503-poll-retry-original-task-ready.png"
+      ],
+      "savedEndpointUnchanged": true
+    },
+    {
+      "name": "selected-table-change-drops-lineage",
+      "result": "passed",
+      "taskRequests": 2,
+      "taskPollRequests": 7,
+      "validateRequests": 0,
+      "blockedWrites": 0,
+      "checks": {
+        "realReadyGetHeld": true,
+        "oldReadyDelivered": true,
+        "manualSelectionBefore": 1,
+        "manualSelectionAfter": 0,
+        "sameSqlRecognizedTableRetained": true,
+        "nextCreateHasNoRefineTaskId": true,
+        "nextCreateHasNoPreviousTaskId": true,
+        "freshFinalReady": true
+      },
+      "syntheticResourceCreated": true,
+      "screenshots": [
+        "browser-lifecycle-selected-table-change-drops-lineage-fresh-ready.png"
+      ],
+      "savedEndpointUnchanged": true
+    },
+    {
+      "name": "composer-reopen-keyboard",
+      "result": "passed",
+      "taskRequests": 0,
+      "taskPollRequests": 0,
+      "validateRequests": 0,
+      "blockedWrites": 0,
+      "checks": {
+        "enterAddsNewline": true,
+        "imeShortcutDoesNotSend": true,
+        "sameEndpointReopenRestoresComposer": true,
+        "noTaskCreated": true
+      },
+      "syntheticResourceCreated": true,
+      "savedEndpointUnchanged": true
+    }
+  ],
+  "pageErrors": [],
+  "browserWritesBlocked": [],
+  "businessSqlExecuted": false,
+  "fixtureLeftRunning": true,
+  "businessSelectStatements": 0,
+  "passed": 6,
+  "caseCount": 6,
+  "ownAutomationBrowserClosed": true,
+  "completedAt": "2026-10-15T12:51:13.947Z"
+}

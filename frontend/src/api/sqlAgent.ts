@@ -60,6 +60,11 @@ export interface SqlAgentClarificationQuestion {
   question?: string
 }
 
+export interface SqlAgentExamples {
+  requestJson?: string
+  responseJson?: string
+}
+
 export interface SqlAgentTaskCreateRequest {
   idempotencyKey: string
   draft: SqlAgentDraftSubset
@@ -68,6 +73,8 @@ export interface SqlAgentTaskCreateRequest {
   relations: string[]
   previousTaskId?: string
   answers?: SqlAgentClarificationAnswer[]
+  examples?: SqlAgentExamples
+  refineTaskId?: string
 }
 
 export interface SqlAgentProposalParameter {

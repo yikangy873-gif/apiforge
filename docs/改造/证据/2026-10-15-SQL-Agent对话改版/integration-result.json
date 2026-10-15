@@ -1,0 +1,181 @@
+{
+  "result": "passed",
+  "models": "deterministic loopback HTTP mock; no real provider credentials or calls",
+  "checks": [
+    {
+      "name": "untrusted origin rejected",
+      "passed": true
+    },
+    {
+      "name": "SQL-recognized real schema and exact raw examples produce explicit object-to-list clarification",
+      "passed": true,
+      "details": {
+        "primaryKey": "staff_id",
+        "nameUnique": false,
+        "contextColumnCount": 5,
+        "rawInteger": "9007199254740993"
+      }
+    },
+    {
+      "name": "clarification rejects changed raw examples, selected tables, or draft",
+      "passed": true
+    },
+    {
+      "name": "cross-interface task read and continuation rejected",
+      "passed": true
+    },
+    {
+      "name": "explicit list answer reaches ready and validate returns only five draft fields",
+      "passed": true,
+      "details": {
+        "patchFields": [
+          "jsonExample",
+          "params",
+          "responseShape",
+          "responseTemplate",
+          "sql"
+        ],
+        "runtimeVerified": false,
+        "savedEndpointUnchanged": true
+      }
+    },
+    {
+      "name": "validation rejects changed selected tables and draft",
+      "passed": true
+    },
+    {
+      "name": "refinement rejects changed selected tables, draft, and cross-interface parent",
+      "passed": true
+    },
+    {
+      "name": "ready refinement passes bounded previousProposal through further clarification into final ready",
+      "passed": true,
+      "details": {
+        "confirmedResponseShape": "array",
+        "priorProjectionKeys": [
+          "assumptions",
+          "proposal",
+          "requirements"
+        ],
+        "nestedHistory": false
+      }
+    },
+    {
+      "name": "explicit selected table works without any SQL table reference",
+      "passed": true
+    },
+    {
+      "name": "eight unsupported or unsafe example formats rejected before model invocation",
+      "passed": true,
+      "details": {
+        "rejectedCases": 8,
+        "modelCallsAdded": 0
+      }
+    },
+    {
+      "name": "in-flight cancellation discards late model result and blocks validate",
+      "passed": true
+    },
+    {
+      "name": "generation, clarification, refinement, and validation execute no business SELECT and do not save the endpoint",
+      "passed": true,
+      "details": {
+        "businessSelectStatements": 0,
+        "savedEndpointUnchanged": true
+      }
+    },
+    {
+      "name": "explicit workbench draft test executes read-only generated SQL once and returns both same-name staff",
+      "passed": true,
+      "details": {
+        "rowCount": 2,
+        "staffCodes": [
+          "QA-001",
+          "QA-002"
+        ],
+        "integerIdsPreserved": true,
+        "businessSelectStatements": 1,
+        "arbitraryLimit1": false,
+        "savedEndpointUnchanged": true
+      }
+    }
+  ],
+  "checkCount": 13,
+  "realProviderTested": false,
+  "generatedSql": "SELECT staff_id AS \"staffId\", staff_name AS \"staffName\", staff_code AS \"staffCode\" FROM public.bfm_user WHERE staff_name = :staff_name ORDER BY staff_id DESC",
+  "configPatchFields": [
+    "jsonExample",
+    "params",
+    "responseShape",
+    "responseTemplate",
+    "sql"
+  ],
+  "verifiedAt": "2026-10-15T20:52:35.254460+08:00",
+  "backend": "actual final legacy HTTP server copied classes, after 413 clarification-history passthrough and rejected-snapshot cleanup fix",
+  "publicAgent": "actual final Spring Boot JAR after P2 review fix",
+  "agentJarSha256": "1e01bca64b1dd5ee3e29b9944ba8fdd79f4431a4a9deb100294faea38ee9386c",
+  "workbenchClassesSha256": "7fde59664eb1877da863d0384c62b002a41f46f045612bd93e8a14fac8441e9a",
+  "workbenchClassesFileCount": 174,
+  "database": "fresh temporary PostgreSQL 16 cluster with three separate databases and synthetic bfm_user records only",
+  "verifiedTaskCount": 6,
+  "modelCallsThisVerifiedRun": 6,
+  "fixtureCumulativeModelCalls": 6,
+  "execution": {
+    "trigger": "explicit POST workbench endpoint /test with draft=true after validate",
+    "outcome": "passed",
+    "rowCount": 2,
+    "committed": false,
+    "rolledBack": true,
+    "sameNameStaffCodes": [
+      "QA-001",
+      "QA-002"
+    ],
+    "integerIds": [
+      "9007199254740995",
+      "9007199254740993"
+    ],
+    "generatedSqlExecutedDuringGeneration": false,
+    "savedEndpointChanged": false
+  },
+  "browserValidation": "separate root-owned final follow-up; no browser run during this final HTTP revalidation",
+  "fixtureStatus": "kept alive until final local rollout smoke; cleanup recorded separately",
+  "listenerVerification": [
+    {
+      "name": "pg",
+      "loopbackOnly": true
+    },
+    {
+      "name": "agent",
+      "loopbackOnly": true
+    },
+    {
+      "name": "model",
+      "loopbackOnly": true
+    },
+    {
+      "name": "workbench",
+      "loopbackOnly": true
+    },
+    {
+      "name": "frontend",
+      "loopbackOnly": true
+    }
+  ],
+  "previousFixtureCleanup": {
+    "verified": true,
+    "method": "verified own process identities then supervisor stop file",
+    "allOwnProcessPidsExited": true,
+    "allFivePortsClear": true,
+    "postgresPidFileRemoved": true
+  },
+  "privacy": "No model credentials, connection secrets, raw prompts, or business data in this evidence.",
+  "harnessNotes": [
+    "Final JAR SHA-256 matched current target artifact.",
+    "All 174 copied server class/resource files compared byte-for-byte with final target/classes; combined SHA-256 recorded.",
+    "All 13 HTTP checks passed in the first run of the final fixture; shell exit 0.",
+    "Saved endpoint comparison excludes per-request requestId.",
+    "No frontend source changes and no browser executed in this final fixture rebuild."
+  ],
+  "fixture": "runtime-20261015-204821-c8d461",
+  "resumeReplay": "13 checks passed again using final backend artifacts before final 10 + 6 browser checks"
+}

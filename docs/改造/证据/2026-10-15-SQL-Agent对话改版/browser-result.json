@@ -1,0 +1,123 @@
+{
+  "result": "passed",
+  "startedAt": "2026-10-15T12:50:08.759Z",
+  "fixture": "runtime-20261015-204821-c8d461",
+  "realBrowser": "isolated headless Google Chrome via Playwright",
+  "model": "deterministic local HTTP mock only",
+  "checks": [
+    {
+      "name": "default dialog hides table structures and exposes conversation composer",
+      "passed": true
+    },
+    {
+      "name": "manager expands real bfm_user five columns with staff_id primary key, then collapses",
+      "passed": true
+    },
+    {
+      "name": "raw request/response JSON preserved; Enter adds newline and IME CmdEnter does not submit",
+      "passed": true
+    },
+    {
+      "name": "CmdEnter submits first turn; explicit 返回列表 answer reaches ready; unapplied proposal blocks test navigation",
+      "passed": true
+    },
+    {
+      "name": "ready proposal continues through refineTaskId, sort clarification, and final ORDER BY staff_id DESC",
+      "passed": true
+    },
+    {
+      "name": "apply validates exactly five draft fields, updates SQL and parameter path, keeps modal open, and performs no save/test",
+      "passed": true
+    },
+    {
+      "name": "same-interface close/reopen preserves transcript; 390px chat and SQL tabs have no page or modal horizontal overflow",
+      "passed": true,
+      "viewport": 390
+    },
+    {
+      "name": "test navigation only opens the modal; saved endpoint unchanged and no test executed",
+      "passed": true
+    },
+    {
+      "name": "explicit 保存并测试 saves only the temporary resource then tests; five applied fields match validate; two same-name rows return and transaction rolls back",
+      "passed": true,
+      "savedEndpointCount": 1,
+      "testExecutionCount": 1,
+      "rowCount": 2,
+      "committed": false,
+      "rolledBack": true,
+      "published": false
+    },
+    {
+      "name": "browser reports no pageerror and no unexpected endpoint mutation",
+      "passed": true
+    }
+  ],
+  "screenshots": [
+    "browser-01-default-hidden-structure.png",
+    "browser-02-real-table-structure.png",
+    "browser-03-json-examples-and-composer.png",
+    "browser-04-object-to-list-clarification.png",
+    "browser-05-refined-ready.png",
+    "browser-06-applied-dialog-kept-open.png",
+    "browser-07-narrow-chat.png",
+    "browser-08-narrow-sql.png",
+    "browser-09-test-modal-not-executed.png",
+    "browser-10-explicit-test-two-same-name-rows.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "network": {
+    "taskCreates": 4,
+    "validates": 1,
+    "endpointSaves": 1,
+    "workbenchTests": 1,
+    "publishes": 0,
+    "blockedUnexpectedMutations": []
+  },
+  "explicitSaveAndTestOnSyntheticEndpoint": true,
+  "syntheticResource": {
+    "appId": "d2a4cc57-d406-42a4-8cfa-8ab88de00580",
+    "endpointId": "d2719b68-985b-44a3-96ee-1d16c1590fe4",
+    "setupCreatedByTest": true
+  },
+  "desktopGeometry": [
+    {
+      "stage": "first ready",
+      "leftRatio": 0.57,
+      "modalWidth": 1360,
+      "leftWidth": 775.1875,
+      "rightWidth": 584.796875,
+      "allControlsInside": true,
+      "parentHorizontalOverflow": false,
+      "codeScrollOwners": [],
+      "formattedCodeFits": true
+    },
+    {
+      "stage": "refined ready",
+      "leftRatio": 0.57,
+      "modalWidth": 1360,
+      "leftWidth": 775.1875,
+      "rightWidth": 584.796875,
+      "allControlsInside": true,
+      "parentHorizontalOverflow": false,
+      "codeScrollOwners": [],
+      "formattedCodeFits": true
+    },
+    {
+      "stage": "applied draft",
+      "leftRatio": 0.57,
+      "modalWidth": 1360,
+      "leftWidth": 775.1875,
+      "rightWidth": 584.796875,
+      "allControlsInside": true,
+      "parentHorizontalOverflow": false,
+      "codeScrollOwners": [],
+      "formattedCodeFits": true
+    }
+  ],
+  "checkCount": 10,
+  "completedAt": "2026-10-15T12:50:17.208Z",
+  "ownAutomationBrowserClosed": true,
+  "fixtureLeftRunning": true
+}

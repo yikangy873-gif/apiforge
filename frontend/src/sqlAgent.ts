@@ -7,6 +7,7 @@ import {
   type SqlAgentDraftSubset,
   type SqlAgentTableSelection,
   type SqlAgentValidateResult,
+  type SqlAgentExamples,
   createSqlAgentTask,
   getSqlAgentTask,
   cancelSqlAgentTask,
@@ -14,6 +15,7 @@ import {
   extractDraftSubset
 } from './api/sqlAgent'
 import { ApiError } from './api/client'
+import { createSqlAgentConversation, formatExamplesPayload } from './sqlAgentConversation'
 
 export interface SqlAgentScope {
   appId: string
@@ -30,6 +32,7 @@ export interface ImmutableFirstRoundSnapshot {
     outputs: string[]
   }
   relations: string[]
+  examples?: SqlAgentExamples
   baseline: string
 }
 
@@ -43,8 +46,11 @@ export interface PendingCreateRequest {
     relations: string[]
     previousTaskId?: string
     answers?: { questionId: string; value: string }[]
+    examples?: SqlAgentExamples
+    refineTaskId?: string
   }
   inputsBaseline: string
+  sourceSnapshot?: string
   isContinue: boolean
   answersSnapshot?: Record<string, string>
 }
@@ -71,6 +77,9 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
   // Local fallback references when options.getCurrentForm / getCurrentEndpoint are not provided (e.g. direct calls)
   const localForm = ref<EndpointInput | null>(null)
   const localEndpoint = ref<Endpoint | null>(null)
+
+  // In-memory conversation state
+  const conversation = createSqlAgentConversation()
 
   function getForm(): EndpointInput {
     if (options?.getCurrentForm) return options.getCurrentForm()
@@ -125,6 +134,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
   const generationBaseline = ref<string>('')
   // Baseline immutable bound to the active task
   const activeTaskBaseline = ref<string>('')
+  const activeTaskSourceSnapshot = ref<string>('')
 
   // Pending create request saved before network call, retained across close in same scope (Defect 2 & 8)
   const pendingCreate = ref<PendingCreateRequest | null>(null)
@@ -134,12 +144,46 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
   const activeProposal = ref<SqlAgentProposal | null>(null)
   const proposalTaskId = ref('')
   const proposalBaselineSnapshot = ref<string>('')
+  const readySourceSnapshot = ref<string>('')
+  const appliedBaselineSnapshot = ref<string>('')
 
   // Context sync tracking to distinguish external replacements vs internal updates (Defect 8)
   let lastEmittedContextStr = ''
 
   function isSameScope(a: SqlAgentScope, b: SqlAgentScope): boolean {
     return a.appId === b.appId && a.endpointId === b.endpointId && a.datasourceId === b.datasourceId
+  }
+
+  function captureSourceSnapshot(): string {
+    const f = getForm()
+    const ep = getEndpoint()
+    return buildSourceSnapshotFromDraftAndTables(
+      f.datasourceId,
+      ep?.rowVersion,
+      f.selectedTables,
+      ep ? extractDraftSubset(f, ep) : null
+    )
+  }
+
+  function buildSourceSnapshotFromDraftAndTables(
+    datasourceId: string | null,
+    rowVersion: number | undefined,
+    tables: { schema: string; name: string }[] | undefined,
+    draft: SqlAgentDraftSubset | null | undefined
+  ): string {
+    return JSON.stringify({
+      datasourceId,
+      rowVersion,
+      tables: (tables || []).map(t => ({ schema: t.schema, name: t.name })),
+      draft: draft || null
+    })
+  }
+
+  function canRefine(): boolean {
+    if (!conversation.lastReadyTaskId.value) return false
+    if (conversation.isApplied.value) return false
+    if (!readySourceSnapshot.value) return false
+    return captureSourceSnapshot() === readySourceSnapshot.value
   }
 
   function stopPolling() {
@@ -160,6 +204,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     const f = getForm()
     const ep = getEndpoint()
     const draftSub = ep ? extractDraftSubset(f, ep) : null
+    const examples = formatExamplesPayload(conversation.requestJson.value, conversation.responseJson.value)
     return JSON.stringify({
       datasourceId: f.datasourceId,
       tables: f.selectedTables || [],
@@ -167,7 +212,8 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       inputs: inputsList.value,
       outputs: outputsList.value,
       relations: relationsList.value,
-      draft: draftSub
+      draft: draftSub,
+      examples
     })
   }
 
@@ -175,6 +221,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
   function captureFullSnapshot(): string {
     const f = getForm()
     const ep = getEndpoint()
+    const examples = formatExamplesPayload(conversation.requestJson.value, conversation.responseJson.value)
     return JSON.stringify({
       scope: currentScope.value,
       rowVersion: ep?.rowVersion,
@@ -182,7 +229,8 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       businessLogic: businessLogic.value.trim(),
       inputs: inputsList.value,
       outputs: outputsList.value,
-      relations: relationsList.value
+      relations: relationsList.value,
+      examples
     })
   }
 
@@ -224,6 +272,12 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     firstRoundSnapshot.value = null
     clarificationAnswers.value = {}
     pendingCreate.value = null
+    activeTaskSourceSnapshot.value = ''
+    readySourceSnapshot.value = ''
+    appliedBaselineSnapshot.value = ''
+
+    // Reset conversation in-memory state
+    conversation.startNewConversation()
 
     // Clear foreground locks and status flags
     isBusy.value = false
@@ -255,6 +309,48 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       relationsList.value = []
     }
     lastEmittedContextStr = JSON.stringify(targetContext || null)
+  }
+
+  function newConversation() {
+    stopPolling()
+    abortPendingRequests()
+    seq.value++
+
+    currentTaskId.value = ''
+    activeTask.value = null
+    activeProposal.value = null
+    proposalTaskId.value = ''
+    proposalBaselineSnapshot.value = ''
+    generationBaseline.value = ''
+    activeTaskBaseline.value = ''
+    firstRoundSnapshot.value = null
+    clarificationAnswers.value = {}
+    pendingCreate.value = null
+
+    isBusy.value = false
+    isCreating.value = false
+    cancelling.value = false
+    applying.value = false
+
+    taskError.value = null
+    taskErrorCode.value = null
+    taskRequestId.value = null
+    applyError.value = null
+
+    newInput.value = ''
+    newOutput.value = ''
+    newRelation.value = ''
+
+    businessLogic.value = ''
+    inputsList.value = []
+    outputsList.value = []
+    relationsList.value = []
+
+    activeTaskSourceSnapshot.value = ''
+    readySourceSnapshot.value = ''
+    appliedBaselineSnapshot.value = ''
+
+    conversation.startNewConversation()
   }
 
   function switchScope(
@@ -339,7 +435,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       const f = getForm()
       if (!ep?.id || ep.rowVersion === undefined) return false
       if (!f.datasourceId) return false
-      if (!businessLogic.value.trim()) return false
+      if (!businessLogic.value.trim() && !conversation.composerText.value.trim()) return false
     } catch {
       return false
     }
@@ -387,6 +483,8 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
           proposalTaskId.value = polled.id
           // Use activeTaskBaseline bound when task was created (Defect 1 & 8)
           proposalBaselineSnapshot.value = activeTaskBaseline.value
+          readySourceSnapshot.value = activeTaskSourceSnapshot.value
+          conversation.recordAssistantProposal(polled.id, polled.result.proposal)
           isBusy.value = false
         } else if (polled.status === 'needs_clarification') {
           stopPolling()
@@ -395,6 +493,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
           for (const q of polled.result?.questions || []) {
             clarificationAnswers.value[q.id] = ''
           }
+          conversation.recordAssistantClarification(polled.id, polled.result?.questions || [])
         } else if (
           ['failed', 'cancelled', 'timed_out', 'interrupted'].includes(polled.status)
         ) {
@@ -402,6 +501,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
           isBusy.value = false
           taskError.value = polled.errorMessage || `任务已结束 (${polled.status})`
           taskErrorCode.value = polled.errorCode || null
+          conversation.recordAssistantFailure(polled.id, taskError.value)
         } else {
           // In-progress: schedule next serial poll
           schedulePoll(taskId, expectedSeq)
@@ -444,13 +544,19 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     if (!canGenerate(statusData)) return
 
     const pending = pendingCreate.value
-    await executeCreateWithPayload(deepClone(pending.payload), pending.inputsBaseline, pending.isContinue)
+    await executeCreateWithPayload(
+      deepClone(pending.payload),
+      pending.inputsBaseline,
+      pending.isContinue,
+      pending.sourceSnapshot
+    )
   }
 
   async function executeCreateWithPayload(
     payload: PendingCreateRequest['payload'],
     taskBaseline: string,
-    isContinue: boolean
+    isContinue: boolean,
+    sourceSnapshotOverride?: string
   ) {
     stopPolling()
     abortPendingRequests()
@@ -461,6 +567,9 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     activeProposal.value = null
     proposalTaskId.value = ''
     proposalBaselineSnapshot.value = ''
+    readySourceSnapshot.value = ''
+    conversation.isApplied.value = false
+    appliedBaselineSnapshot.value = ''
 
     taskError.value = null
     taskErrorCode.value = null
@@ -472,15 +581,25 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     const thisSeq = ++seq.value
     const targetScope = { ...currentScope.value }
 
+    const ep = getEndpoint()
+    const taskSourceSnapshot = sourceSnapshotOverride || buildSourceSnapshotFromDraftAndTables(
+      targetScope.datasourceId,
+      ep?.rowVersion,
+      payload.tables,
+      payload.draft
+    )
+
     // Save pending create and baseline before network call (Defect 1, 2 & 8)
     pendingCreate.value = {
       key: payload.idempotencyKey,
       payload: deepClone(payload),
       inputsBaseline: taskBaseline,
+      sourceSnapshot: taskSourceSnapshot,
       isContinue,
       answersSnapshot: deepClone(clarificationAnswers.value)
     }
     generationBaseline.value = taskBaseline
+    activeTaskSourceSnapshot.value = taskSourceSnapshot
 
     const controller = new AbortController()
     activeAbortController = controller
@@ -508,21 +627,28 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       activeTask.value = task
       // Bind this task to its immutable generation baseline (Defect 8)
       activeTaskBaseline.value = taskBaseline
+      activeTaskSourceSnapshot.value = taskSourceSnapshot
+      // Clear composer text ONLY after confirmed successful creation
+      conversation.composerText.value = ''
 
       if (task.status === 'ready' && task.result?.proposal) {
         activeProposal.value = task.result.proposal
         proposalTaskId.value = task.id
         proposalBaselineSnapshot.value = taskBaseline
+        readySourceSnapshot.value = taskSourceSnapshot
+        conversation.recordAssistantProposal(task.id, task.result.proposal)
         isBusy.value = false
       } else if (task.status === 'needs_clarification') {
         clarificationAnswers.value = {}
         for (const q of task.result?.questions || []) {
           clarificationAnswers.value[q.id] = ''
         }
+        conversation.recordAssistantClarification(task.id, task.result?.questions || [])
         isBusy.value = false
       } else if (['failed', 'cancelled', 'timed_out', 'interrupted'].includes(task.status)) {
         taskError.value = task.errorMessage || `任务处理失败 (${task.status})`
         taskErrorCode.value = task.errorCode || null
+        conversation.recordAssistantFailure(task.id, taskError.value)
         isBusy.value = false
       } else {
         // In-progress: schedule serial polling
@@ -544,10 +670,16 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       taskErrorCode.value = apiErr?.code || null
       taskRequestId.value = apiErr?.requestId || null
 
-      // Check if error is indeterminate (timeout or network error)
+      // Check if error is indeterminate (timeout, network error, 503, 504, SQL_AGENT_UNAVAILABLE)
       const isIndeterminate =
         apiErr
-          ? apiErr.code === 'REQUEST_TIMEOUT' || apiErr.code === 'NETWORK_ERROR' || apiErr.status === 0
+          ? apiErr.code === 'REQUEST_TIMEOUT' ||
+            apiErr.code === 'NETWORK_ERROR' ||
+            apiErr.status === 0 ||
+            apiErr.status === 503 ||
+            apiErr.status === 504 ||
+            apiErr.code === 'SQL_AGENT_UNAVAILABLE' ||
+            apiErr.code === 'GATEWAY_TIMEOUT'
           : err instanceof TypeError
 
       if (!isIndeterminate) {
@@ -562,14 +694,16 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
 
   async function generateTask(
     arg1?: EndpointInput | SqlAgentStatus | null,
-    arg2?: Endpoint | boolean | null,
+    arg2?: Endpoint | boolean | { isContinue?: boolean; isRefine?: boolean } | null,
     arg3?: SqlAgentStatus | boolean | null,
-    arg4?: boolean
+    arg4?: boolean,
+    arg5?: boolean
   ) {
     let form: EndpointInput
     let ep: Endpoint | null
     let statusData: SqlAgentStatus | null
     let isContinue = false
+    let isRefine = false
 
     // Signature disambiguation
     if (arg1 && typeof arg1 === 'object' && ('datasourceId' in arg1 || 'method' in arg1)) {
@@ -579,15 +713,31 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       localEndpoint.value = ep
       statusData = (arg3 as SqlAgentStatus | null) ?? null
       isContinue = !!arg4
+      isRefine = !!arg5
     } else {
       statusData = (arg1 as SqlAgentStatus | null) ?? null
-      isContinue = typeof arg2 === 'boolean' ? arg2 : false
+      if (typeof arg2 === 'boolean') {
+        isContinue = arg2
+        isRefine = typeof arg3 === 'boolean' ? arg3 : false
+      } else if (arg2 && typeof arg2 === 'object' && ('isContinue' in arg2 || 'isRefine' in arg2)) {
+        const flags = arg2 as { isContinue?: boolean; isRefine?: boolean }
+        isContinue = !!flags.isContinue
+        isRefine = !!flags.isRefine
+      } else {
+        isContinue = false
+        isRefine = false
+      }
       form = getForm()
       ep = getEndpoint()
     }
 
     if (!canGenerate(statusData)) return
     if (!ep?.id || !currentScope.value.appId) return
+
+    // If composerText is set and businessLogic is empty, sync from composerText
+    if (!businessLogic.value.trim() && conversation.composerText.value.trim()) {
+      businessLogic.value = conversation.composerText.value.trim()
+    }
 
     const currentBaseline = captureInputsBaseline()
 
@@ -638,9 +788,13 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
           previousTaskId: currentTaskId.value,
           answers: answersArray
         }
+        if (firstRoundSnapshot.value.examples) {
+          payload.examples = deepClone(firstRoundSnapshot.value.examples)
+        }
       }
     } else {
-      // Fresh generation
+      // Fresh generation or refine
+      const currentExamples = formatExamplesPayload(conversation.requestJson.value, conversation.responseJson.value)
       // Check if we can reuse exact payload from indeterminate failure (Defect 2 & 8)
       if (
         pendingCreate.value &&
@@ -663,6 +817,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
           tables: deepClone(tables),
           requirements: deepClone(requirements),
           relations: deepClone(relations),
+          examples: currentExamples ? deepClone(currentExamples) : undefined,
           baseline: currentBaseline
         }
 
@@ -673,10 +828,29 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
           requirements,
           relations
         }
+        if (currentExamples) {
+          payload.examples = currentExamples
+        }
+        if (isRefine && canRefine()) {
+          payload.refineTaskId = conversation.lastReadyTaskId.value
+        }
       }
     }
 
+    conversation.freezeInputForRound({
+      draft: deepClone(payload.draft),
+      tables: deepClone(payload.tables),
+      requirements: deepClone(payload.requirements),
+      relations: deepClone(payload.relations),
+      examples: payload.examples ? deepClone(payload.examples) : undefined,
+      baseline: currentBaseline
+    })
+
     await executeCreateWithPayload(payload, currentBaseline, isContinue)
+  }
+
+  async function refineTask(statusData?: SqlAgentStatus | null) {
+    return generateTask(statusData, { isContinue: false, isRefine: true })
   }
 
   async function cancelTask(): Promise<void> {
@@ -805,9 +979,11 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       }
 
       // Step 3: Success! Apply atomic 5 fields
+      conversation.isApplied.value = true
       if (options?.onApplySuccess) {
         options.onApplySuccess(validateRes.configPatch)
       }
+      appliedBaselineSnapshot.value = captureInputsBaseline()
 
       return true
     } catch (err: unknown) {
@@ -913,6 +1089,8 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     activeProposal,
     proposalTaskId,
     proposalBaselineSnapshot,
+    appliedBaselineSnapshot,
+    conversation,
 
     // Methods
     switchScope,
@@ -920,7 +1098,10 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     setOpen,
     isProposalExpired,
     canGenerate,
+    canRefine,
+    newConversation,
     generateTask,
+    refineTask,
     retryPendingCreate,
     retryPolling,
     cancelTask,

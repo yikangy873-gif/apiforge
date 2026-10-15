@@ -1,0 +1,74 @@
+生成方式：内置 image_gen，参考用户批注图编辑。
+用户补充：默认不展示表结构；这是界面默认折叠行为，不增加模型可见性开关。
+设计范围：左栏选完表后收起，保留已选表和管理入口；右侧只显示 SQL，并提供“应用到草稿”和“前往测试工作台”。
+本图为设计示意，SQL、字段和校验状态均为示例。
+
+Use case: ui-mockup
+Asset type: One revised high-fidelity desktop enterprise UI design screenshot for conversational SQL Agent.
+Primary request: Faithfully revise the attached annotated screenshot according to the user's notes. IMPORTANT clarification from the user: 默认不展示表结构 = database table structure is hidden by default in the UI. This is a display/layout preference; do NOT add a model privacy toggle or any switch saying the model cannot see schema.
+
+Input image 1: edit target and visual source. Preserve the source product 灵页 · 接口工厂, recognizable navy top navigation/workbench background dimmed behind a large white rounded SQL Agent modal, blue accent, Chinese enterprise UI. Remove every red handwritten annotation and red outline from the source. Produce the clean revised design, not an annotated screenshot. One image, one coherent primary screen, no collage, no alternatives.
+
+Target dimensions: match the supplied image's landscape aspect ratio 1586 x 992, compose at approximately 2560 x 1600 for crisp text. Never stretch or warp content.
+Style: pixel-sharp realistic polished web UI screenshot, white canvas, dark navy text, blue #0052d9 primary controls, pale blue #e7f0ff selected surfaces, thin #e6ebf2 dividers, muted #8b95a5 helper text. PingFang SC / system sans-serif for Chinese, monospace for code. Clean hierarchy, restrained 10-14px corners, consistent generous whitespace. Body typography 15-16px at a 1586-wide logical viewport. Keep the same contained modal treatment explicitly requested by the source. No ornamental art.
+
+GOAL: Select table(s), describe business logic in conversation and attach request/response examples, review SQL, explicitly apply generated configuration to current draft, then go to the existing test workbench. SQL shown is illustrative design content, no actual execution.
+
+Layout:
+- Full source-like navy app navigation along top: 灵页 · 接口工厂, 工作台, 接口管理, 数据源, 模型管理, 系统设置. Existing workbench softly dimmed behind the modal.
+- Large centered white modal occupying about 94% of screen width and 91% height.
+- Header 76px: blue sparkles symbol and title “SQL Agent”; subtitle “选好数据表，用对话生成 SQL”. On the right a subtle “设计预览” label, outline “模型管理 ↗” button and X.
+- Main content is now TWO spacious columns, roughly 57% conversational area on the LEFT and 43% SQL preview on RIGHT, a single vertical hairline divider.
+- CRITICAL: remove the permanently expanded database sidebar completely in this default state. There must be NO schema field table, NO field types, NO field details and NO schema tree visible.
+- A slim context strip at the very top of the chat column replaces the huge sidebar: table icon, “已选 1 张表”, a modest pill “public.bfm_user”, a right-aligned outline button “管理数据表” with a chevron. A tiny short muted line below may say “表结构默认隐藏”. This button represents reopening table selection and optional structure details; do not draw the opened panel.
+- No duplicate context rail, no left sidebar consuming width. The content itself begins with chat.
+
+LEFT conversational area:
+At top under the context strip a compact requirement summary line “当前需求” bold, followed by “姓名精确查询 · 返回列表 · 9 个字段”, at far right a small “展开” control. Keep this as one quiet row with no large card.
+Chat transcript with blue assistant sparkles avatar and blue circular “我” avatar. Assistant messages pale-gray/blue; clean readable spacing.
+1) User: “按姓名精确查询员工，返回字段参考下面的 JSON。”
+Below this message two code attachment cards side-by-side with clean headings “请求 JSON” and “返回 JSON（示例）”, tiny “编辑” actions. Request JSON exactly:
+{
+  "staffName": "XX"
+}
+Response JSON sample exactly:
+{
+  "staff_id": 230247,
+  "staff_name": "示例员工",
+  "staff_code": "DEMO001"
+}
+Below response sample small muted “共 9 个字段 · 展开”. Do not show real personal information.
+2) Assistant clarification headed “确认返回方式”, text “姓名可能重复，如何处理多条结果？”
+Two rows with radio selectors: selected “返回全部匹配员工（列表）” with muted helper “保留所有匹配记录”; unselected “补充唯一条件（单个对象）”. Small status “已回答”.
+3) User small message: “返回列表，保留全部匹配员工。”
+4) Assistant: “SQL 已生成。确认后可应用到草稿，再前往测试工作台。”
+A quiet suggested-action chip underneath: “改成模糊查询”.
+Bottom of chat pinned composer with plenty of height, placeholder “继续描述业务逻辑、关联关系，或粘贴 JSON…”. Bottom toolbar chips “＋ 请求 JSON”, “＋ 返回 JSON”, “关联说明”, blue “发送” button with send icon. Composer is a clear primary interaction area, no stack of static business forms.
+
+RIGHT preview area — ONLY SQL content:
+Heading “SQL 预览”; below it a small green pill “静态校验通过” and muted “待工作台测试”. A green static indicator is illustrative, do not indicate that a live DB test passed.
+Below heading a LARGE dark navy code editor occupying most of this column's vertical height. Editor top toolbar “PostgreSQL” on the left and copy icon + “复制” on the right. No tab bar whatsoever.
+Readable 16-line SQL, excellent monospace syntax highlighting with muted line numbers, blue keywords, pale identifier text, cyan parameter:
+SELECT
+    staff_id,
+    staff_name,
+    staff_code,
+    email,
+    phone,
+    address,
+    created_date,
+    state,
+    state_date
+FROM public.bfm_user
+WHERE staff_name = :staffName;
+Fit naturally in editor; no wrapped partial SQL names, no blank mini-card layout. No LIMIT 1.
+CRITICAL: Right column must NOT show parameter-binding tables, request examples, response JSON, response fields, change summaries/diff, or tabs named 入参/请求示例/响应/差异. The entire result pane is reserved for SQL, an understated helper line, and the two actions.
+Beneath the editor muted helper text “应用到草稿后，可在测试工作台验证结果”.
+At bottom of the right column place exactly two prominent adjacent buttons with balanced padding:
+first solid blue primary button “应用到草稿”
+second blue-outlined supporting button “前往测试工作台 ↗”
+Both labels fully visible and in correct Chinese. Applying is an explicit manual draft action. Navigating to test is a separate action, no auto-run or auto-publish.
+Use the available vertical space for a spacious code pane, not additional feature inventory.
+
+Modal footer: slim full-width separated footer, left muted “草稿待应用 · 测试由你在工作台发起”, right a neutral “关闭” button only. Do NOT duplicate the apply/test buttons in the footer, and do not retain old “回填到工作台”.
+Constraints: Respect the user's “default hide structure” clarification. Do not add a model/schema disclosure switch. Preserve the reference's product identity, dialog container, business example and overall style; improve only annotated layout. Do not redesign unrelated navigation. One focused screenshot only. No external annotations, callouts, explanatory title outside UI, watermark, device mockup, browser chrome, gibberish or clipped labels. The Chinese text and two requested CTA labels are especially important.

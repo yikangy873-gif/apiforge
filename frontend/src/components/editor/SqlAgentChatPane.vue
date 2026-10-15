@@ -1,0 +1,903 @@
+<script setup lang="ts">
+import { ref, computed, watch, nextTick } from 'vue'
+import {
+  Sparkles, Send, RefreshCw, Loader2, AlertCircle, CheckCircle2,
+  ChevronDown, ChevronRight, FileCode, CornerDownLeft, RotateCcw
+} from 'lucide-vue-next'
+import type { SqlAgentClarificationQuestion } from '../../api/sqlAgent'
+import type { ChatMessage, ChatMessageUser, ChatMessageAssistant } from '../../sqlAgentConversation'
+import SqlAgentJsonExamples from './SqlAgentJsonExamples.vue'
+
+const props = defineProps<{
+  messages: ChatMessage[]
+  businessLogic: string
+  inputsList: string[]
+  outputsList: string[]
+  relationsList: string[]
+  requestJson: string
+  responseJson: string
+  requestError?: string | null
+  responseError?: string | null
+  isBusy: boolean
+  isCreating: boolean
+  cancelling: boolean
+  taskError: string | null
+  taskErrorCode: string | null
+  taskRequestId: string | null
+  clarificationQuestions?: SqlAgentClarificationQuestion[]
+  clarificationAnswers: Record<string, string>
+  canSend: boolean
+  activeTaskStatus?: string
+  lastReadyTaskId?: string
+  canRefine?: boolean
+  composerText: string
+  currentTaskId?: string
+  canRetryPending?: boolean
+  canRetryPolling?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'send', text: string): void
+  (e: 'refine', text: string): void
+  (e: 'submitClarification'): void
+  (e: 'retryPending'): void
+  (e: 'retryPolling'): void
+  (e: 'cancel'): void
+  (e: 'newConversation'): void
+  (e: 'update:requestJson', val: string): void
+  (e: 'update:responseJson', val: string): void
+  (e: 'update:clarificationAnswer', payload: { id: string; val: string }): void
+  (e: 'update:composerText', val: string): void
+}>()
+
+const isComposing = ref(false)
+const showRequirements = ref(false)
+const showRequestCard = ref(false)
+const showResponseCard = ref(false)
+const transcriptRef = ref<HTMLElement | null>(null)
+
+// Auto scroll chat transcript on new messages
+watch(
+  () => props.messages.length,
+  async () => {
+    await nextTick()
+    if (transcriptRef.value) {
+      transcriptRef.value.scrollTop = transcriptRef.value.scrollHeight
+    }
+  }
+)
+
+function handleKeyDown(e: KeyboardEvent) {
+  if (e.isComposing || isComposing.value) {
+    return
+  }
+
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault()
+    handleSend()
+  }
+}
+
+function handleSend() {
+  const text = props.composerText.trim()
+  if (!text || !props.canSend || props.isBusy || props.cancelling) {
+    return
+  }
+
+  if (props.canRefine) {
+    emit('refine', text)
+  } else {
+    emit('send', text)
+  }
+}
+
+function handleApplySuggestion(action: string) {
+  emit('update:composerText', action)
+}
+
+function handleRetry() {
+  if (props.canRetryPending) {
+    emit('retryPending')
+  } else if (props.canRetryPolling) {
+    emit('retryPolling')
+  }
+}
+
+const statusText = computed(() => {
+  switch (props.activeTaskStatus) {
+    case 'queued':
+      return '正在排队等待处理…'
+    case 'preparing_context':
+      return '正在读取真实表结构与配置…'
+    case 'understanding':
+      return '正在理解业务逻辑与关联规则…'
+    case 'generating':
+      return '正在生成 SQL 提案…'
+    case 'validating':
+      return '正在静态校验生成结果…'
+    default:
+      return '处理中…'
+  }
+})
+</script>
+
+<template>
+  <div class="chat-pane-root">
+    <!-- Top Collapsible Current Requirements Strip -->
+    <div class="requirements-summary-bar">
+      <button
+        type="button"
+        class="req-toggle-btn"
+        :aria-expanded="showRequirements"
+        @click="showRequirements = !showRequirements"
+      >
+        <ChevronDown v-if="showRequirements" :size="14" />
+        <ChevronRight v-else :size="14" />
+        <span class="req-title">当前需求</span>
+        <span v-if="businessLogic" class="req-preview-text">
+          · {{ businessLogic.slice(0, 30) }}{{ businessLogic.length > 30 ? '...' : '' }}
+        </span>
+        <span v-else class="req-preview-empty">· 尚未提交业务需求</span>
+      </button>
+
+      <div v-if="showRequirements" class="req-details-content">
+        <div v-if="businessLogic" class="req-item">
+          <span class="req-label">业务逻辑:</span>
+          <span class="req-val">{{ businessLogic }}</span>
+        </div>
+        <div v-if="inputsList.length" class="req-item">
+          <span class="req-label">入参说明:</span>
+          <div class="tag-row">
+            <span v-for="(item, idx) in inputsList" :key="idx" class="spec-tag">{{ item }}</span>
+          </div>
+        </div>
+        <div v-if="outputsList.length" class="req-item">
+          <span class="req-label">出参说明:</span>
+          <div class="tag-row">
+            <span v-for="(item, idx) in outputsList" :key="idx" class="spec-tag">{{ item }}</span>
+          </div>
+        </div>
+        <div v-if="relationsList.length" class="req-item">
+          <span class="req-label">表关联说明:</span>
+          <div class="tag-row">
+            <span v-for="(item, idx) in relationsList" :key="idx" class="spec-tag">{{ item }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Chat Messages Transcript -->
+    <div ref="transcriptRef" class="chat-transcript">
+      <!-- Empty state when no conversation yet -->
+      <div v-if="!messages.length" class="chat-empty-intro">
+        <div class="empty-icon-wrap">
+          <Sparkles :size="28" />
+        </div>
+        <h3 class="empty-title">选好数据表，用对话生成 SQL</h3>
+        <p class="empty-desc">
+          在下方直接输入你的业务逻辑、关联规则，或粘贴请求/返回 JSON 示例。SQL Agent 将基于真实表结构为你生成配置。
+        </p>
+      </div>
+
+      <!-- Messages list -->
+      <div v-for="msg in messages" :key="msg.id" class="message-wrapper" :class="msg.role">
+        <!-- User Message -->
+        <template v-if="msg.role === 'user'">
+          <div class="avatar user-avatar">我</div>
+          <div class="message-content user-bubble">
+            <div class="message-text">{{ (msg as ChatMessageUser).content }}</div>
+
+            <!-- Attached example cards if provided in this turn -->
+            <div
+              v-if="(msg as ChatMessageUser).examples?.requestJson || (msg as ChatMessageUser).examples?.responseJson"
+              class="message-attachments"
+            >
+              <div v-if="(msg as ChatMessageUser).examples?.requestJson" class="attachment-chip">
+                <FileCode :size="12" />
+                <span>请求 JSON: {{ (msg as ChatMessageUser).examples?.requestJson }}</span>
+              </div>
+              <div v-if="(msg as ChatMessageUser).examples?.responseJson" class="attachment-chip">
+                <FileCode :size="12" />
+                <span>返回 JSON: {{ (msg as ChatMessageUser).examples?.responseJson }}</span>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- Assistant Message -->
+        <template v-else-if="msg.role === 'assistant'">
+          <div class="avatar assistant-avatar">
+            <Sparkles :size="16" />
+          </div>
+          <div class="message-content assistant-bubble">
+            <div class="message-text">{{ (msg as ChatMessageAssistant).content }}</div>
+
+            <!-- Clarification Questions in message -->
+            <div
+              v-if="(msg as ChatMessageAssistant).status === 'needs_clarification' && (msg as ChatMessageAssistant).questions?.length"
+              class="clarification-card"
+              :class="{ 'clarification-card-readonly': (msg as ChatMessageAssistant).taskId !== currentTaskId || (msg as ChatMessageAssistant).answeredQuestions }"
+            >
+              <div class="clarification-header">
+                <AlertCircle :size="14" />
+                <span>{{ (msg as ChatMessageAssistant).taskId === currentTaskId && !(msg as ChatMessageAssistant).answeredQuestions ? '规则澄清' : '历史规则澄清（只读）' }}</span>
+              </div>
+              <div
+                v-for="q in (msg as ChatMessageAssistant).questions"
+                :key="q.id"
+                class="clarification-item"
+              >
+                <label :for="'q-input-' + q.id" class="q-label">{{ q.text || q.question }}</label>
+                <input
+                  v-if="(msg as ChatMessageAssistant).taskId === currentTaskId && !(msg as ChatMessageAssistant).answeredQuestions"
+                  :id="'q-input-' + q.id"
+                  :value="clarificationAnswers[q.id] || ''"
+                  type="text"
+                  class="clarification-input"
+                  placeholder="填写你的确认说明…"
+                  :disabled="isBusy || cancelling"
+                  @input="emit('update:clarificationAnswer', { id: q.id, val: ($event.target as HTMLInputElement).value })"
+                />
+                <div v-else class="clarification-answered-text">
+                  {{ (msg as ChatMessageAssistant).answeredQuestions?.[q.id] || '（已回答或已过期）' }}
+                </div>
+              </div>
+
+              <div
+                v-if="(msg as ChatMessageAssistant).taskId === currentTaskId && !(msg as ChatMessageAssistant).answeredQuestions"
+                class="clarification-actions"
+              >
+                <button
+                  type="button"
+                  class="btn-primary-sm"
+                  :disabled="isBusy || cancelling"
+                  @click="emit('submitClarification')"
+                >
+                  <Send :size="12" /> 提交回答并继续
+                </button>
+              </div>
+            </div>
+
+            <!-- Suggested Action Chips -->
+            <div
+              v-if="(msg as ChatMessageAssistant).suggestedActions?.length"
+              class="suggested-chips"
+            >
+              <button
+                v-for="(act, idx) in (msg as ChatMessageAssistant).suggestedActions"
+                :key="idx"
+                type="button"
+                class="suggest-chip"
+                @click="handleApplySuggestion(act)"
+              >
+                {{ act }}
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <!-- System Message -->
+        <template v-else-if="msg.role === 'system'">
+          <div class="system-message" :class="msg.level">
+            <span>{{ msg.content }}</span>
+          </div>
+        </template>
+      </div>
+
+      <!-- Active in-progress spinner banner -->
+      <div v-if="isBusy" class="generation-progress-box">
+        <Loader2 :size="16" class="spin" />
+        <span class="progress-text">{{ statusText }}</span>
+        <button
+          type="button"
+          class="btn-cancel-task"
+          :disabled="cancelling"
+          @click="emit('cancel')"
+        >
+          {{ cancelling ? '取消中...' : (isCreating ? '停止等待' : '停止生成') }}
+        </button>
+      </div>
+
+      <!-- Task Error Banner -->
+      <div v-if="taskError" class="task-error-box" role="alert">
+        <AlertCircle :size="16" />
+        <div class="error-info">
+          <div class="error-text">{{ taskError }}</div>
+          <div v-if="taskErrorCode || taskRequestId" class="error-meta">
+            <span v-if="taskErrorCode">代码: {{ taskErrorCode }}</span>
+            <span v-if="taskRequestId">请求ID: {{ taskRequestId }}</span>
+          </div>
+        </div>
+        <div v-if="canRetryPending || canRetryPolling" class="error-actions">
+          <button
+            type="button"
+            class="btn-retry"
+            @click="handleRetry"
+          >
+            <RefreshCw :size="12" />
+            <span>{{ canRetryPending ? '重试发起' : '重试查询' }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Editable JSON Examples Cards -->
+    <SqlAgentJsonExamples
+      :request-json="requestJson"
+      :response-json="responseJson"
+      :request-error="requestError"
+      :response-error="responseError"
+      :show-request-card="showRequestCard"
+      :show-response-card="showResponseCard"
+      :disabled="isBusy || cancelling"
+      @update:request-json="emit('update:requestJson', $event)"
+      @update:response-json="emit('update:responseJson', $event)"
+      @update:show-request-card="showRequestCard = $event"
+      @update:show-response-card="showResponseCard = $event"
+    />
+
+    <!-- Bottom Composer Area -->
+    <div class="composer-container">
+      <!-- Composer Toolbar -->
+      <div class="composer-toolbar">
+        <div class="toolbar-left">
+          <button
+            type="button"
+            class="chip-tool-btn"
+            :class="{ active: showRequestCard }"
+            @click="showRequestCard = !showRequestCard"
+          >
+            + 请求 JSON
+          </button>
+          <button
+            type="button"
+            class="chip-tool-btn"
+            :class="{ active: showResponseCard }"
+            @click="showResponseCard = !showResponseCard"
+          >
+            + 返回 JSON
+          </button>
+        </div>
+        <div class="toolbar-right">
+          <button
+            type="button"
+            class="tool-text-btn"
+            title="开启新对话（不清除工作台草稿与选表）"
+            @click="emit('newConversation')"
+          >
+            <RotateCcw :size="12" />
+            <span>新对话</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Textarea Input and Send Button -->
+      <div class="composer-input-wrapper">
+        <textarea
+          id="sql-agent-chat-composer"
+          :value="composerText"
+          class="composer-textarea"
+          rows="3"
+          placeholder="继续描述业务逻辑、关联关系，或粘贴 JSON…"
+          :disabled="isBusy || cancelling"
+          @compositionstart="isComposing = true"
+          @compositionend="isComposing = false"
+          @input="emit('update:composerText', ($event.target as HTMLTextAreaElement).value)"
+          @keydown="handleKeyDown"
+        />
+
+        <div class="composer-actions">
+          <span class="shortcut-tip">
+            <CornerDownLeft :size="11" />
+            <span>Ctrl/Cmd+Enter 发送</span>
+          </span>
+          <button
+            type="button"
+            class="btn-send"
+            :disabled="!composerText.trim() || !canSend || isBusy || cancelling"
+            @click="handleSend"
+          >
+            <Send :size="14" />
+            <span>发送</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.chat-pane-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background-color: #ffffff;
+}
+
+/* Requirements Summary Strip */
+.requirements-summary-bar {
+  border-bottom: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  padding: 0.5rem 0.75rem;
+}
+
+.req-toggle-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  background: none;
+  border: none;
+  font-size: 0.75rem;
+  color: #334155;
+  cursor: pointer;
+  padding: 0;
+  width: 100%;
+  text-align: left;
+}
+
+.req-title {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.req-preview-text {
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.req-preview-empty {
+  color: #94a3b8;
+}
+
+.req-details-content {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+}
+
+.req-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.req-label {
+  color: #64748b;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.req-val {
+  color: #0f172a;
+}
+
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.spec-tag {
+  background-color: #e2e8f0;
+  color: #334155;
+  padding: 0.125rem 0.375rem;
+  border-radius: 4px;
+  font-size: 0.6875rem;
+}
+
+/* Chat Transcript */
+.chat-transcript {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.chat-empty-intro {
+  margin: auto;
+  text-align: center;
+  max-width: 360px;
+  padding: 2rem 1rem;
+}
+
+.empty-icon-wrap {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #2563eb;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 0.75rem;
+}
+
+.empty-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #0f172a;
+  margin: 0 0 0.5rem 0;
+}
+
+.empty-desc {
+  font-size: 0.8125rem;
+  color: #64748b;
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* Messages */
+.message-wrapper {
+  display: flex;
+  gap: 0.625rem;
+  max-width: 88%;
+}
+
+.message-wrapper.user {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+
+.message-wrapper.assistant {
+  align-self: flex-start;
+}
+
+.avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.user-avatar {
+  background-color: #2563eb;
+  color: #ffffff;
+}
+
+.assistant-avatar {
+  background: linear-gradient(135deg, #3b82f6, #60a5fa);
+  color: #ffffff;
+}
+
+.message-content {
+  padding: 0.625rem 0.875rem;
+  border-radius: 10px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.user-bubble {
+  background-color: #2563eb;
+  color: #ffffff;
+  border-bottom-right-radius: 2px;
+}
+
+.assistant-bubble {
+  background-color: #f1f5f9;
+  color: #0f172a;
+  border-bottom-left-radius: 2px;
+}
+
+.message-text {
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.message-attachments {
+  margin-top: 0.375rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.6875rem;
+  background-color: rgba(255, 255, 255, 0.2);
+  padding: 0.125rem 0.375rem;
+  border-radius: 4px;
+}
+
+/* Clarification Card */
+.clarification-card {
+  margin-top: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  background-color: #ffffff;
+}
+
+.clarification-header {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-weight: 600;
+  color: #1d4ed8;
+  font-size: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.clarification-item {
+  margin-bottom: 0.5rem;
+}
+
+.q-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #334155;
+  margin-bottom: 0.25rem;
+}
+
+.clarification-input {
+  width: 100%;
+  font-size: 0.75rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
+.clarification-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.5rem;
+}
+
+.btn-primary-sm {
+  background-color: #2563eb;
+  color: #ffffff;
+  border: none;
+  border-radius: 4px;
+  padding: 0.25rem 0.625rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
+}
+
+.btn-primary-sm:hover:not(:disabled) {
+  background-color: #1d4ed8;
+}
+
+/* Suggested chips */
+.suggested-chips {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.suggest-chip {
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #2563eb;
+  font-size: 0.75rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.suggest-chip:hover {
+  background-color: #eff6ff;
+  border-color: #93c5fd;
+}
+
+/* Progress Box */
+.generation-progress-box {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem 0.875rem;
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  color: #1e40af;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.progress-text {
+  flex: 1;
+}
+
+.btn-cancel-task {
+  font-size: 0.75rem;
+  background: none;
+  border: 1px solid #93c5fd;
+  color: #1d4ed8;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.btn-cancel-task:hover:not(:disabled) {
+  background-color: #dbeafe;
+}
+
+/* Error Box */
+.task-error-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.625rem 0.875rem;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  color: #991b1b;
+}
+
+.error-info {
+  flex: 1;
+}
+
+.error-text {
+  font-weight: 500;
+}
+
+.error-meta {
+  margin-top: 0.25rem;
+  font-size: 0.6875rem;
+  color: #b91c1c;
+  display: flex;
+  gap: 0.625rem;
+}
+
+.btn-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  background-color: #ffffff;
+  border: 1px solid #f87171;
+  color: #b91c1c;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+/* Composer Container */
+.composer-container {
+  border-top: 1px solid #e2e8f0;
+  padding: 0.625rem 0.75rem;
+  background-color: #ffffff;
+}
+
+.composer-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.375rem;
+}
+
+.toolbar-left {
+  display: flex;
+  gap: 0.375rem;
+}
+
+.chip-tool-btn {
+  background-color: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  color: #475569;
+  font-size: 0.6875rem;
+  padding: 0.125rem 0.375rem;
+  cursor: pointer;
+}
+
+.chip-tool-btn.active {
+  background-color: #eff6ff;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+
+.tool-text-btn {
+  background: none;
+  border: none;
+  color: #64748b;
+  font-size: 0.6875rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
+  padding: 0.125rem 0.25rem;
+}
+
+.tool-text-btn:hover {
+  color: #0f172a;
+}
+
+.composer-input-wrapper {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.composer-textarea {
+  width: 100%;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: #0f172a;
+  padding: 0.5rem 0.625rem;
+  padding-bottom: 2rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  outline: none;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.composer-textarea:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15);
+}
+
+.composer-actions {
+  position: absolute;
+  bottom: 0.375rem;
+  right: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.shortcut-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.6875rem;
+  color: #94a3b8;
+}
+
+.btn-send {
+  background-color: #2563eb;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 0.3125rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.btn-send:hover:not(:disabled) {
+  background-color: #1d4ed8;
+}
+
+.btn-send:disabled {
+  background-color: #cbd5e1;
+  cursor: not-allowed;
+}
+</style>

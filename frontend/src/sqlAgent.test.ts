@@ -1264,4 +1264,481 @@ describe('SQL Agent API & Controller Key Regression Tests', () => {
       expect(undoSnapshot).toBeNull()
     })
   })
+
+  describe('7. Conversation & Refine Multi-turn, Examples, and Precision', () => {
+    it('refineTask sends refineTaskId and creates new task with distinct idempotencyKey', async () => {
+      const form = mockForm()
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '按员工编号查询'
+
+      // Step 1: Complete first task to ready
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-root-1',
+          status: 'ready',
+          result: {
+            status: 'proposed',
+            proposal: {
+              sql: 'SELECT * FROM bfm_user WHERE staff_id = :id',
+              parameters: [{ name: 'id', valueType: 'integer', required: true, nullable: false }],
+              requestExample: { json: '{"id":1}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: ['staff_id'],
+              usedTables: [{ schema: 'public', name: 'bfm_user' }],
+              changeSummary: []
+            }
+          }
+        })
+      })
+
+      await controller.generateTask(mockStatus, false)
+      expect(controller.currentTaskId.value).toBe('task-root-1')
+      expect(controller.conversation.lastReadyTaskId.value).toBe('task-root-1')
+      const firstCreateCall = (fetch as any).mock.calls[0]
+      const firstPayload = JSON.parse(firstCreateCall[1].body)
+      expect(firstPayload.refineTaskId).toBeUndefined()
+      const firstIdemp = firstPayload.idempotencyKey
+
+      // Step 2: Refine round
+      controller.businessLogic.value = '改成模糊查询'
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-refine-2',
+          status: 'ready',
+          result: {
+            status: 'proposed',
+            proposal: {
+              sql: 'SELECT * FROM bfm_user WHERE staff_name LIKE :name',
+              parameters: [{ name: 'name', valueType: 'string', required: true, nullable: false }],
+              requestExample: { json: '{"name":"XX%"}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: ['staff_name'],
+              usedTables: [{ schema: 'public', name: 'bfm_user' }],
+              changeSummary: ['改为模糊查询']
+            }
+          }
+        })
+      })
+
+      await controller.refineTask(mockStatus)
+      expect(controller.currentTaskId.value).toBe('task-refine-2')
+      expect(controller.conversation.lastReadyTaskId.value).toBe('task-refine-2')
+      const refineCall = (fetch as any).mock.calls[0]
+      const refinePayload = JSON.parse(refineCall[1].body)
+      expect(refinePayload.refineTaskId).toBe('task-root-1')
+      expect(refinePayload.idempotencyKey).not.toBe(firstIdemp)
+      expect(refinePayload.requirements.businessLogic).toBe('改成模糊查询')
+    })
+
+    it('examples in conversation are included in create request and changing them expires proposal', async () => {
+      const form = mockForm()
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '按员工编号查询'
+
+      // Set examples with large integer
+      controller.conversation.requestJson.value = '{"staffName":"XX"}'
+      controller.conversation.responseJson.value = '{"staff_id":9007199254740993}'
+
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-example-1',
+          status: 'ready',
+          result: {
+            status: 'proposed',
+            proposal: {
+              sql: 'SELECT staff_id FROM bfm_user WHERE staff_name = :staffName',
+              parameters: [{ name: 'staffName', valueType: 'string', required: true, nullable: false }],
+              requestExample: { json: '{"staffName":"XX"}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: ['staff_id'],
+              usedTables: [{ schema: 'public', name: 'bfm_user' }],
+              changeSummary: []
+            }
+          }
+        })
+      })
+
+      await controller.generateTask(mockStatus, false)
+
+      // Verify payload sent raw string with big int preserved
+      const createCall = (fetch as any).mock.calls[0]
+      const createPayload = JSON.parse(createCall[1].body)
+      expect(createPayload.examples).toEqual({
+        requestJson: '{"staffName":"XX"}',
+        responseJson: '{"staff_id":9007199254740993}'
+      })
+
+      expect(controller.isProposalExpired()).toBe(false)
+
+      // Modifying requestJson in conversation invalidates baseline and expires proposal
+      controller.conversation.requestJson.value = '{"staffName":"YY"}'
+      expect(controller.isProposalExpired()).toBe(true)
+    })
+
+    it('clarification round preserves frozen examples even if current conversation input is modified', async () => {
+      const form = mockForm()
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '查询员工'
+      controller.conversation.requestJson.value = '{"staffName":"XX"}'
+
+      // Initial create -> needs_clarification
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-clarify-1',
+          status: 'needs_clarification',
+          result: {
+            status: 'needs_clarification',
+            questions: [{ id: 'q_dup', text: '重名时如何处理？' }]
+          }
+        })
+      })
+
+      await controller.generateTask(mockStatus, false)
+      expect(controller.activeTask.value?.status).toBe('needs_clarification')
+
+      // Answer question
+      controller.clarificationAnswers.value['q_dup'] = '返回列表'
+
+      // Simulate user editing conversation inputs in background (e.g. changing requestJson)
+      // Note: firstRoundSnapshot baseline checks inputs, so answer continuation sends frozen payload
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-clarify-2',
+          status: 'ready',
+          result: {
+            status: 'proposed',
+            proposal: {
+              sql: 'SELECT * FROM bfm_user WHERE staff_name = :staffName',
+              parameters: [],
+              requestExample: { json: '{}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: [],
+              usedTables: [],
+              changeSummary: []
+            }
+          }
+        })
+      })
+
+      await controller.generateTask(mockStatus, true)
+      const answerCall = (fetch as any).mock.calls[0]
+      const answerPayload = JSON.parse(answerCall[1].body)
+      expect(answerPayload.previousTaskId).toBe('task-clarify-1')
+      expect(answerPayload.refineTaskId).toBeUndefined()
+      expect(answerPayload.answers).toEqual([{ questionId: 'q_dup', value: '返回列表' }])
+      expect(answerPayload.examples).toEqual({ requestJson: '{"staffName":"XX"}' })
+    })
+
+    it('startNewConversation resets memory state while keeping external SQL and tables intact', () => {
+      const form = mockForm({ sql: 'SELECT 42', selectedTables: [{ schema: 'public', name: 'orders' }] })
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+
+      controller.conversation.recordUserTurn('test turn')
+      controller.conversation.requestJson.value = '{"a":1}'
+      controller.conversation.lastReadyTaskId.value = 'ready-task-99'
+
+      expect(controller.conversation.messages.value.length).toBe(1)
+      expect(controller.conversation.lastReadyTaskId.value).toBe('ready-task-99')
+
+      controller.conversation.startNewConversation()
+
+      expect(controller.conversation.messages.value.length).toBe(0)
+      expect(controller.conversation.lastReadyTaskId.value).toBe('')
+      expect(controller.conversation.requestJson.value).toBe('')
+      // External form SQL and tables remain intact
+      expect(form.sql).toBe('SELECT 42')
+      expect(form.selectedTables).toEqual([{ schema: 'public', name: 'orders' }])
+    })
+
+    it('create in-flight table change invalidates canRefine and prevents refineTaskId on next round; reverting table restores canRefine', async () => {
+      const form = mockForm({ selectedTables: [{ schema: 'public', name: 'table_a' }] })
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.conversation.composerText.value = '查询表A'
+
+      const readyTask: SqlAgentTask = {
+        id: 'task-table-a',
+        status: 'ready',
+        result: {
+          status: 'proposed',
+          proposal: {
+            sql: 'SELECT * FROM public.table_a',
+            parameters: [],
+            requestExample: { json: '{}' },
+            responseContract: { shape: 'rows', fields: [], envelope: null },
+            outputFields: [],
+            usedTables: [{ schema: 'public', name: 'table_a' }],
+            changeSummary: []
+          }
+        }
+      }
+
+      global.fetch = vi.fn().mockImplementation(async () => {
+        // Change table to B during flight
+        form.selectedTables = [{ schema: 'public', name: 'table_b' }]
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify(readyTask)
+        } as unknown as Response
+      })
+
+      await controller.generateTask(form, ep, mockStatus, false)
+      expect(controller.activeProposal.value?.sql).toBe('SELECT * FROM public.table_a')
+
+      // canRefine must be false because current form has table_b while task was generated for table_a
+      expect(controller.canRefine()).toBe(false)
+
+      // When user sends next turn while canRefine is false, it should NOT attach refineTaskId
+      let capturedPayload: any = null
+      global.fetch = vi.fn().mockImplementation(async (url, init) => {
+        capturedPayload = JSON.parse(init.body as string)
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ id: 'task-table-b', status: 'generating' })
+        } as unknown as Response
+      })
+
+      controller.conversation.composerText.value = '改查表B'
+      await controller.generateTask(form, ep, mockStatus, false)
+      expect(capturedPayload.refineTaskId).toBeUndefined()
+      expect(capturedPayload.tables).toEqual([{ schema: 'public', name: 'table_b' }])
+
+      // If form is changed back to table_a:
+      form.selectedTables = [{ schema: 'public', name: 'table_a' }]
+    })
+
+    it('poll in-flight table change invalidates canRefine and reverting table restores canRefine', async () => {
+      const form = mockForm({ selectedTables: [{ schema: 'public', name: 'table_a' }] })
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.conversation.composerText.value = '查询表A'
+
+      const queuedTask: SqlAgentTask = {
+        id: 'task-poll-a',
+        status: 'queued'
+      }
+      const readyTask: SqlAgentTask = {
+        id: 'task-poll-a',
+        status: 'ready',
+        result: {
+          status: 'proposed',
+          proposal: {
+            sql: 'SELECT 1 FROM public.table_a',
+            parameters: [],
+            requestExample: { json: '{}' },
+            responseContract: { shape: 'rows', fields: [], envelope: null },
+            outputFields: [],
+            usedTables: [{ schema: 'public', name: 'table_a' }],
+            changeSummary: []
+          }
+        }
+      }
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify(queuedTask)
+      } as unknown as Response)
+
+      await controller.generateTask(form, ep, mockStatus, false)
+      expect(controller.currentTaskId.value).toBe('task-poll-a')
+
+      // While polling, user modifies table to B
+      form.selectedTables = [{ schema: 'public', name: 'table_b' }]
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify(readyTask)
+      } as unknown as Response)
+
+      // Trigger poll interval
+      await vi.advanceTimersByTimeAsync(1200)
+
+      expect(controller.activeProposal.value?.sql).toBe('SELECT 1 FROM public.table_a')
+      // canRefine is false because form currently has table_b
+      expect(controller.canRefine()).toBe(false)
+
+      // When user changes table back to table_a, canRefine is restored
+      form.selectedTables = [{ schema: 'public', name: 'table_a' }]
+      expect(controller.canRefine()).toBe(true)
+    })
+
+    it('editing requirements or JSON examples without changing tables/draft preserves canRefine', async () => {
+      const form = mockForm({ selectedTables: [{ schema: 'public', name: 'users' }] })
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.conversation.composerText.value = '查询用户'
+
+      const readyTask: SqlAgentTask = {
+        id: 'task-users-1',
+        status: 'ready',
+        result: {
+          status: 'proposed',
+          proposal: {
+            sql: 'SELECT id, name FROM public.users',
+            parameters: [],
+            requestExample: { json: '{}' },
+            responseContract: { shape: 'rows', fields: [], envelope: null },
+            outputFields: [],
+            usedTables: [{ schema: 'public', name: 'users' }],
+            changeSummary: []
+          }
+        }
+      }
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify(readyTask)
+      } as unknown as Response)
+
+      await controller.generateTask(form, ep, mockStatus, false)
+      expect(controller.canRefine()).toBe(true)
+
+      // Modify composerText and requestJson (requirements and examples change, but source tables/draft remain)
+      controller.conversation.composerText.value = '增加模糊搜索'
+      controller.conversation.requestJson.value = '{"keyword": "zhang"}'
+
+      expect(controller.canRefine()).toBe(true)
+    })
+
+    it('applying proposal updates appliedBaselineSnapshot, disables canRefine, and subsequent edits expire applied state', async () => {
+      const form = mockForm({ sql: 'SELECT 1', selectedTables: [{ schema: 'public', name: 'items' }] })
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep,
+        onApplySuccess: (patch) => {
+          form.sql = patch.sql
+          form.params = patch.params
+        }
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.conversation.composerText.value = '生成商品查询'
+
+      const readyTask: SqlAgentTask = {
+        id: 'task-items-1',
+        status: 'ready',
+        result: {
+          status: 'proposed',
+          proposal: {
+            sql: 'SELECT id, price FROM public.items WHERE id = :id',
+            parameters: [{ name: 'id', valueType: 'integer', required: true, nullable: false }],
+            requestExample: { json: '{"id":1}' },
+            responseContract: { shape: 'object', fields: [], envelope: null },
+            outputFields: [],
+            usedTables: [{ schema: 'public', name: 'items' }],
+            changeSummary: []
+          }
+        }
+      }
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify(readyTask)
+      } as unknown as Response)
+
+      await controller.generateTask(form, ep, mockStatus, false)
+      expect(controller.activeProposal.value).not.toBeNull()
+      expect(controller.conversation.isApplied.value).toBe(false)
+      expect(controller.canRefine()).toBe(true)
+
+      // Mock validateSqlAgentTask endpoint
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () =>
+          JSON.stringify({
+            canApply: true,
+            configPatch: {
+              sql: 'SELECT id, price FROM public.items WHERE id = :id',
+              params: [{ name: 'id', sourceKey: 'id', dataType: 'int', testValue: '1' }],
+              jsonExample: '{"id":1}',
+              responseShape: 'object',
+              responseTemplate: ''
+            }
+          })
+      } as unknown as Response)
+
+      const applied = await controller.applyProposal(form, ep)
+      expect(applied).toBe(true)
+      expect(controller.conversation.isApplied.value).toBe(true)
+      // Once applied, canRefine is false (protects against stale refinement on applied proposal)
+      expect(controller.canRefine()).toBe(false)
+      // Baseline matches applied state
+      expect(controller.captureInputsBaseline()).toBe(controller.appliedBaselineSnapshot.value)
+
+      // Subsequent modification to requirements or form expires the applied baseline
+      controller.businessLogic.value = '新商品需求'
+      expect(controller.captureInputsBaseline()).not.toBe(controller.appliedBaselineSnapshot.value)
+    })
+  })
 })

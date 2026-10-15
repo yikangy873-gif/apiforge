@@ -463,6 +463,11 @@ function closeSqlAgent() {
   sqlAgentButtonRef.value?.focus()
 }
 
+function handleSqlAgentGoToTest() {
+  closeSqlAgent()
+  testModalOpen.value = true
+}
+
 function handleApplySqlAgent(patch: SqlAgentValidateResult['configPatch']) {
   if (autoSyncTimer) {
     clearTimeout(autoSyncTimer)
@@ -1595,7 +1600,7 @@ onBeforeUnmount(() => {
 
             <!-- SQL Code Editor -->
             <div class="sql-editor-container">
-              <TableContextPanel v-if="tablesOpen && section === 'work'" id="sql-table-context" :key="`${route.params.endpointId ?? 'new'}:${form.datasourceId ?? ''}`" :datasource-id="form.datasourceId" :datasource-schema="sources.find(source => source.id === form.datasourceId)?.schema" :sql="form.sql" :model-value="form.selectedTables ?? []" @update:model-value="form.selectedTables = $event" />
+              <TableContextPanel v-if="tablesOpen && section === 'work' && !sqlAgentOpen" id="sql-table-context" :key="`${route.params.endpointId ?? 'new'}:${form.datasourceId ?? ''}`" :datasource-id="form.datasourceId" :datasource-schema="sources.find(source => source.id === form.datasourceId)?.schema" :sql="form.sql" :model-value="form.selectedTables ?? []" @update:model-value="form.selectedTables = $event" />
               <CodeEditor ref="editor" v-model="form.sql" label="SQL 编辑器" :diagnostics="diagnostics" @parameter-click="focusParamInEditor($event)" placeholder="SELECT staff_id, staff_name FROM staff WHERE staff_id = :staffId;" class="primary-sql-editor" />
             </div>
 
@@ -2283,10 +2288,13 @@ onBeforeUnmount(() => {
       :endpoint="endpoint"
       :form="form"
       :datasource-name="sources.find(source => source.id === form.datasourceId)?.name || ''"
+      :datasource-schema="sources.find(source => source.id === form.datasourceId)?.schema"
       :status-data="sqlAgentStatus"
       @close="closeSqlAgent"
       @apply="handleApplySqlAgent"
       @update-agent-context="form.agentContext = $event"
+      @update:selected-tables="form.selectedTables = $event"
+      @go-to-test="handleSqlAgentGoToTest"
     />
   </div>
 </template>

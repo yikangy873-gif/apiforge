@@ -2,11 +2,15 @@
 import { computed, ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import {
   Sparkles, X, Database, CheckCircle2, AlertTriangle, AlertCircle,
-  Copy, Check, ArrowRight, RefreshCw, Loader2, Send, Code2, Sliders, FileText
+  Copy, Check, ChevronDown, ChevronUp, Loader2, ArrowUpRight
 } from 'lucide-vue-next'
-import type { Endpoint, EndpointInput, ParamRow, ResponseShape, AgentContext } from '../../types'
+import type { Endpoint, EndpointInput, AgentContext } from '../../types'
+import type { TableSelection } from '../../tableContext'
 import type { SqlAgentStatus, SqlAgentValidateResult } from '../../api/sqlAgent'
 import { createSqlAgentController } from '../../sqlAgent'
+import { formatSql } from '../../editorText'
+import SqlAgentChatPane from './SqlAgentChatPane.vue'
+import TableContextPanel from './TableContextPanel.vue'
 
 const props = defineProps<{
   open: boolean
@@ -14,6 +18,7 @@ const props = defineProps<{
   endpoint: Endpoint | null
   form: EndpointInput
   datasourceName: string
+  datasourceSchema?: string
   statusData: SqlAgentStatus | null
 }>()
 
@@ -21,6 +26,8 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'apply', patch: SqlAgentValidateResult['configPatch']): void
   (e: 'updateAgentContext', ctx: AgentContext): void
+  (e: 'update:selectedTables', tables: TableSelection[]): void
+  (e: 'goToTest'): void
 }>()
 
 const controller = createSqlAgentController({
@@ -28,12 +35,17 @@ const controller = createSqlAgentController({
   getCurrentEndpoint: () => props.endpoint,
   onApplySuccess: (patch) => {
     emit('apply', patch)
-    emit('close')
   },
   onUpdateAgentContext: (ctx) => {
     emit('updateAgentContext', ctx)
   }
 })
+
+// Collapsible table manager panel (hidden by default)
+const showTableManager = ref(false)
+
+// Mobile / narrow screen tab switcher
+const activeColumn = ref<'chat' | 'sql'>('chat')
 
 // Dialog focus / Tab & ESC trap
 const dialogRef = ref<HTMLElement | null>(null)
@@ -66,7 +78,7 @@ function handleOpenFocus() {
   previousActiveElement = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
   nextTick(() => {
     const target = dialogRef.value?.querySelector<HTMLElement>(
-      '#sql-agent-business-logic, input:not([disabled]), textarea:not([disabled]), button:not([disabled])'
+      '#sql-agent-chat-composer, textarea:not([disabled]), input:not([disabled]), button:not([disabled])'
     )
     target?.focus()
   })
@@ -96,19 +108,6 @@ function handleDialogKeydown(e: KeyboardEvent) {
   }
 }
 
-function handleAddInput() {
-  controller.addInput(controller.newInput.value, props.form.datasourceId)
-  controller.newInput.value = ''
-}
-function handleAddOutput() {
-  controller.addOutput(controller.newOutput.value, props.form.datasourceId)
-  controller.newOutput.value = ''
-}
-function handleAddRelation() {
-  controller.addRelation(controller.newRelation.value, props.form.datasourceId)
-  controller.newRelation.value = ''
-}
-
 // Scope synchronization
 watch(
   () => [props.appId, props.endpoint?.id || '', props.form.datasourceId] as const,
@@ -121,7 +120,7 @@ watch(
   { immediate: true }
 )
 
-// External form object replacement or endpoint rowVersion change (external reload / save)
+// External form object replacement or endpoint rowVersion change
 watch(
   () => [props.form, props.endpoint?.rowVersion] as const,
   ([newForm, newRowVer], oldVal) => {
@@ -131,7 +130,7 @@ watch(
   }
 )
 
-// External form/agentContext replacement synchronization (Defect 8)
+// External form/agentContext replacement synchronization
 watch(
   () => props.form.agentContext,
   (newCtx) => {
@@ -150,6 +149,7 @@ watch(
     } else {
       detachGlobalListener()
       handleCloseFocus()
+      showTableManager.value = false
     }
   },
   { immediate: true }
@@ -161,15 +161,72 @@ onUnmounted(() => {
 })
 
 const isProposalExpired = computed(() => controller.isProposalExpired())
+const isPostApplyExpired = computed(() => {
+  return (
+    controller.conversation.isApplied.value &&
+    controller.appliedBaselineSnapshot.value !== '' &&
+    controller.captureInputsBaseline() !== controller.appliedBaselineSnapshot.value
+  )
+})
 const canGenerate = computed(() => controller.canGenerate(props.statusData))
 
-const totalContextColumns = computed(() => {
-  if (!controller.activeTask.value?.contextTables?.length) return 0
-  return controller.activeTask.value.contextTables.reduce((acc, t) => acc + (t.columnCount || 0), 0)
+const canRetryPending = computed(() => !!controller.pendingCreate.value)
+const canRetryPolling = computed(() => {
+  return (
+    !controller.pendingCreate.value &&
+    !!controller.currentTaskId.value &&
+    !!controller.activeTask.value &&
+    ['queued', 'preparing_context', 'understanding', 'generating', 'validating'].includes(
+      controller.activeTask.value.status
+    )
+  )
+})
+
+const displaySql = computed(() => {
+  const rawSql = controller.activeProposal.value?.sql || ''
+  if (!rawSql) return ''
+  try {
+    return formatSql(rawSql).formatted || rawSql
+  } catch {
+    return rawSql
+  }
+})
+
+const canApplyProposal = computed(() => {
+  return (
+    !!controller.activeProposal.value &&
+    !controller.conversation.isApplied.value &&
+    !isProposalExpired.value &&
+    !controller.applying.value &&
+    !controller.isBusy.value &&
+    !controller.cancelling.value
+  )
+})
+
+const hasUnappliedProposal = computed(() => {
+  return (
+    !!controller.activeProposal.value &&
+    !controller.conversation.isApplied.value &&
+    !isProposalExpired.value
+  )
+})
+
+const isTestDisabled = computed(() => {
+  // If there's an unapplied proposal, disable test button to avoid testing old SQL
+  if (hasUnappliedProposal.value) {
+    return true
+  }
+  return false
+})
+
+const testButtonTitle = computed(() => {
+  if (hasUnappliedProposal.value) {
+    return '存在尚未应用的提案，请先应用到草稿再前往测试工作台，避免测试旧 SQL。'
+  }
+  return '切换到工作台测试选项卡并关闭弹窗'
 })
 
 const copySuccess = ref(false)
-const activeTab = ref<'sql' | 'params' | 'requestExample' | 'outputs' | 'diff'>('sql')
 
 async function handleCopySql() {
   if (!controller.activeProposal.value?.sql) return
@@ -186,6 +243,56 @@ async function handleCopySql() {
 
 async function handleApply() {
   await controller.applyProposal()
+}
+
+function handleGoToTest() {
+  if (isTestDisabled.value) return
+  emit('goToTest')
+  emit('close')
+}
+
+const canRefine = computed(() => controller.canRefine())
+
+function handleSendMessage(text: string) {
+  const currentBaseline = controller.captureInputsBaseline()
+  if (
+    !controller.pendingCreate.value ||
+    controller.pendingCreate.value.inputsBaseline !== currentBaseline
+  ) {
+    controller.conversation.recordUserTurn(text, {
+      requestJson: controller.conversation.requestJson.value,
+      responseJson: controller.conversation.responseJson.value
+    })
+  }
+  controller.businessLogic.value = text
+  controller.generateTask(props.statusData, false)
+}
+
+function handleRefineMessage(text: string) {
+  const currentBaseline = controller.captureInputsBaseline()
+  if (
+    !controller.pendingCreate.value ||
+    controller.pendingCreate.value.inputsBaseline !== currentBaseline
+  ) {
+    controller.conversation.recordUserTurn(text, {
+      requestJson: controller.conversation.requestJson.value,
+      responseJson: controller.conversation.responseJson.value
+    })
+  }
+  controller.businessLogic.value = text
+  controller.refineTask(props.statusData)
+}
+
+function handleSubmitClarification() {
+  controller.generateTask(props.statusData, true)
+}
+
+function handleNewConversation() {
+  controller.newConversation()
+}
+
+function handleUpdateSelectedTables(tables: TableSelection[]) {
+  emit('update:selectedTables', tables)
 }
 </script>
 
@@ -207,11 +314,11 @@ async function handleApply() {
       <div class="modal-header">
         <div class="header-brand">
           <div class="brand-icon">
-            <Sparkles :size="20" class="sparkle-svg" />
+            <Sparkles :size="20" />
           </div>
           <div>
             <h2 id="sql-agent-title" class="header-title">SQL Agent</h2>
-            <p class="header-subtitle">描述需求，生成 SQL 与接口配置</p>
+            <p class="header-subtitle">选好数据表，用对话生成 SQL</p>
           </div>
         </div>
 
@@ -229,7 +336,7 @@ async function handleApply() {
             rel="noopener noreferrer"
             class="console-btn-link"
           >
-            模型管理 &rarr;
+            模型管理 <ArrowUpRight :size="13" />
           </a>
           <button
             type="button"
@@ -242,52 +349,63 @@ async function handleApply() {
         </div>
       </div>
 
-      <!-- Metadata Strip -->
-      <div class="meta-strip">
-        <div class="meta-item">
-          <span class="meta-label">数据源</span>
-          <span class="meta-value">
-            <Database :size="13" class="meta-icon" />
-            {{ datasourceName || '未关联数据源' }}
-          </span>
-        </div>
-
-        <div class="meta-divider" />
-
-        <div class="meta-item">
-          <span class="meta-value">
+      <!-- Selected Tables Context Strip -->
+      <div class="context-strip">
+        <div class="strip-left">
+          <Database :size="14" class="strip-icon" />
+          <span class="strip-count">
             {{ (form.selectedTables?.length || 0) > 0 ? `已选 ${form.selectedTables!.length} 张表` : '0 手选表（后端将从 SQL 自动识别）' }}
           </span>
-          <span v-if="controller.activeTask.value?.contextTables?.length" class="ready-badge">
-            <CheckCircle2 :size="12" /> 已合并上下文：{{ controller.activeTask.value.contextTables.length }} 张表（共 {{ totalContextColumns }} 列）
-          </span>
-          <span v-else-if="(form.selectedTables?.length || 0) > 0" class="info-badge">
-            <CheckCircle2 :size="12" /> 已手选表
-          </span>
+
+          <div v-if="form.selectedTables?.length" class="table-pills">
+            <span
+              v-for="tbl in form.selectedTables"
+              :key="`${tbl.schema}.${tbl.name}`"
+              class="table-pill"
+            >
+              {{ tbl.schema ? `${tbl.schema}.${tbl.name}` : tbl.name }}
+            </span>
+          </div>
         </div>
 
-        <div v-if="controller.activeTask.value?.contextTables?.length" class="table-chips">
-          <span
-            v-for="tbl in controller.activeTask.value.contextTables"
-            :key="`${tbl.schema}.${tbl.name}`"
-            class="table-chip"
+        <div class="strip-right">
+          <span class="muted-hint">表结构默认隐藏</span>
+          <button
+            type="button"
+            class="btn-manage-tables"
+            :aria-expanded="showTableManager"
+            @click="showTableManager = !showTableManager"
           >
-            {{ tbl.schema ? `${tbl.schema}.${tbl.name}` : tbl.name }}
-            <span v-if="tbl.columnCount !== undefined" class="col-count">({{ tbl.columnCount }}列)</span>
-          </span>
-        </div>
-        <div v-else-if="form.selectedTables?.length" class="table-chips">
-          <span
-            v-for="tbl in form.selectedTables"
-            :key="`${tbl.schema}.${tbl.name}`"
-            class="table-chip"
-          >
-            {{ tbl.name }}
-          </span>
+            <span>管理数据表</span>
+            <ChevronUp v-if="showTableManager" :size="14" />
+            <ChevronDown v-else :size="14" />
+          </button>
         </div>
       </div>
 
-      <!-- Service Unavailable Banner -->
+      <!-- Collapsible Table Selection & Structure Panel -->
+      <div v-if="showTableManager" class="table-manager-pane">
+        <div class="pane-action-bar">
+          <span class="pane-action-title">数据表与结构管理</span>
+          <button
+            type="button"
+            class="btn-collapse-pane"
+            @click="showTableManager = false"
+          >
+            收起管理区
+          </button>
+        </div>
+        <TableContextPanel
+          id="sql-agent-table-context"
+          :datasource-id="form.datasourceId"
+          :datasource-schema="datasourceSchema"
+          :sql="controller.activeProposal.value?.sql || form.sql"
+          :model-value="form.selectedTables ?? []"
+          @update:model-value="handleUpdateSelectedTables"
+        />
+      </div>
+
+      <!-- Status Alerts -->
       <div v-if="statusData && !statusData.enabled" class="alert-banner warning">
         <AlertTriangle :size="16" />
         <div class="alert-content">
@@ -304,14 +422,9 @@ async function handleApply() {
               前往管理台配置 &rarr;
             </a>
           </div>
-          <div v-if="statusData.errorCode || statusData.requestId" class="error-meta" style="margin-top: 4px; font-size: 11px; opacity: 0.85;">
-            <span v-if="statusData.errorCode">错误代码: {{ statusData.errorCode }}</span>
-            <span v-if="statusData.requestId" style="margin-left: 8px;">请求ID: {{ statusData.requestId }}</span>
-          </div>
         </div>
       </div>
 
-      <!-- New Endpoint Unsaved Banner -->
       <div v-if="!endpoint?.id || endpoint?.rowVersion === undefined" class="alert-banner info">
         <AlertCircle :size="16" />
         <div class="alert-content">
@@ -322,538 +435,167 @@ async function handleApply() {
         </div>
       </div>
 
-      <!-- Main Body: Two Columns -->
+      <!-- Narrow screen tab bar -->
+      <div class="mobile-tabs-bar">
+        <button
+          type="button"
+          class="mobile-tab"
+          :class="{ active: activeColumn === 'chat' }"
+          @click="activeColumn = 'chat'"
+        >
+          对话生成
+        </button>
+        <button
+          type="button"
+          class="mobile-tab"
+          :class="{ active: activeColumn === 'sql' }"
+          @click="activeColumn = 'sql'"
+        >
+          SQL 预览
+        </button>
+      </div>
+
+      <!-- Main Body: Two Columns (Conversation Left, SQL Preview Right) -->
       <div class="modal-body-split">
-        <!-- Left: Requirements & Clarifications -->
-        <div class="left-col">
-          <div class="pane-title">需求描述</div>
-
-          <!-- Business logic -->
-          <div class="field-block">
-            <label for="sql-agent-business-logic" class="field-label required">业务需求描述</label>
-            <textarea
-              id="sql-agent-business-logic"
-              v-model="controller.businessLogic.value"
-              class="text-area-input"
-              rows="4"
-              placeholder="例如：按订单编号查询工单和操作人信息。io.order_id 关联 co.order_id，返回单条对象..."
-              :disabled="controller.isBusy.value || controller.cancelling.value"
-              @input="controller.onBusinessLogicInput(form.datasourceId)"
-            />
-          </div>
-
-          <!-- Inputs -->
-          <div class="field-block">
-            <label for="sql-agent-input-field" class="field-label">输入参数说明</label>
-            <div class="tag-input-row">
-              <input
-                id="sql-agent-input-field"
-                v-model="controller.newInput.value"
-                type="text"
-                class="field-input"
-                placeholder="例如：order_code 必填"
-                :disabled="controller.isBusy.value || controller.cancelling.value"
-                @keydown.enter.prevent="handleAddInput"
-              />
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                :disabled="controller.isBusy.value || controller.cancelling.value || !controller.newInput.value.trim()"
-                @click="handleAddInput"
-              >
-                添加
-              </button>
-            </div>
-            <div v-if="controller.inputsList.value.length" class="tag-list">
-              <span v-for="(item, idx) in controller.inputsList.value" :key="idx" class="spec-tag">
-                {{ item }}
-                <button
-                  type="button"
-                  class="tag-del"
-                  :disabled="controller.isBusy.value || controller.cancelling.value"
-                  @click="controller.removeInput(idx, form.datasourceId)"
-                >
-                  &times;
-                </button>
-              </span>
-            </div>
-          </div>
-
-          <!-- Outputs -->
-          <div class="field-block">
-            <label for="sql-agent-output-field" class="field-label">输出字段说明</label>
-            <div class="tag-input-row">
-              <input
-                id="sql-agent-output-field"
-                v-model="controller.newOutput.value"
-                type="text"
-                class="field-input"
-                placeholder="例如：orderCode, operatorTypeName"
-                :disabled="controller.isBusy.value || controller.cancelling.value"
-                @keydown.enter.prevent="handleAddOutput"
-              />
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                :disabled="controller.isBusy.value || controller.cancelling.value || !controller.newOutput.value.trim()"
-                @click="handleAddOutput"
-              >
-                添加
-              </button>
-            </div>
-            <div v-if="controller.outputsList.value.length" class="tag-list">
-              <span v-for="(item, idx) in controller.outputsList.value" :key="idx" class="spec-tag">
-                {{ item }}
-                <button
-                  type="button"
-                  class="tag-del"
-                  :disabled="controller.isBusy.value || controller.cancelling.value"
-                  @click="controller.removeOutput(idx, form.datasourceId)"
-                >
-                  &times;
-                </button>
-              </span>
-            </div>
-          </div>
-
-          <!-- Relations -->
-          <div class="field-block">
-            <label for="sql-agent-relation-field" class="field-label">表关联说明</label>
-            <div class="tag-input-row">
-              <input
-                id="sql-agent-relation-field"
-                v-model="controller.newRelation.value"
-                type="text"
-                class="field-input"
-                placeholder="例如：orders.id = items.order_id (一对多)"
-                :disabled="controller.isBusy.value || controller.cancelling.value"
-                @keydown.enter.prevent="handleAddRelation"
-              />
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                :disabled="controller.isBusy.value || controller.cancelling.value || !controller.newRelation.value.trim()"
-                @click="handleAddRelation"
-              >
-                添加
-              </button>
-            </div>
-            <div v-if="controller.relationsList.value.length" class="tag-list">
-              <span v-for="(item, idx) in controller.relationsList.value" :key="idx" class="spec-tag">
-                {{ item }}
-                <button
-                  type="button"
-                  class="tag-del"
-                  :disabled="controller.isBusy.value || controller.cancelling.value"
-                  @click="controller.removeRelation(idx, form.datasourceId)"
-                >
-                  &times;
-                </button>
-              </span>
-            </div>
-          </div>
-
-          <!-- Clarification Questions with stable id/label-for (Defect 6) -->
-          <div
-            v-if="controller.activeTask.value?.status === 'needs_clarification' && controller.activeTask.value.result?.questions?.length"
-            class="clarification-section"
-          >
-            <div class="clarify-header">
-              <AlertCircle :size="15" />
-              <span>Agent 追问澄清</span>
-            </div>
-            <div
-              v-for="q in controller.activeTask.value.result.questions"
-              :key="q.id"
-              class="question-item"
-            >
-              <label :for="'clarify-q-' + q.id" class="q-text">{{ q.text || q.question }}</label>
-              <input
-                :id="'clarify-q-' + q.id"
-                v-model="controller.clarificationAnswers.value[q.id]"
-                type="text"
-                class="field-input"
-                placeholder="填写回答说明（必填）..."
-                :disabled="controller.isBusy.value || controller.cancelling.value"
-              />
-            </div>
-          </div>
-
-          <!-- Error Alert with code and requestId visibility (Defect 7) -->
-          <div v-if="controller.taskError.value" class="alert-banner danger">
-            <AlertCircle :size="16" />
-            <div class="alert-content">
-              <div class="alert-desc">{{ controller.taskError.value }}</div>
-              <div v-if="controller.taskErrorCode.value || controller.taskRequestId.value" class="alert-meta">
-                <span v-if="controller.taskErrorCode.value" class="alert-meta-item">代码: {{ controller.taskErrorCode.value }}</span>
-                <span v-if="controller.taskRequestId.value" class="alert-meta-item">请求 ID: {{ controller.taskRequestId.value }}</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Action Buttons with non-dead-end clarification & safe cancel (Defect 6 & 8) -->
-          <div class="action-row">
-            <!-- Creating state: local abort without remote cancel (Defect 8) -->
-            <button
-              v-if="controller.isCreating.value"
-              type="button"
-              class="btn btn-secondary"
-              @click="controller.cancelTask"
-            >
-              <span>停止等待</span>
-            </button>
-            <!-- In-progress remote task: remote cancel with known taskId -->
-            <button
-              v-else-if="controller.isBusy.value || controller.cancelling.value"
-              type="button"
-              class="btn btn-secondary"
-              :disabled="controller.cancelling.value"
-              @click="controller.cancelTask"
-            >
-              <Loader2 v-if="controller.cancelling.value" :size="14" class="spin" />
-              <span>{{ controller.cancelling.value ? '取消中...' : '取消进行中的任务' }}</span>
-            </button>
-            <template v-else-if="controller.activeTask.value?.status === 'needs_clarification'">
-              <button
-                type="button"
-                class="btn btn-primary"
-                :disabled="!canGenerate"
-                @click="controller.generateTask(statusData, true)"
-              >
-                <Send :size="14" />
-                <span>提交回答并继续</span>
-              </button>
-              <button
-                type="button"
-                class="btn btn-secondary"
-                :disabled="!canGenerate"
-                title="放弃当前追问，使用左侧最新修改的需求重新发起生成"
-                @click="controller.generateTask(statusData, false)"
-              >
-                <RefreshCw :size="14" />
-                <span>重新生成提案</span>
-              </button>
-            </template>
-            <template v-else>
-              <button
-                v-if="controller.pendingCreate.value"
-                type="button"
-                class="btn btn-primary"
-                :disabled="!canGenerate"
-                @click="controller.retryPendingCreate(statusData)"
-              >
-                <RefreshCw :size="14" />
-                <span>重试发起生成</span>
-              </button>
-              <button
-                type="button"
-                :class="['btn', controller.pendingCreate.value ? 'btn-secondary' : 'btn-primary']"
-                :disabled="!canGenerate"
-                @click="controller.generateTask(statusData, false)"
-              >
-                <Sparkles :size="14" />
-                <span>生成 SQL 提案</span>
-              </button>
-            </template>
-
-            <!-- Retry polling on network failure (Defect 6) -->
-            <button
-              v-if="!controller.isBusy.value && controller.taskError.value && controller.currentTaskId.value && controller.activeTask.value && !['ready', 'failed', 'cancelled', 'timed_out', 'interrupted', 'needs_clarification'].includes(controller.activeTask.value.status)"
-              type="button"
-              class="btn btn-secondary btn-sm"
-              @click="controller.retryPolling(statusData)"
-            >
-              <RefreshCw :size="12" />
-              <span>重试轮询状态</span>
-            </button>
-
-            <span v-if="controller.isBusy.value" class="status-indicator">
-              <Loader2 :size="14" class="spin" />
-              <span>{{ controller.activeTask.value?.status || '处理中...' }}</span>
-            </span>
-          </div>
+        <!-- Left: Conversation Area (~57%) -->
+        <div class="col-conversation" :class="{ 'mobile-hidden': activeColumn !== 'chat' }">
+          <SqlAgentChatPane
+            :messages="controller.conversation.messages.value"
+            :business-logic="controller.businessLogic.value"
+            :inputs-list="controller.inputsList.value"
+            :outputs-list="controller.outputsList.value"
+            :relations-list="controller.relationsList.value"
+            :request-json="controller.conversation.requestJson.value"
+            :response-json="controller.conversation.responseJson.value"
+            :request-error="controller.conversation.requestJsonError.value"
+            :response-error="controller.conversation.responseJsonError.value"
+            :is-busy="controller.isBusy.value"
+            :is-creating="controller.isCreating.value"
+            :cancelling="controller.cancelling.value"
+            :task-error="controller.taskError.value"
+            :task-error-code="controller.taskErrorCode.value"
+            :task-request-id="controller.taskRequestId.value"
+            :clarification-questions="controller.activeTask.value?.result?.questions"
+            :clarification-answers="controller.clarificationAnswers.value"
+            :can-send="canGenerate"
+            :active-task-status="controller.activeTask.value?.status"
+            :last-ready-task-id="controller.conversation.lastReadyTaskId.value"
+            :can-refine="canRefine"
+            :composer-text="controller.conversation.composerText.value"
+            :current-task-id="controller.currentTaskId.value"
+            :can-retry-pending="canRetryPending"
+            :can-retry-polling="canRetryPolling"
+            @send="handleSendMessage"
+            @refine="handleRefineMessage"
+            @submit-clarification="handleSubmitClarification"
+            @retry-pending="controller.retryPendingCreate(statusData)"
+            @retry-polling="controller.retryPolling(statusData)"
+            @cancel="controller.cancelTask"
+            @new-conversation="handleNewConversation"
+            @update:request-json="controller.conversation.requestJson.value = $event"
+            @update:response-json="controller.conversation.responseJson.value = $event"
+            @update:clarification-answer="controller.clarificationAnswers.value[$event.id] = $event.val"
+            @update:composer-text="controller.conversation.composerText.value = $event"
+          />
         </div>
 
-        <!-- Right: Proposal Preview & Diff -->
-        <div class="right-col">
-          <div class="right-header">
-            <div class="pane-title">配置预览</div>
-            <div class="preview-status-badges">
-              <span v-if="isProposalExpired" class="badge-status warning">
-                ⚠️ 提案已过期（需求或配置已改，请重新生成）
-              </span>
-              <span v-else-if="controller.activeProposal.value" class="badge-status ready">
-                ✓ 提案就绪（尚未应用）
-              </span>
-              <span v-else-if="controller.isBusy.value" class="badge-status busy">
-                生成中...
-              </span>
-              <span v-else class="badge-status empty">
-                暂无提案
-              </span>
-            </div>
-          </div>
-
-          <!-- Sub Tabs -->
-          <div class="preview-nav">
-            <button
-              type="button"
-              class="nav-tab"
-              :class="{ active: activeTab === 'sql' }"
-              @click="activeTab = 'sql'"
-            >
-              SQL
-            </button>
-            <button
-              type="button"
-              class="nav-tab"
-              :class="{ active: activeTab === 'params' }"
-              @click="activeTab = 'params'"
-            >
-              入参 ({{ controller.activeProposal.value?.parameters.length || 0 }})
-            </button>
-            <button
-              type="button"
-              class="nav-tab"
-              :class="{ active: activeTab === 'requestExample' }"
-              @click="activeTab = 'requestExample'"
-            >
-              请求示例
-            </button>
-            <button
-              type="button"
-              class="nav-tab"
-              :class="{ active: activeTab === 'outputs' }"
-              @click="activeTab = 'outputs'"
-            >
-              出参 ({{ controller.activeProposal.value?.outputFields.length || 0 }})
-            </button>
-            <button
-              type="button"
-              class="nav-tab"
-              :class="{ active: activeTab === 'diff' }"
-              @click="activeTab = 'diff'"
-            >
-              差异对比
-            </button>
-          </div>
-
-          <!-- Proposal Content Display -->
-          <div v-if="controller.activeProposal.value" class="preview-content">
-            <!-- SQL Tab -->
-            <div v-if="activeTab === 'sql'" class="code-view">
-              <div class="code-toolbar">
-                <span class="code-lang">PostgreSQL</span>
-                <button type="button" class="btn-copy" @click="handleCopySql">
-                  <Check v-if="copySuccess" :size="12" />
-                  <Copy v-else :size="12" />
-                  <span>{{ copySuccess ? '已复制' : '复制' }}</span>
-                </button>
-              </div>
-              <pre class="code-block"><code>{{ controller.activeProposal.value.sql }}</code></pre>
-            </div>
-
-            <!-- Params Tab -->
-            <div v-else-if="activeTab === 'params'" class="table-view">
-              <table class="preview-table">
-                <thead>
-                  <tr>
-                    <th>参数名</th>
-                    <th>类型</th>
-                    <th>必填</th>
-                    <th>取值路径</th>
-                    <th>默认值</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="p in controller.activeProposal.value.parameters" :key="p.name">
-                    <td class="font-mono">{{ p.name }}</td>
-                    <td>{{ p.valueType }}<span v-if="p.itemType">[]</span></td>
-                    <td>{{ p.required ? '是' : '否' }}</td>
-                    <td class="font-mono">{{ p.requestPath || '-' }}</td>
-                    <td>{{ p.defaultValue !== null && p.defaultValue !== undefined ? String(p.defaultValue) : '-' }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <!-- Request Example Tab -->
-            <div v-else-if="activeTab === 'requestExample'" class="code-view">
-              <div class="code-toolbar">
-                <span class="code-lang">JSON 请求示例</span>
-              </div>
-              <pre class="code-block"><code>{{ controller.activeProposal.value.requestExample?.json || '{}' }}</code></pre>
-            </div>
-
-            <!-- Outputs Tab -->
-            <div v-else-if="activeTab === 'outputs'" class="table-view">
-              <table class="preview-table">
-                <thead>
-                  <tr>
-                    <th>字段名</th>
-                    <th>外形</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="f in controller.activeProposal.value.outputFields" :key="f">
-                    <td class="font-mono">{{ f }}</td>
-                    <td>{{ controller.activeProposal.value.responseContract.shape }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <!-- Diff Tab: All 5 items (Defect 6 with full parameter review) -->
-            <div v-else-if="activeTab === 'diff'" class="diff-view">
-              <!-- 1. SQL Diff -->
-              <div class="diff-card">
-                <div class="diff-title">1. SQL 脚本变更</div>
-                <div class="diff-box">
-                  <div class="diff-side">
-                    <div class="diff-side-label">当前草稿</div>
-                    <pre class="diff-text"><code>{{ form.sql || '(空)' }}</code></pre>
-                  </div>
-                  <div class="diff-side proposal">
-                    <div class="diff-side-label">Agent 提案</div>
-                    <pre class="diff-text"><code>{{ controller.activeProposal.value.sql }}</code></pre>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 2. Parameters Diff with full parameter objects -->
-              <div class="diff-card">
-                <div class="diff-title">2. 请求参数变更对比（包含类型、必填、可空、路径与默认值）</div>
-                <div class="params-diff-container">
-                  <div class="diff-side">
-                    <div class="diff-side-label">当前草稿参数 ({{ form.params.length }})</div>
-                    <div v-if="form.params.length === 0" class="diff-empty">(无参数)</div>
-                    <table v-else class="preview-table mini">
-                      <thead>
-                        <tr>
-                          <th>名称</th>
-                          <th>类型</th>
-                          <th>必填/空</th>
-                          <th>取值路径</th>
-                          <th>默认值</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="p in form.params" :key="p.name">
-                          <td class="font-mono">{{ p.name }}</td>
-                          <td>{{ p.type }}<span v-if="p.itemType">[]</span></td>
-                          <td>{{ p.required ? '必填' : (p.nullable ? '可空' : '可选') }}</td>
-                          <td class="font-mono">{{ p.requestPath || '-' }}</td>
-                          <td>{{ p.defaultValue !== undefined && p.defaultValue !== null ? String(p.defaultValue) : '-' }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                  <div class="diff-side proposal">
-                    <div class="diff-side-label">Agent 提案参数 ({{ controller.activeProposal.value.parameters.length }})</div>
-                    <div v-if="controller.activeProposal.value.parameters.length === 0" class="diff-empty">(无参数)</div>
-                    <table v-else class="preview-table mini">
-                      <thead>
-                        <tr>
-                          <th>名称</th>
-                          <th>类型</th>
-                          <th>必填/空</th>
-                          <th>取值路径</th>
-                          <th>默认值</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="p in controller.activeProposal.value.parameters" :key="p.name">
-                          <td class="font-mono">{{ p.name }}</td>
-                          <td>{{ p.valueType }}<span v-if="p.itemType">[]</span></td>
-                          <td>{{ p.required ? '必填' : (p.nullable ? '可空' : '可选') }}</td>
-                          <td class="font-mono">{{ p.requestPath || '-' }}</td>
-                          <td>{{ p.defaultValue !== undefined && p.defaultValue !== null ? String(p.defaultValue) : '-' }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 3. Request Example Diff -->
-              <div class="diff-card">
-                <div class="diff-title">3. 请求示例 (jsonExample)</div>
-                <div class="diff-box">
-                  <div class="diff-side">
-                    <div class="diff-side-label">当前示例</div>
-                    <pre class="diff-text"><code>{{ form.jsonExample || '(空)' }}</code></pre>
-                  </div>
-                  <div class="diff-side proposal">
-                    <div class="diff-side-label">Agent 提案</div>
-                    <pre class="diff-text"><code>{{ controller.activeProposal.value.requestExample?.json || '{}' }}</code></pre>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 4. Envelope Template Diff -->
-              <div class="diff-card">
-                <div class="diff-title">4. 响应信封规则 (Envelope Template)</div>
-                <div class="diff-box">
-                  <div class="diff-side">
-                    <div class="diff-side-label">当前信封</div>
-                    <div class="diff-val">{{ form.responseTemplate || '(未配置外壳)' }}</div>
-                  </div>
-                  <div class="diff-side proposal">
-                    <div class="diff-side-label">Agent 提案</div>
-                    <div class="diff-val clear-notice">
-                      ⚠️ 清空外壳模板 (改用直出 {{ controller.activeProposal.value.responseContract.shape }})
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 5. Response Shape Diff -->
-              <div class="diff-card">
-                <div class="diff-title">5. 返回形态 (Response Shape)</div>
-                <div class="diff-box">
-                  <div class="diff-side">
-                    <div class="diff-side-label">当前形态</div>
-                    <div class="diff-val">{{ form.responseShape || 'rows' }}</div>
-                  </div>
-                  <div class="diff-side proposal">
-                    <div class="diff-side-label">Agent 提案</div>
-                    <div class="diff-val">{{ controller.activeProposal.value.responseContract.shape }}</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Change Summary & Notice -->
-            <div class="summary-section">
-              <div v-if="controller.activeProposal.value.changeSummary?.length" class="summary-list">
-                <div class="summary-title">变更摘要：</div>
-                <ul>
-                  <li v-for="(sum, i) in controller.activeProposal.value.changeSummary" :key="i">
-                    {{ sum }}
-                  </li>
-                </ul>
-              </div>
-
-              <div class="relation-notice">
-                <span>ℹ️ 关系与约束依据你的说明与已选表结构，实际结果请通过工作台测试确认。</span>
+        <!-- Right: SQL Preview Only (~43%) -->
+        <div class="col-sql-preview" :class="{ 'mobile-hidden': activeColumn !== 'sql' }">
+          <div class="preview-header">
+            <div class="header-heading">
+              <span class="preview-title">SQL 预览</span>
+              <div class="preview-status-badges">
+                <span v-if="isPostApplyExpired" class="badge-status warning">
+                  ⚠️ 提案已过期（草稿或配置已改，请重新生成）
+                </span>
+                <span v-else-if="controller.conversation.isApplied.value" class="badge-status applied">
+                  <span class="pill-blue">已应用到草稿</span>
+                  <span class="muted-note">待工作台测试</span>
+                </span>
+                <span v-else-if="isProposalExpired" class="badge-status warning">
+                  ⚠️ 提案已过期（需求或配置已改，请重新生成）
+                </span>
+                <span v-else-if="controller.activeProposal.value" class="badge-status ready">
+                  <span class="pill-green">静态校验通过</span>
+                  <span class="muted-note">待工作台测试</span>
+                </span>
+                <span v-else-if="controller.isBusy.value" class="badge-status busy">
+                  <Loader2 :size="12" class="spin" /> 生成中...
+                </span>
+                <span v-else class="badge-status-empty">
+                  暂无提案
+                </span>
               </div>
             </div>
           </div>
 
-          <!-- Empty Preview Placeholder -->
-          <div v-else class="preview-empty">
-            <Sparkles :size="36" class="empty-icon" />
-            <div class="empty-title">在左侧填写需求并点击生成</div>
-            <div class="empty-subtitle">Agent 将生成静态检验合格的 SQL、请求入参与响应规则</div>
+          <!-- Large SQL Editor View -->
+          <div class="sql-code-container">
+            <div class="code-toolbar">
+              <span class="code-lang">PostgreSQL</span>
+              <button
+                v-if="controller.activeProposal.value?.sql"
+                type="button"
+                class="btn-copy"
+                @click="handleCopySql"
+              >
+                <Check v-if="copySuccess" :size="12" />
+                <Copy v-else :size="12" />
+                <span>{{ copySuccess ? '已复制' : '复制' }}</span>
+              </button>
+            </div>
+
+            <div v-if="controller.activeProposal.value?.sql" class="code-content-wrapper">
+              <pre class="code-block"><code>{{ displaySql }}</code></pre>
+            </div>
+            <div v-else class="preview-empty-state">
+              <Sparkles :size="32" class="empty-icon" />
+              <div class="empty-title">在左侧描述需求生成 SQL</div>
+              <div class="empty-subtitle">生成后将展示经静态校验合格的 SQL 预览</div>
+            </div>
+          </div>
+
+          <!-- Helper and Error Diagnosis -->
+          <div class="preview-footer-section">
+            <div v-if="controller.applyError.value" class="apply-err-box" role="alert">
+              <AlertCircle :size="14" />
+              <span>{{ controller.applyError.value }}</span>
+            </div>
+            <div v-else class="helper-line">
+              应用到草稿后，可在测试工作台验证结果
+            </div>
+
+            <!-- Two Prominent Adjacent Action Buttons -->
+            <div class="action-buttons-group">
+              <button
+                type="button"
+                class="btn btn-primary"
+                :disabled="!canApplyProposal"
+                @click="handleApply"
+              >
+                <Loader2 v-if="controller.applying.value" :size="14" class="spin" />
+                <span>{{ controller.applying.value ? '验证应用中...' : '应用到草稿' }}</span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-outline"
+                :disabled="isTestDisabled"
+                :title="testButtonTitle"
+                @click="handleGoToTest"
+              >
+                <span>前往测试工作台 ↗</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- Footer -->
+      <!-- Modal Footer -->
       <div class="modal-footer">
         <div class="footer-tip">
-          <span v-if="controller.applyError.value" class="apply-err-text">❌ {{ controller.applyError.value }}</span>
-          <span v-else>应用后可撤销；保存、测试和发布仍旧在工作台完成。</span>
+          <span v-if="hasUnappliedProposal" class="tip-warning">草稿待应用 · 测试由你在工作台发起</span>
+          <span v-else-if="controller.conversation.isApplied.value" class="tip-success">已应用到草稿 · 可前往测试工作台验证</span>
+          <span v-else>草稿待应用 · 测试由你在工作台发起</span>
         </div>
 
         <div class="footer-actions">
@@ -863,15 +605,6 @@ async function handleApply() {
             @click="emit('close')"
           >
             关闭
-          </button>
-          <button
-            type="button"
-            class="btn btn-primary"
-            :disabled="!controller.activeProposal.value || isProposalExpired || controller.applying.value || controller.isBusy.value || controller.cancelling.value"
-            @click="handleApply"
-          >
-            <Loader2 v-if="controller.applying.value" :size="14" class="spin" />
-            <span>{{ controller.applying.value ? '验证中...' : '应用到工作台' }}</span>
           </button>
         </div>
       </div>
@@ -891,29 +624,32 @@ async function handleApply() {
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  padding: 1rem;
+  padding: 1.5rem;
 }
 
 .sql-agent-modal {
   background-color: #ffffff;
   border-radius: 12px;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-  width: 95vw;
-  max-width: 1100px;
-  max-height: 90vh;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+  width: 94vw;
+  max-width: 1360px;
+  height: 91vh;
+  max-height: 91vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   outline: none;
 }
 
+/* Header */
 .modal-header {
-  padding: 1rem 1.5rem;
+  padding: 0.875rem 1.25rem;
   border-bottom: 1px solid #e2e8f0;
   display: flex;
   justify-content: space-between;
   align-items: center;
   background-color: #ffffff;
+  flex-shrink: 0;
 }
 
 .header-brand {
@@ -923,8 +659,8 @@ async function handleApply() {
 }
 
 .brand-icon {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: 8px;
   background: linear-gradient(135deg, #2563eb, #3b82f6);
   display: flex;
@@ -949,647 +685,526 @@ async function handleApply() {
 .header-controls {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.625rem;
 }
 
 .model-tag {
   font-size: 0.75rem;
-  background-color: #f1f5f9;
-  color: #334155;
-  padding: 0.25rem 0.625rem;
-  border-radius: 9999px;
-  font-weight: 500;
+  color: #2563eb;
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 0.25rem 0.5rem;
+  border-radius: 6px;
 }
 
 .console-btn-link {
   font-size: 0.75rem;
-  color: #2563eb;
-  text-decoration: none;
+  color: #475569;
+  border: 1px solid #cbd5e1;
   padding: 0.25rem 0.5rem;
-  border: 1px solid #bfdbfe;
   border-radius: 6px;
-  background-color: #eff6ff;
-  transition: all 0.15s;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
 }
 
 .console-btn-link:hover {
-  background-color: #dbeafe;
+  background-color: #f1f5f9;
+  color: #0f172a;
 }
 
 .close-btn {
   background: none;
   border: none;
-  color: #94a3b8;
+  color: #64748b;
   cursor: pointer;
   padding: 0.25rem;
   border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.15s;
 }
 
 .close-btn:hover {
   background-color: #f1f5f9;
-  color: #475569;
+  color: #0f172a;
 }
 
-.meta-strip {
+/* Context Strip */
+.context-strip {
+  padding: 0.5rem 1.25rem;
   background-color: #f8fafc;
   border-bottom: 1px solid #e2e8f0;
-  padding: 0.625rem 1.5rem;
   display: flex;
   align-items: center;
-  gap: 1rem;
-  font-size: 0.8125rem;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  flex-shrink: 0;
 }
 
-.meta-item {
+.strip-left {
   display: flex;
   align-items: center;
   gap: 0.5rem;
 }
 
-.meta-label {
-  color: #64748b;
+.strip-icon {
+  color: #3b82f6;
 }
 
-.meta-value {
-  color: #1e293b;
+.strip-count {
   font-weight: 500;
+  color: #334155;
+}
+
+.table-pills {
   display: flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.meta-icon {
-  color: #64748b;
-}
-
-.meta-divider {
-  width: 1px;
-  height: 14px;
-  background-color: #cbd5e1;
-}
-
-.ready-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  background-color: #dcfce7;
-  color: #15803d;
-  font-size: 0.75rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: 9999px;
-  font-weight: 500;
-}
-
-.info-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  background-color: #e0f2fe;
-  color: #0369a1;
-  font-size: 0.75rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: 9999px;
-  font-weight: 500;
-}
-
-.table-chips {
-  display: flex;
-  align-items: center;
   gap: 0.375rem;
   flex-wrap: wrap;
 }
 
-.table-chip {
-  background-color: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 4px;
+.table-pill {
+  background-color: #e0e7ff;
+  color: #3730a3;
   padding: 0.125rem 0.375rem;
-  font-size: 0.75rem;
-  font-family: monospace;
-  color: #334155;
-}
-
-.col-count {
-  color: #64748b;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.6875rem;
-  margin-left: 2px;
 }
 
+.strip-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.muted-hint {
+  color: #94a3b8;
+  font-size: 0.6875rem;
+}
+
+.btn-manage-tables {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  padding: 0.25rem 0.5rem;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.btn-manage-tables:hover {
+  background-color: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+/* Table manager panel */
+.table-manager-pane {
+  background-color: #ffffff;
+  border-bottom: 2px solid #e2e8f0;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 0.75rem 1.25rem;
+  flex-shrink: 0;
+}
+
+.pane-action-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.pane-action-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.btn-collapse-pane {
+  background: none;
+  border: none;
+  color: #2563eb;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+/* Alert banners */
 .alert-banner {
-  padding: 0.75rem 1.5rem;
   display: flex;
   align-items: flex-start;
-  gap: 0.75rem;
-  font-size: 0.8125rem;
-  border-bottom: 1px solid transparent;
+  gap: 0.625rem;
+  padding: 0.5rem 1.25rem;
+  font-size: 0.75rem;
+  flex-shrink: 0;
 }
 
 .alert-banner.warning {
   background-color: #fffbeb;
   color: #92400e;
-  border-color: #fef3c7;
+  border-bottom: 1px solid #fde68a;
 }
 
 .alert-banner.info {
   background-color: #eff6ff;
   color: #1e40af;
-  border-color: #dbeafe;
-}
-
-.alert-banner.danger {
-  background-color: #fef2f2;
-  color: #991b1b;
-  border-color: #fee2e2;
-  margin-top: 0.75rem;
-  border-radius: 6px;
-  padding: 0.5rem 0.75rem;
-}
-
-.alert-content {
-  flex: 1;
+  border-bottom: 1px solid #bfdbfe;
 }
 
 .alert-title {
   font-weight: 600;
-  margin-bottom: 0.125rem;
 }
 
 .alert-desc {
-  font-size: 0.75rem;
-  line-height: 1.4;
-}
-
-.alert-meta {
-  margin-top: 0.25rem;
-  display: flex;
-  gap: 0.75rem;
-  font-size: 0.6875rem;
-  color: #b91c1c;
+  margin-top: 0.125rem;
 }
 
 .console-link {
   color: #2563eb;
   text-decoration: underline;
-  margin-left: 0.5rem;
+  margin-left: 0.25rem;
 }
 
-.modal-body-split {
+/* Mobile Tabs */
+.mobile-tabs-bar {
+  display: none;
+  background-color: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.mobile-tab {
   flex: 1;
-  display: flex;
-  overflow: hidden;
-  min-height: 480px;
+  padding: 0.5rem;
+  border: none;
+  background: none;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #64748b;
+  cursor: pointer;
 }
 
-.left-col {
-  width: 440px;
-  border-right: 1px solid #e2e8f0;
-  padding: 1.25rem 1.5rem;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.right-col {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+.mobile-tab.active {
+  color: #2563eb;
+  border-bottom: 2px solid #2563eb;
   background-color: #ffffff;
 }
 
-.pane-title {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: #0f172a;
-}
-
-.field-block {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-}
-
-.field-label {
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: #475569;
-}
-
-.field-label.required::after {
-  content: ' *';
-  color: #ef4444;
-}
-
-.text-area-input {
-  width: 100%;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.8125rem;
-  font-family: inherit;
-  color: #0f172a;
-  outline: none;
-  resize: vertical;
-}
-
-.text-area-input:focus,
-.field-input:focus {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 1px #2563eb;
-}
-
-.tag-input-row {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.field-input {
+/* Split Columns */
+.modal-body-split {
   flex: 1;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 0.375rem 0.625rem;
-  font-size: 0.8125rem;
-  color: #0f172a;
-  outline: none;
-}
-
-.tag-list {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  margin-top: 0.25rem;
+  min-height: 0;
+  overflow: hidden;
 }
 
-.spec-tag {
-  background-color: #f1f5f9;
-  color: #334155;
-  font-size: 0.75rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  border: 1px solid #e2e8f0;
-}
-
-.tag-del {
-  border: none;
-  background: none;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 0;
-  font-size: 0.875rem;
-  line-height: 1;
-}
-
-.tag-del:hover {
-  color: #ef4444;
-}
-
-.clarification-section {
-  background-color: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 6px;
-  padding: 0.75rem;
+.col-conversation {
+  flex: 0 0 57%;
+  width: 57%;
+  max-width: 57%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.625rem;
+  min-height: 0;
+  border-right: 1px solid #e2e8f0;
 }
 
-.clarify-header {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: #b45309;
-}
-
-.question-item {
+.col-sql-preview {
+  flex: 0 0 43%;
+  width: 43%;
+  max-width: 43%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  min-height: 0;
+  background-color: #f8fafc;
 }
 
-.q-text {
-  font-size: 0.75rem;
-  color: #78350f;
-  font-weight: 500;
+/* SQL Preview Column */
+.preview-header {
+  padding: 0.75rem 1.25rem;
+  background-color: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
 }
 
-.action-row {
+.header-heading {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.status-indicator {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  font-size: 0.75rem;
-  color: #64748b;
-}
-
-.spin {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.right-header {
-  padding: 1rem 1.5rem 0.5rem 1.5rem;
-  display: flex;
   justify-content: space-between;
-  align-items: center;
+}
+
+.preview-title {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #0f172a;
 }
 
 .preview-status-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.badge-status {
   font-size: 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
 }
 
 .badge-status.ready {
-  color: #15803d;
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.badge-status.applied {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.pill-green {
+  background-color: #ecfdf5;
+  color: #059669;
+  border: 1px solid #a7f3d0;
+  padding: 0.125rem 0.375rem;
+  border-radius: 4px;
+  font-weight: 600;
+  font-size: 0.6875rem;
+}
+
+.pill-blue {
+  background-color: #eff6ff;
+  color: #2563eb;
+  border: 1px solid #bfdbfe;
+  padding: 0.125rem 0.375rem;
+  border-radius: 4px;
+  font-weight: 600;
+  font-size: 0.6875rem;
+}
+
+.muted-note {
+  color: #64748b;
+  font-size: 0.6875rem;
 }
 
 .badge-status.warning {
-  color: #b45309;
-  font-weight: 500;
+  color: #d97706;
 }
 
 .badge-status.busy {
   color: #2563eb;
 }
 
-.badge-status.empty {
+.badge-status-empty {
+  font-size: 0.75rem;
   color: #94a3b8;
-}
-
-.preview-nav {
-  display: flex;
-  border-bottom: 1px solid #e2e8f0;
-  padding: 0 1.5rem;
-  gap: 1rem;
-}
-
-.nav-tab {
-  background: none;
+  background: transparent;
   border: none;
-  padding: 0.5rem 0.25rem;
-  font-size: 0.8125rem;
-  color: #64748b;
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  font-weight: 500;
-  transition: all 0.15s;
+  padding: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
 }
 
-.nav-tab:hover {
-  color: #0f172a;
-}
-
-.nav-tab.active {
-  color: #2563eb;
-  border-bottom-color: #2563eb;
-}
-
-.preview-content {
+/* SQL Code Container */
+.sql-code-container {
   flex: 1;
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
-  padding: 1rem 1.5rem;
-  gap: 1rem;
-}
-
-.code-view {
-  background-color: #0f172a;
-  border-radius: 8px;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 0.75rem 1.25rem;
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
 }
 
 .code-toolbar {
-  background-color: #1e293b;
-  padding: 0.375rem 0.75rem;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  color: #94a3b8;
-  font-size: 0.75rem;
+  padding: 0.375rem 0.75rem;
+  background-color: #0f172a;
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+  border-bottom: 1px solid #334155;
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
-.code-block {
-  margin: 0;
-  padding: 0.75rem 1rem;
-  color: #f8fafc;
-  font-size: 0.8125rem;
-  font-family: monospace;
-  overflow-x: auto;
-  line-height: 1.5;
+.code-lang {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: #94a3b8;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .btn-copy {
-  background: none;
-  border: 1px solid #334155;
-  color: #cbd5e1;
-  border-radius: 4px;
-  padding: 0.125rem 0.5rem;
-  font-size: 0.6875rem;
-  cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+  background-color: #1e293b;
+  border: 1px solid #475569;
+  color: #f1f5f9;
+  font-size: 0.6875rem;
+  padding: 0.125rem 0.375rem;
+  border-radius: 4px;
+  cursor: pointer;
 }
 
 .btn-copy:hover {
   background-color: #334155;
-  color: #ffffff;
 }
 
-.table-view {
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.preview-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.8125rem;
-  text-align: left;
-}
-
-.preview-table th {
-  background-color: #f8fafc;
-  padding: 0.5rem 0.75rem;
-  font-weight: 500;
-  color: #475569;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.preview-table td {
-  padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid #f1f5f9;
-  color: #1e293b;
-}
-
-.preview-table.mini th,
-.preview-table.mini td {
-  padding: 0.375rem 0.5rem;
-  font-size: 0.75rem;
-}
-
-.font-mono {
-  font-family: monospace;
-}
-
-.diff-view {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.diff-card {
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.diff-title {
-  background-color: #f8fafc;
-  padding: 0.375rem 0.75rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: #334155;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.diff-box,
-.params-diff-container {
-  display: flex;
-}
-
-.diff-side {
+.code-content-wrapper {
   flex: 1;
-  padding: 0.5rem 0.75rem;
-  overflow-x: auto;
+  background-color: #090d16;
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+  overflow: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.75rem 1rem;
 }
 
-.diff-side:first-child {
-  border-right: 1px solid #e2e8f0;
-  background-color: #fafafa;
-}
-
-.diff-side.proposal {
-  background-color: #f0fdf4;
-}
-
-.diff-side-label {
-  font-size: 0.6875rem;
-  color: #64748b;
-  margin-bottom: 0.25rem;
-  font-weight: 500;
-}
-
-.diff-text {
+.code-block {
   margin: 0;
-  font-family: monospace;
-  font-size: 0.75rem;
-  line-height: 1.4;
-  white-space: pre-wrap;
-  color: #0f172a;
-}
-
-.diff-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.8125rem;
-  color: #0f172a;
+  line-height: 1.6;
+  color: #e2e8f0;
+  white-space: pre;
+  min-width: 0;
 }
 
-.diff-empty {
-  font-size: 0.75rem;
-  color: #94a3b8;
-  font-style: italic;
-  padding: 0.5rem 0;
-}
-
-.clear-notice {
-  color: #15803d;
-  font-weight: 500;
-}
-
-.summary-section {
-  border-top: 1px solid #e2e8f0;
-  padding-top: 0.75rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.summary-list {
-  font-size: 0.75rem;
-  color: #475569;
-}
-
-.summary-title {
-  font-weight: 600;
-  margin-bottom: 0.25rem;
-}
-
-.summary-list ul {
-  margin: 0;
-  padding-left: 1.25rem;
-}
-
-.relation-notice {
-  font-size: 0.75rem;
-  color: #64748b;
-}
-
-.preview-empty {
+.preview-empty-state {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: #94a3b8;
-  gap: 0.5rem;
+  background-color: #ffffff;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  padding: 2rem;
+  text-align: center;
 }
 
 .empty-icon {
-  color: #cbd5e1;
+  color: #94a3b8;
+  margin-bottom: 0.75rem;
 }
 
 .empty-title {
   font-size: 0.875rem;
   font-weight: 600;
-  color: #475569;
+  color: #334155;
+  margin-bottom: 0.25rem;
 }
 
 .empty-subtitle {
   font-size: 0.75rem;
+  color: #94a3b8;
 }
 
+/* Footer Section of Right Column */
+.preview-footer-section {
+  padding: 0.75rem 1.25rem;
+  background-color: #ffffff;
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  flex-shrink: 0;
+}
+
+.helper-line {
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.apply-err-box {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  color: #dc2626;
+  background-color: #fef2f2;
+  padding: 0.375rem 0.5rem;
+  border-radius: 4px;
+}
+
+.action-buttons-group {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.btn {
+  padding: 0.5rem 1rem;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-primary {
+  background-color: #2563eb;
+  border: 1px solid #2563eb;
+  color: #ffffff;
+  flex: 1;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.btn-primary:disabled {
+  background-color: #94a3b8;
+  border-color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.btn-outline {
+  background-color: #ffffff;
+  border: 1px solid #2563eb;
+  color: #2563eb;
+  flex: 1;
+}
+
+.btn-outline:hover:not(:disabled) {
+  background-color: #eff6ff;
+}
+
+.btn-outline:disabled {
+  border-color: #cbd5e1;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+/* Modal Footer */
 .modal-footer {
-  padding: 0.875rem 1.5rem;
+  padding: 0.75rem 1.25rem;
+  background-color: #ffffff;
   border-top: 1px solid #e2e8f0;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background-color: #f8fafc;
+  flex-shrink: 0;
 }
 
 .footer-tip {
@@ -1597,78 +1212,47 @@ async function handleApply() {
   color: #64748b;
 }
 
-.apply-err-text {
-  color: #dc2626;
-  font-weight: 500;
+.tip-warning {
+  color: #d97706;
 }
 
-.footer-actions {
-  display: flex;
-  gap: 0.75rem;
-}
-
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  padding: 0.375rem 0.875rem;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.15s;
-  border: 1px solid transparent;
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-sm {
-  font-size: 0.75rem;
-  padding: 0.25rem 0.5rem;
-}
-
-.btn-primary {
-  background-color: #2563eb;
-  color: #ffffff;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background-color: #1d4ed8;
+.tip-success {
+  color: #059669;
 }
 
 .btn-secondary {
-  background-color: #ffffff;
-  border-color: #cbd5e1;
-  color: #334155;
-}
-
-.btn-secondary:hover:not(:disabled) {
   background-color: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+  padding: 0.375rem 0.875rem;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  cursor: pointer;
 }
 
+.btn-secondary:hover {
+  background-color: #e2e8f0;
+  color: #0f172a;
+}
+
+/* Narrow screen responsiveness */
 @media (max-width: 900px) {
+  .mobile-tabs-bar {
+    display: flex;
+  }
   .modal-body-split {
     flex-direction: column;
-    overflow-y: auto;
   }
-  .left-col {
+  .col-conversation,
+  .col-sql-preview {
+    flex: 1 1 auto;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     border-right: none;
-    border-bottom: 1px solid #e2e8f0;
   }
-  .right-col {
-    width: 100%;
-  }
-  .params-diff-container {
-    flex-direction: column;
-  }
-  .diff-side:first-child {
-    border-right: none;
-    border-bottom: 1px solid #e2e8f0;
+  .mobile-hidden {
+    display: none !important;
   }
 }
 </style>

@@ -12,7 +12,7 @@ const makeComponent = new Function(
   'context',
   `const { defineComponent, computed, ref, watch, onMounted, onUnmounted, nextTick, createSqlAgentController } = context;
    const _defineComponent = defineComponent;
-   const Sparkles={}, X={}, Database={}, CheckCircle2={}, AlertTriangle={}, AlertCircle={}, Copy={}, Check={}, ArrowRight={}, RefreshCw={}, Loader2={}, Send={}, Code2={}, Sliders={}, FileText={};
+   const Sparkles={}, X={}, Database={}, CheckCircle2={}, AlertTriangle={}, AlertCircle={}, Copy={}, Check={}, ArrowRight={}, RefreshCw={}, Loader2={}, Send={}, Code2={}, Sliders={}, FileText={}, ChevronDown={}, ChevronUp={}, ArrowUpRight={}, SqlAgentChatPane={}, TableContextPanel={};
    ${code};
    return component;`
 )
@@ -275,5 +275,93 @@ describe('SqlAgentDrawer keyboard interactions and focus management', () => {
     await tick()
 
     expect(previousButton.focus).toHaveBeenCalledTimes(1)
+  })
+
+  it('table management is hidden by default, toggles on demand, and updates selectedTables via emit', async () => {
+    const { state, emitted } = mount({ open: true })
+    await tick()
+
+    // 1. Default: table manager is hidden
+    expect(state.showTableManager.value).toBe(false)
+
+    // 2. Toggle to open
+    state.showTableManager.value = true
+    expect(state.showTableManager.value).toBe(true)
+
+    // 3. Selection change from child emits update:selectedTables
+    state.handleUpdateSelectedTables([{ schema: 'public', name: 'orders' }])
+    await tick()
+
+    const updateEvent = emitted.find(e => e.event === 'update:selectedTables')
+    expect(updateEvent).toBeDefined()
+    expect(updateEvent?.payload).toEqual([{ schema: 'public', name: 'orders' }])
+  })
+
+  it('go to test button blocks navigation when proposal is unapplied, and navigates after applied', async () => {
+    const { state, emitted } = mount({ open: true })
+    await tick()
+
+    // 1. No proposal: isTestDisabled is false, allows navigating to current draft test
+    expect(state.isTestDisabled.value).toBe(false)
+    state.handleGoToTest()
+    await tick()
+    expect(emitted.some(e => e.event === 'goToTest')).toBe(true)
+    expect(emitted.some(e => e.event === 'close')).toBe(true)
+
+    // Reset emitted
+    emitted.length = 0
+
+    // 2. Set active unapplied proposal: test navigation MUST be disabled
+    state.controller.activeProposal.value = {
+      sql: 'SELECT * FROM bfm_user',
+      parameters: [],
+      requestExample: { json: '{}' },
+      responseContract: { shape: 'rows', fields: [], envelope: null },
+      outputFields: [],
+      usedTables: [],
+      changeSummary: []
+    }
+    state.controller.proposalBaselineSnapshot.value = state.controller.captureInputsBaseline()
+    state.controller.conversation.isApplied.value = false
+    await tick()
+
+    expect(state.hasUnappliedProposal.value).toBe(true)
+    expect(state.isTestDisabled.value).toBe(true)
+
+    // Attempting to go to test while unapplied proposal exists is blocked
+    state.handleGoToTest()
+    await tick()
+    expect(emitted.some(e => e.event === 'goToTest')).toBe(false)
+
+    // 3. Once applied, test navigation is enabled
+    state.controller.conversation.isApplied.value = true
+    await tick()
+    expect(state.isTestDisabled.value).toBe(false)
+
+    state.handleGoToTest()
+    await tick()
+    expect(emitted.some(e => e.event === 'goToTest')).toBe(true)
+    expect(emitted.some(e => e.event === 'close')).toBe(true)
+  })
+
+  it('closing and reopening dialog in same scope restores conversation messages in memory', async () => {
+    const { state, props } = mount({ open: true })
+    await tick()
+
+    // Record message in conversation
+    state.controller.conversation.recordUserTurn('按姓名查询员工')
+    expect(state.controller.conversation.messages.value.length).toBe(1)
+
+    // Close modal
+    props.open = false
+    await tick()
+
+    // Reopen modal in same scope
+    props.open = true
+    await tick()
+
+    // Conversation messages are preserved in memory
+    expect(state.controller.conversation.messages.value.length).toBe(1)
+    expect(state.controller.conversation.messages.value[0].content).toBe('按姓名查询员工')
   })
 })
