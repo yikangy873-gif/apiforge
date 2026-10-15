@@ -13,7 +13,7 @@ const makeComponent = new Function(
   'context',
   `const { defineComponent, computed, ref, watch, onMounted, onUnmounted, nextTick, createSqlAgentController, generateDraftUuid } = context;
    const _defineComponent = defineComponent;
-   const Sparkles={}, X={}, Database={}, CheckCircle2={}, AlertTriangle={}, AlertCircle={}, Copy={}, Check={}, ArrowRight={}, RefreshCw={}, Loader2={}, Send={}, Code2={}, Sliders={}, FileText={}, ChevronDown={}, ChevronUp={}, ArrowUpRight={}, SqlAgentChatPane={}, TableContextPanel={};
+   const Sparkles={}, X={}, Database={}, CheckCircle2={}, AlertTriangle={}, AlertCircle={}, Copy={}, Check={}, ArrowRight={}, RefreshCw={}, Loader2={}, Send={}, Code2={}, Sliders={}, FileText={}, ChevronDown={}, ChevronUp={}, ArrowUpRight={}, Plus={}, SqlAgentChatPane={}, TableContextPanel={}, TablePickerDialog={};
    ${code};
    return component;`
 )
@@ -278,24 +278,44 @@ describe('SqlAgentDrawer keyboard interactions and focus management', () => {
     expect(previousButton.focus).toHaveBeenCalledTimes(1)
   })
 
-  it('table management is hidden by default, toggles on demand, and updates selectedTables via emit', async () => {
-    const { state, emitted } = mount({ open: true })
+  it('table picker is closed by default, opens via openTablePicker, and handles add/remove tables via emit', async () => {
+    const { state, emitted } = mount({
+      open: true,
+      form: {
+        datasourceId: 'ds-1',
+        selectedTables: [{ schema: 'public', name: 'users' }],
+        agentContext: null
+      }
+    })
     await tick()
 
-    // 1. Default: table manager is hidden
+    // 1. Default: table picker dialog is closed
+    expect(state.showTablePicker.value).toBe(false)
     expect(state.showTableManager.value).toBe(false)
 
-    // 2. Toggle to open
-    state.showTableManager.value = true
-    expect(state.showTableManager.value).toBe(true)
+    // 2. Open table picker
+    state.openTablePicker()
+    expect(state.showTablePicker.value).toBe(true)
 
-    // 3. Selection change from child emits update:selectedTables
-    state.handleUpdateSelectedTables([{ schema: 'public', name: 'orders' }])
+    // 3. Confirm add tables emits update:selectedTables and closes dialog
+    state.handleConfirmAddTables([{ schema: 'public', name: 'users' }, { schema: 'public', name: 'orders' }])
     await tick()
 
+    expect(state.showTablePicker.value).toBe(false)
     const updateEvent = emitted.find(e => e.event === 'update:selectedTables')
     expect(updateEvent).toBeDefined()
-    expect(updateEvent?.payload).toEqual([{ schema: 'public', name: 'orders' }])
+    expect(updateEvent?.payload).toEqual([
+      { schema: 'public', name: 'users' },
+      { schema: 'public', name: 'orders' }
+    ])
+
+    // 4. Remove table directly from pills
+    emitted.length = 0
+    state.handleRemoveSelectedTable({ schema: 'public', name: 'users' })
+    await tick()
+    const removeEvent = emitted.find(e => e.event === 'update:selectedTables')
+    expect(removeEvent).toBeDefined()
+    expect(removeEvent?.payload).toEqual([])
   })
 
   it('go to test button blocks navigation when proposal is unapplied, and navigates after applied', async () => {

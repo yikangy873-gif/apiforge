@@ -2,7 +2,7 @@
 import { computed, ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import {
   Sparkles, X, Database, CheckCircle2, AlertTriangle, AlertCircle,
-  Copy, Check, ChevronDown, ChevronUp, Loader2, ArrowUpRight
+  Copy, Check, ChevronDown, ChevronUp, Loader2, ArrowUpRight, Plus
 } from 'lucide-vue-next'
 import type { Endpoint, EndpointInput, AgentContext } from '../../types'
 import type { TableSelection } from '../../tableContext'
@@ -14,7 +14,7 @@ import {
 import { createSqlAgentController } from '../../sqlAgent'
 import { formatSql } from '../../editorText'
 import SqlAgentChatPane from './SqlAgentChatPane.vue'
-import TableContextPanel from './TableContextPanel.vue'
+import TablePickerDialog from './TablePickerDialog.vue'
 
 const props = defineProps<{
   open: boolean
@@ -45,8 +45,30 @@ const controller = createSqlAgentController({
   }
 })
 
-// Collapsible table manager panel (hidden by default)
-const showTableManager = ref(false)
+// Table picker modal state
+const showTablePicker = ref(false)
+const showTableManager = showTablePicker // Backwards compatibility for existing tests/state
+
+function openTablePicker() {
+  showTablePicker.value = true
+}
+
+function closeTablePicker() {
+  showTablePicker.value = false
+}
+
+function handleConfirmAddTables(tables: TableSelection[]) {
+  emit('update:selectedTables', tables)
+  closeTablePicker()
+}
+
+function handleRemoveSelectedTable(table: TableSelection) {
+  const current = props.form.selectedTables || []
+  const filtered = current.filter(
+    t => !(t.name === table.name && (t.schema || '') === (table.schema || ''))
+  )
+  emit('update:selectedTables', filtered)
+}
 
 // Mobile / narrow screen tab switcher
 const activeColumn = ref<'chat' | 'sql'>('chat')
@@ -407,58 +429,56 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
       <!-- Selected Tables Context Strip -->
       <div class="context-strip">
         <div class="strip-left">
-          <Database :size="14" class="strip-icon" />
+          <Database :size="15" class="strip-icon" />
           <span class="strip-count">
-            {{ (form.selectedTables?.length || 0) > 0 ? `已选 ${form.selectedTables!.length} 张表` : '0 手选表（后端将从 SQL 自动识别）' }}
+            {{ (form.selectedTables?.length || 0) > 0 ? `已选 ${form.selectedTables!.length} 张表` : '未添加表（将从 SQL 自动识别）' }}
           </span>
 
           <div v-if="form.selectedTables?.length" class="table-pills">
             <span
               v-for="tbl in form.selectedTables"
-              :key="`${tbl.schema}.${tbl.name}`"
+              :key="`${tbl.schema || ''}.${tbl.name}`"
               class="table-pill"
+              :title="tbl.schema ? `${tbl.schema}.${tbl.name}` : tbl.name"
             >
-              {{ tbl.schema ? `${tbl.schema}.${tbl.name}` : tbl.name }}
+              <span class="pill-name">{{ tbl.schema ? `${tbl.schema}.${tbl.name}` : tbl.name }}</span>
+              <button
+                type="button"
+                class="btn-pill-remove"
+                :aria-label="`移除 ${tbl.schema ? tbl.schema + '.' : ''}${tbl.name}`"
+                title="移除此表"
+                @click.stop="handleRemoveSelectedTable(tbl)"
+              >
+                <X :size="11" />
+              </button>
             </span>
           </div>
         </div>
 
         <div class="strip-right">
-          <span class="muted-hint">表结构默认隐藏</span>
           <button
             type="button"
-            class="btn-manage-tables"
-            :aria-expanded="showTableManager"
-            @click="showTableManager = !showTableManager"
+            class="btn-add-table"
+            :disabled="!form.datasourceId"
+            :title="!form.datasourceId ? '请先在工作区选择数据源' : '搜索并添加数据表'"
+            @click="openTablePicker"
           >
-            <span>管理数据表</span>
-            <ChevronUp v-if="showTableManager" :size="14" />
-            <ChevronDown v-else :size="14" />
+            <Plus :size="13" />
+            <span>添加表</span>
           </button>
         </div>
       </div>
 
-      <!-- Collapsible Table Selection & Structure Panel -->
-      <div v-if="showTableManager" class="table-manager-pane">
-        <div class="pane-action-bar">
-          <span class="pane-action-title">数据表与结构管理</span>
-          <button
-            type="button"
-            class="btn-collapse-pane"
-            @click="showTableManager = false"
-          >
-            收起管理区
-          </button>
-        </div>
-        <TableContextPanel
-          id="sql-agent-table-context"
-          :datasource-id="form.datasourceId"
-          :datasource-schema="datasourceSchema"
-          :sql="controller.activeProposal.value?.sql || form.sql"
-          :model-value="form.selectedTables ?? []"
-          @update:model-value="handleUpdateSelectedTables"
-        />
-      </div>
+      <!-- Table Picker Dialog (Teleported to body) -->
+      <TablePickerDialog
+        :open="showTablePicker"
+        :datasource-id="form.datasourceId"
+        :datasource-schema="datasourceSchema"
+        :model-value="form.selectedTables ?? []"
+        @close="closeTablePicker"
+        @confirm="handleConfirmAddTables"
+        @update:model-value="handleUpdateSelectedTables"
+      />
 
       <!-- Status Alerts -->
       <div v-if="statusData && !statusData.enabled" class="alert-banner warning">
@@ -801,42 +821,106 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   justify-content: space-between;
   font-size: 12px;
   flex-shrink: 0;
+  gap: 12px;
+  min-height: 42px;
+  box-sizing: border-box;
 }
 
 .strip-left {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .strip-icon {
-  color: #3b82f6;
+  color: #2563eb;
+  flex-shrink: 0;
 }
 
 .strip-count {
   font-weight: 500;
   color: #334155;
+  white-space: nowrap;
 }
 
 .table-pills {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+  align-items: center;
 }
 
 .table-pill {
-  background-color: #e0e7ff;
-  color: #3730a3;
-  padding: 2px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  padding: 2px 6px 2px 8px;
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.pill-name {
+  white-space: nowrap;
+}
+
+.btn-pill-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #3b82f6;
+  cursor: pointer;
+  border-radius: 2px;
+  line-height: 1;
+  transition: all 0.12s;
+}
+
+.btn-pill-remove:hover {
+  color: #dc2626;
+  background-color: #fee2e2;
 }
 
 .strip-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-shrink: 0;
+}
+
+.btn-add-table {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #2563eb;
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  font-weight: 600;
+  font-family: inherit;
+  transition: all 0.15s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.btn-add-table:hover:not(:disabled) {
+  background-color: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.btn-add-table:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .muted-hint {
