@@ -1,0 +1,81 @@
+{
+  "id": "00000000-0000-4000-8000-000000000002",
+  "clientId": "00000000-0000-4000-8000-000000000010",
+  "tenantId": "example-tenant",
+  "actorId": "example-actor",
+  "resourceRef": "orders-lookup",
+  "agentId": "sql-interface",
+  "contractVersion": "sql.generate.v1",
+  "artifactType": "sql-interface-proposal",
+  "status": "ready",
+  "createdAt": "2026-10-15T08:00:00Z",
+  "updatedAt": "2026-10-15T08:00:05Z",
+  "deadline": "2026-10-15T08:02:00Z",
+  "expiresAt": "2026-10-15T08:30:05Z",
+  "modelProfileId": "00000000-0000-4000-8000-000000000020",
+  "modelVersion": 1,
+  "sourceRevision": "draft-7",
+  "contextDigest": "795acb97d0517347f0c09e0151ebd3b07c806edbf448670990e2eaa86a78a545",
+  "round": 0,
+  "errorCode": null,
+  "errorMessage": null,
+  "validation": {
+    "staticChecksPassed": true,
+    "runtimeVerified": false,
+    "scope": "selected-schema-snapshot"
+  },
+  "result": {
+    "status": "proposed",
+    "questions": [],
+    "requirements": {
+      "businessLogic": "按指定订单编号查询订单",
+      "relations": [],
+      "inputs": [
+        "id：必填整数，取自 data.id"
+      ],
+      "outputs": [
+        "单个对象，包含 id"
+      ]
+    },
+    "assumptions": [],
+    "proposal": {
+      "sql": "SELECT orders.id AS id FROM public.orders WHERE orders.id = :id",
+      "parameters": [
+        {
+          "name": "id",
+          "valueType": "integer",
+          "required": true,
+          "nullable": false,
+          "requestPath": "data.id",
+          "itemType": null,
+          "defaultValue": null
+        }
+      ],
+      "requestExample": {
+        "json": "{\"data\":{\"id\":42}}"
+      },
+      "responseContract": {
+        "shape": "object",
+        "fields": [
+          {
+            "name": "id",
+            "valueType": "integer"
+          }
+        ],
+        "envelope": null
+      },
+      "outputFields": [
+        "id"
+      ],
+      "usedTables": [
+        {
+          "schema": "public",
+          "name": "orders"
+        }
+      ],
+      "changeSummary": [
+        "按订单主键查询并映射必填整数参数，返回单个对象"
+      ]
+    }
+  }
+}

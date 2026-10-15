@@ -1,0 +1,9 @@
+{
+  "result": "passed",
+  "checks": [
+    "saving prevents cross-binding edit and preserves independent versions",
+    "legacy binding can be disabled after tenant and model authorization revoked",
+    "authorized tenant binding can be disabled after model authorization revoked"
+  ],
+  "errors": []
+}

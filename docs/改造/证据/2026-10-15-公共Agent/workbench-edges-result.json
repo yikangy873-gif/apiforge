@@ -1,0 +1,11 @@
+{
+  "result": "passed",
+  "checks": [
+    "closing an indeterminate create clears the busy lock and retry reuses the exact original body and idempotency key",
+    "closing during final validation rejects its late successful response without modifying the draft",
+    "editing after applying removes undo permission instead of overwriting a newer local draft",
+    "changed clarification requirements provide a fresh-generation action and do not continue the old task"
+  ],
+  "errors": [],
+  "endpointId": "2ad14471-dc58-4f27-b41f-392991a73ccc"
+}

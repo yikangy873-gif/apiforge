@@ -1,0 +1,68 @@
+name: shared-agent
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: shared_agent_owner
+      POSTGRES_PASSWORD: ${AGENT_DB_ADMIN_PASSWORD:?Set a dedicated database administrator password}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?Set a dedicated application database password}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+    volumes:
+      - shared_agent_data:/var/lib/postgresql/data
+      - ./init-database.sql:/docker-entrypoint-initdb.d/10-shared-agent.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d postgres']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [database]
+
+  agent-service:
+    build:
+      context: ../..
+      dockerfile: deploy/agent-service/backend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      AGENT_PORT: '18180'
+      AGENT_DB_URL: jdbc:postgresql://db:5432/shared_agent
+      AGENT_DB_USER: shared_agent
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?Set a dedicated application database password}
+      AGENT_MASTER_KEY: ${AGENT_MASTER_KEY:?Set a random Base64-encoded 32-byte master key}
+      AGENT_ADMIN_USERNAME: ${AGENT_ADMIN_USERNAME:?Set an administrator username}
+      AGENT_ADMIN_PASSWORD: ${AGENT_ADMIN_PASSWORD:?Set an administrator password of at least 12 characters}
+      AGENT_COOKIE_SECURE: ${AGENT_COOKIE_SECURE:-true}
+      AGENT_PUBLIC_ORIGIN: ${AGENT_PUBLIC_ORIGIN:?Set the externally visible browser origin}
+      AGENT_ALLOWED_ORIGINS: ${AGENT_ALLOWED_ORIGINS:-}
+    expose: ['18180']
+    mem_limit: 768m
+    pids_limit: 128
+    stop_grace_period: 30s
+    security_opt: [no-new-privileges:true]
+    networks: [database, application]
+
+  console:
+    build:
+      context: ../..
+      dockerfile: deploy/agent-service/console.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      agent-service:
+        condition: service_healthy
+    ports:
+      - '${AGENT_BIND_HOST:-127.0.0.1}:${AGENT_CONSOLE_PORT:-18181}:8080'
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    networks: [application]
+
+volumes:
+  shared_agent_data:
+networks:
+  database:
+    internal: true
+  application:

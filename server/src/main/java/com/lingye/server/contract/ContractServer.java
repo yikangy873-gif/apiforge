@@ -22,6 +22,8 @@ public final class ContractServer implements AutoCloseable {
     private final ObjectMapper mapper = new ObjectMapper();
     private HttpServer server;
     private final com.lingye.server.metadata.MetadataService metadata;
+    private final com.lingye.server.sqlagent.SqlAgentService sqlAgent;
+    private final com.lingye.server.sqlagent.SqlAgentHttp sqlAgentHttp;
     private final RequestAdmission admission;
     private final java.util.concurrent.ExecutorService requests;
     private final java.util.concurrent.atomic.AtomicBoolean stopped = new java.util.concurrent.atomic.AtomicBoolean();
@@ -29,8 +31,15 @@ public final class ContractServer implements AutoCloseable {
     public ContractServer(Platform platform) { this(platform, RequestAdmission.Limits.configured()); }
 
     public ContractServer(Platform platform, RequestAdmission.Limits limits) {
+        this(platform, limits, com.lingye.server.sqlagent.SqlAgentSettings.configured());
+    }
+
+    public ContractServer(Platform platform, RequestAdmission.Limits limits, com.lingye.server.sqlagent.SqlAgentSettings settings) {
         this.platform = platform;
         this.metadata = new com.lingye.server.metadata.MetadataService(platform);
+        this.sqlAgent = new com.lingye.server.sqlagent.SqlAgentService(settings,
+                com.lingye.server.sqlagent.SqlAgentService.platformAccess(platform, metadata::tableStructure));
+        this.sqlAgentHttp = new com.lingye.server.sqlagent.SqlAgentHttp(sqlAgent);
         this.admission = new RequestAdmission(limits);
         this.requests = HttpTransport.executor(limits);
     }
@@ -55,7 +64,7 @@ public final class ContractServer implements AutoCloseable {
         requests.shutdownNow();
         try { requests.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS); }
         catch (InterruptedException error) { Thread.currentThread().interrupt(); }
-        try { metadata.close(); } finally { platform.close(); }
+        try { sqlAgent.close(); } finally { try { metadata.close(); } finally { platform.close(); } }
     }
 
     @Override public void close() { stop(); }
@@ -79,6 +88,15 @@ public final class ContractServer implements AutoCloseable {
         String query = exchange.getRequestURI().getRawQuery();
         String requestId = resolveRequestId(exchange);
         try {
+            if (com.lingye.server.sqlagent.SqlAgentHttp.matches(path)) {
+                var local = new com.lingye.server.sqlagent.LocalRequest(clientAddress(exchange), singleHeader(exchange, "Host"),
+                        singleHeader(exchange, "Origin"), singleHeader(exchange, "X-SQL-Agent-CSRF"));
+                var response = sqlAgentHttp.handle(method, path, local, exchange.getRequestBody());
+                exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                if (response.status() == 204) writeEmpty(exchange, requestId);
+                else write(exchange, response.status(), response.body(), requestId, true);
+                return;
+            }
             if (!RequestAdmission.management(path) && ("GET".equals(method) || "POST".equals(method))) {
                 Map<String, Object> headers = new LinkedHashMap<>();
                 exchange.getRequestHeaders().forEach((k, v) -> headers.put(k.toLowerCase(java.util.Locale.ROOT), v.isEmpty() ? "" : v.getFirst()));
@@ -176,6 +194,11 @@ public final class ContractServer implements AutoCloseable {
         List<String> vals = exchange.getRequestHeaders().get(RequestIds.HEADER);
         String incoming = (vals == null || vals.isEmpty()) ? null : vals.get(0);
         return RequestIds.resolve(incoming);
+    }
+
+    private static String singleHeader(HttpExchange exchange, String name) {
+        List<String> values = exchange.getRequestHeaders().get(name);
+        return values == null || values.isEmpty() ? null : values.size() == 1 ? values.getFirst() : "invalid-duplicate-header";
     }
 
     private static String clientAddress(HttpExchange exchange) {

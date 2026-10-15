@@ -1,0 +1,48 @@
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "clientId": "00000000-0000-4000-8000-000000000010",
+  "tenantId": "example-tenant",
+  "actorId": "example-actor",
+  "resourceRef": "orders-lookup",
+  "agentId": "sql-interface",
+  "contractVersion": "sql.generate.v1",
+  "artifactType": "sql-interface-proposal",
+  "status": "needs_clarification",
+  "createdAt": "2026-10-15T08:00:00Z",
+  "updatedAt": "2026-10-15T08:00:05Z",
+  "deadline": "2026-10-15T08:02:00Z",
+  "expiresAt": "2026-10-15T08:30:05Z",
+  "modelProfileId": "00000000-0000-4000-8000-000000000020",
+  "modelVersion": 1,
+  "sourceRevision": "draft-7",
+  "contextDigest": "795acb97d0517347f0c09e0151ebd3b07c806edbf448670990e2eaa86a78a545",
+  "round": 0,
+  "errorCode": null,
+  "errorMessage": null,
+  "validation": {
+    "staticChecksPassed": true,
+    "runtimeVerified": false,
+    "scope": "selected-schema-snapshot"
+  },
+  "result": {
+    "status": "needs_clarification",
+    "questions": [
+      {
+        "id": "response_shape",
+        "text": "查询结果需要单个对象还是列表？"
+      }
+    ],
+    "requirements": {
+      "businessLogic": "按指定订单编号查询订单",
+      "relations": [],
+      "inputs": [
+        "id：必填整数，取自 data.id"
+      ],
+      "outputs": [
+        "id：订单编号，响应形态待确认"
+      ]
+    },
+    "assumptions": [],
+    "proposal": null
+  }
+}

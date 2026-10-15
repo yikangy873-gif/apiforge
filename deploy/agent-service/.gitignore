@@ -1,0 +1,5 @@
+.env
+.env.*
+*.dump
+*.key
+backups/

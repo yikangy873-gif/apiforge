@@ -1,0 +1,42 @@
+Generation method: built-in image_gen (imagegen skill)
+Purpose: first-phase design preview; configuration values and states are illustrative, not live settings.
+Reference: user's existing workbench screenshot, used for visual style only.
+
+Use case: ui-mockup.
+Create ONE high-fidelity landscape desktop product screenshot for the first phase of a standalone shared Agent administration console. All UI is Simplified Chinese. Use the attached existing workbench screenshot ONLY as the visual style reference: match navy navigation, white header, blue primary actions, soft gray page background, precise thin borders, restrained corner radius and compact enterprise typography. This is a NEW standalone console, not a redesign of the SQL editor. No code editor on this screen. Aim for 2560 by 1440 with highly readable Chinese text; no photo perspective, browser chrome, device frame, robot drawings or marketing decoration.
+
+Brand in top header: small blue abstract square icon, '公共 Agent 服务'. Right side a subtle '管理控制台' label and administrator avatar '管'. Left sidebar dark navy about 205px wide, extending below a 64px white global header. Navigation: '模型服务' active with blue indicator; 'Agent 配置'; '接入系统'; '任务记录'. Bottom sidebar a subdued server icon and '独立部署'. Do not brand this as 灵页. Do NOT show a usable Vue Agent, Vue file preview, website builder, or Vue migration controls. Current phase is common service plus SQL interface Agent only.
+
+Screen state: '模型服务' management page with a nonmodal EDIT DRAWER open at right. The background page remains clearly readable on the left 55 percent, drawer occupies the right 45 percent with white background and subtle shadow. No dimming scrim needed; compact responsive layout. Header, nav and main content maintain realistic alignment.
+
+LEFT MAIN PAGE:
+Breadcrumb '系统管理 / 模型服务'.
+Page title '模型服务' and short subtitle '连接你自己的模型，为不同 Agent 分别配置使用。'
+Toolbar search placeholder '搜索连接名称或模型' and a blue '+ 新增连接' button.
+One clean list card with table columns '连接名称 / 模型', '协议', '状态', '操作'.
+Exactly two example rows:
+1 selected pale blue row: '公司内网模型', second line monospaced 'company-sql-model'; protocol small tag 'Chat Completions'; status gray '待测试'; action blue '编辑'.
+2 normal row: '备用模型网关', second line 'company-general-model'; protocol tag 'Responses'; status gray '未启用'; action blue '编辑'.
+Below list show a small muted line '共 2 个模型连接'. Avoid fabricated usage charts, financial totals or fake successful metrics.
+Below this list, a separate modest white card titled 'SQL 接口 Agent' with subtitle '根据表结构和业务需求生成 SQL 与接口配置'. A dropdown labeled '默认模型连接' shows '公司内网模型'. Below a restrained amber message '连接与输出能力测试通过后，可启用 Agent。' A gray disabled toggle labeled '暂未启用', and outlined link '前往 Agent 配置'. This is visibly independent of the model connection itself, not conflating agent logic and model provider.
+At the bottom of main page a small informational line '模型配置集中管理，业务系统通过后端接入。'
+
+RIGHT EDIT DRAWER:
+Header '编辑模型连接', subtitle '填写部署服务器可访问的模型服务', close X on far right.
+A comfortably spaced, aligned form. Clear hierarchy with headings '基本信息', '连接设置', '能力测试', and collapsed '高级设置'. Avoid very tiny text.
+Fields:
+'连接名称' input '公司内网模型'.
+Two-column row: '接口协议' dropdown 'OpenAI 兼容 · Chat Completions'; '模型 ID' editable input 'company-sql-model'. Subtle helper under model ID '支持手动填写模型 ID'.
+'服务地址（Base URL）' full-width input 'https://models.example.internal/v1'. Helper '填写你们的模型服务或网关地址'.
+Two-column row: '鉴权方式' dropdown 'API Key'; 'API Key' password field with bullet dots, neutral small badge '已配置'. Below concise helper '留空保留原密钥'.
+'输出格式' dropdown 'JSON Schema（严格）'. Under it helper '以实际能力测试结果为准'.
+Collapsed disclosure row '高级设置' with small summary '超时 45 秒 · 最大输出 8192 tokens'.
+Capability testing section on a pale gray bordered card:
+title '连接与能力测试'
+two rows, first '服务连接' status '待测试', second '结构化输出' status '待测试'.
+Two outlined buttons '测试连接' and '测试输出能力'.
+Small caption '使用示例内容测试，可能产生少量模型调用费用。'
+No SQL tables or business credentials in this model connection form.
+Fixed drawer footer: left small muted '密钥加密保存，不回显'; right outlined '取消' and blue solid '保存配置'.
+
+Overall styling: realistic usable Chinese enterprise admin UI, plenty of breathing room but no wasted huge blank areas; consistent icons, crisp blue/navy/white system, sharp text. This mockup demonstrates self-configurable models and a standalone shared service, not a particular vendor recommendation. Keep only short text needed for meaningful user decisions. No technical source paths, no actual secrets, no diagram arrows or numbered annotation bubbles.

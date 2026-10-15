@@ -1,0 +1,54 @@
+{
+  "status": "proposed",
+  "questions": [],
+  "requirements": {
+    "businessLogic": "按指定订单编号查询订单",
+    "relations": [],
+    "inputs": [
+      "id：必填整数，取自 data.id"
+    ],
+    "outputs": [
+      "单个对象，包含 id"
+    ]
+  },
+  "assumptions": [],
+  "proposal": {
+    "sql": "SELECT orders.id AS id FROM public.orders WHERE orders.id = :id",
+    "parameters": [
+      {
+        "name": "id",
+        "valueType": "integer",
+        "required": true,
+        "nullable": false,
+        "requestPath": "data.id",
+        "itemType": null,
+        "defaultValue": null
+      }
+    ],
+    "requestExample": {
+      "json": "{\"data\":{\"id\":42}}"
+    },
+    "responseContract": {
+      "shape": "object",
+      "fields": [
+        {
+          "name": "id",
+          "valueType": "integer"
+        }
+      ],
+      "envelope": null
+    },
+    "outputFields": [
+      "id"
+    ],
+    "usedTables": [
+      {
+        "schema": "public",
+        "name": "orders"
+      }
+    ],
+    "changeSummary": [
+      "按订单主键查询并映射必填整数参数，返回单个对象"
+    ]
+  }
+}

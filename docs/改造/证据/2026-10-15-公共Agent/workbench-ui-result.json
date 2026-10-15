@@ -1,0 +1,29 @@
+{
+  "result": "passed",
+  "checks": [
+    "data-table panel remains closed by default",
+    "SQL-only table recognition obtains real three-column orders context",
+    "SQL, parameters, request example, response shape and template changes are reviewable",
+    "apply validates server-side and changes only local draft, without save/test/publish",
+    "one-step undo restores original SQL configuration",
+    "editing requirements invalidates old proposal",
+    "manual save persists all five exact fields and requirements; auto-sync does not overwrite generated params",
+    "requirements survive explicit save and reload",
+    "clarification displays real question text and continues with original frozen context",
+    "cancellation is acknowledged and cannot leave an applicable old proposal",
+    "Escape closes the dialog and no automatic save/test/publish occurred",
+    "a separate explicit QA test executes the saved generated SQL with its generated request example against the real temporary PostgreSQL table and rolls back"
+  ],
+  "errors": [],
+  "endpointId": "9c6026da-8e3a-4d43-8aea-f9919775e315",
+  "explicitExecution": {
+    "outcome": "passed",
+    "committed": false,
+    "rolledBack": true,
+    "rows": [
+      {
+        "id": 1
+      }
+    ]
+  }
+}

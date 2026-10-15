@@ -1,0 +1,11 @@
+**
+!agent-service/
+!agent-service/pom.xml
+!agent-service/src/
+!agent-service/src/**
+# Explicit exclusions remain in place if the allowlist above is later broadened.
+agent-service/.local/
+agent-service/target/
+**/.env
+**/.env.*
+**/node_modules/

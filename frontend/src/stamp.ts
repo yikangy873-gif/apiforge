@@ -31,6 +31,12 @@ export function endpointStamp(input: Pick<EndpointInput,
     failureCode: input.failureCode ?? '9999', failureMessage: input.failureMessage ?? '失败',
     pathMode: input.pathMode === undefined || input.pathMode === 'prefixed' ? undefined : input.pathMode,
     successHttpStatus: input.successHttpStatus === undefined || input.successHttpStatus === 200 ? undefined : input.successHttpStatus,
+    agentContext: input.agentContext ? {
+      schemaVersion: input.agentContext.schemaVersion,
+      datasourceId: input.agentContext.datasourceId,
+      requirements: input.agentContext.requirements,
+      relations: input.agentContext.relations,
+    } : (input.agentContext === null ? null : undefined),
   }))
 }
 

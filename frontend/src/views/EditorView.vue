@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import {
   Play, Save, CheckCircle2, XCircle, AlertTriangle, AlertCircle, RefreshCw, ChevronDown, ChevronUp,
   Sliders, Database, FileCode, Trash2, Copy, RotateCcw, FileText, Send,
   History, Terminal, ArrowLeft, Maximize2, Minimize2, Loader2, BookOpen,
-  Code2, X, ChevronRight, Rocket, Clock, Check, ScrollText, ArrowRight
+  Code2, X, ChevronRight, Rocket, Clock, Check, ScrollText, ArrowRight, Sparkles
 } from 'lucide-vue-next'
 import * as api from '../api/client'
 import { ApiError } from '../api/client'
@@ -18,6 +18,8 @@ import RevisionTrialPanel from '../components/editor/RevisionTrialPanel.vue'
 import WorkflowPanel from '../components/editor/WorkflowPanel.vue'
 import ResponseMappingPanel from '../components/editor/ResponseMappingPanel.vue'
 import JsonConfigEditor from '../components/editor/JsonConfigEditor.vue'
+import SqlAgentDrawer from '../components/editor/SqlAgentDrawer.vue'
+import { getSqlAgentStatus, type SqlAgentStatus, type SqlAgentValidateResult } from '../api/sqlAgent'
 import { convertScript, flowErrors, requestInputStamp } from '../flowConfig'
 import ResultPanel from '../components/editor/ResultPanel.vue'
 import UiSelect, { type SelectOption } from '../components/UiSelect.vue'
@@ -44,7 +46,7 @@ import {
   isDangerConfirmMessage,
   confirmButtonText,
 } from '../revisionState'
-import type { App, Datasource, Endpoint, EndpointInput, ParamRow, RevisionSummary, ScriptTestResult, SqlAnalysis, SqlAsset } from '../types'
+import type { App, Datasource, Endpoint, EndpointInput, ParamRow, ResponseShape, RevisionSummary, ScriptTestResult, SqlAnalysis, SqlAsset } from '../types'
 
 const route = useRoute()
 const router = useRouter()
@@ -171,6 +173,21 @@ const errorModalOpen = ref(false)
 const nameInputRef = ref<HTMLInputElement | null>(null)
 const pathInputRef = ref<HTMLInputElement | null>(null)
 const dsSelectRef = ref<InstanceType<typeof UiSelect> | null>(null)
+
+const sqlAgentOpen = ref(false)
+const sqlAgentStatus = ref<SqlAgentStatus | null>(null)
+const sqlAgentButtonRef = ref<HTMLButtonElement | null>(null)
+const suppressSqlAutoSync = ref(false)
+let sqlAgentStatusSeq = 0
+let statusAbortController: AbortController | null = null
+const sqlUndoSnapshot = ref<{
+  sql: string
+  params: ParamRow[]
+  jsonExample: string
+  responseShape: ResponseShape
+  responseTemplate: string
+  postApplyStamp: string
+} | null>(null)
 
 const autoSyncSql = ref(false)
 const isUpdatingParams = ref(false)
@@ -299,8 +316,13 @@ watch(() => form.value.datasourceId, (val) => {
 
 function changeDatasource(value: string | null) {
   if (value === form.value.datasourceId) return
+  if (sqlAgentOpen.value) {
+    closeSqlAgent()
+  }
   form.value.selectedTables = []
   form.value.datasourceId = value
+  form.value.agentContext = null
+  sqlUndoSnapshot.value = null
 }
 
 function openTestModalAndRun() {
@@ -391,6 +413,112 @@ let analyzeTimer: ReturnType<typeof setTimeout> | undefined
 let skipLoadPath = ''
 
 const stamp = computed(() => endpointStamp(form.value))
+const canUndoSqlAgent = computed(() => sqlUndoSnapshot.value !== null && stamp.value === sqlUndoSnapshot.value.postApplyStamp)
+
+watch(stamp, (newStamp) => {
+  if (sqlUndoSnapshot.value && newStamp !== sqlUndoSnapshot.value.postApplyStamp) {
+    sqlUndoSnapshot.value = null
+  }
+})
+
+async function openSqlAgent() {
+  sqlAgentOpen.value = true
+  const thisSeq = ++sqlAgentStatusSeq
+  if (statusAbortController) {
+    statusAbortController.abort()
+  }
+  const controller = new AbortController()
+  statusAbortController = controller
+  sqlAgentStatus.value = null
+
+  try {
+    const res = await getSqlAgentStatus({ signal: controller.signal })
+    if (thisSeq === sqlAgentStatusSeq && sqlAgentOpen.value) {
+      sqlAgentStatus.value = res
+    }
+  } catch (err: unknown) {
+    if (thisSeq === sqlAgentStatusSeq && sqlAgentOpen.value) {
+      const apiErr = err instanceof ApiError ? err : null
+      sqlAgentStatus.value = {
+        enabled: false,
+        message: (err instanceof Error ? err.message : String(err)) || '获取状态失败',
+        errorCode: apiErr?.code || null,
+        requestId: apiErr?.requestId || null
+      }
+    }
+  } finally {
+    if (statusAbortController === controller) {
+      statusAbortController = null
+    }
+  }
+}
+
+function closeSqlAgent() {
+  sqlAgentOpen.value = false
+  sqlAgentStatusSeq++
+  if (statusAbortController) {
+    statusAbortController.abort()
+    statusAbortController = null
+  }
+  sqlAgentButtonRef.value?.focus()
+}
+
+function handleApplySqlAgent(patch: SqlAgentValidateResult['configPatch']) {
+  if (autoSyncTimer) {
+    clearTimeout(autoSyncTimer)
+    autoSyncTimer = undefined
+  }
+  suppressSqlAutoSync.value = true
+
+  const preApply = {
+    sql: form.value.sql,
+    params: (form.value.params || []).map(p => ({ ...p })),
+    jsonExample: form.value.jsonExample || '',
+    responseShape: form.value.responseShape || 'rows',
+    responseTemplate: form.value.responseTemplate || '',
+  }
+
+  form.value.sql = patch.sql
+  form.value.params = patch.params.map(p => ({ ...p }))
+  form.value.jsonExample = patch.jsonExample || ''
+  form.value.responseShape = patch.responseShape || 'rows'
+  form.value.responseTemplate = patch.responseTemplate || ''
+
+  const postApplyStamp = endpointStamp(form.value)
+  sqlUndoSnapshot.value = {
+    ...preApply,
+    postApplyStamp
+  }
+
+  notice.value = '已应用 SQL Agent 提案（未保存）。若无进一步编辑可点击「撤销 Agent」。'
+
+  nextTick(() => {
+    suppressSqlAutoSync.value = false
+  })
+}
+
+function undoSqlAgent() {
+  if (!canUndoSqlAgent.value || !sqlUndoSnapshot.value) return
+  const snapshot = sqlUndoSnapshot.value
+  sqlUndoSnapshot.value = null
+
+  if (autoSyncTimer) {
+    clearTimeout(autoSyncTimer)
+    autoSyncTimer = undefined
+  }
+  suppressSqlAutoSync.value = true
+
+  form.value.sql = snapshot.sql
+  form.value.params = snapshot.params.map(p => ({ ...p }))
+  form.value.jsonExample = snapshot.jsonExample
+  form.value.responseShape = snapshot.responseShape
+  form.value.responseTemplate = snapshot.responseTemplate
+
+  notice.value = '已撤销 SQL Agent 提案应用'
+  nextTick(() => {
+    suppressSqlAutoSync.value = false
+  })
+}
 const dirty = computed(() => stamp.value !== savedStamp.value || (form.value.mode === 'workflow' && (flowProblems.value.length > 0 || !mappingProblem.value)))
 const binds = computed(() => scriptParams(form.value.sql))
 const currentPayloadStamp = computed(() => requestInputStamp(testBody.value, form.value.mode === 'workflow' ? testHeaders.value : undefined, form.value.mode === 'workflow' && form.value.method === 'POST' ? testQuery.value : undefined))
@@ -503,6 +631,7 @@ function setPublished(ep: Endpoint, resetInput = false) {
 }
 
 function fill(ep: Endpoint) {
+  sqlUndoSnapshot.value = null
   coordinator.resetSession()
   panelGeneration.value++
   flowProblems.value = []
@@ -539,6 +668,10 @@ function fill(ep: Endpoint) {
 
 async function load() {
   const token = ++session
+  if (sqlAgentOpen.value) {
+    closeSqlAgent()
+  }
+  sqlUndoSnapshot.value = null
   revisionsSequence++
   revisionsBusy.value = false
   testSequence++
@@ -601,7 +734,7 @@ watch(() => route.fullPath, () => {
 
 let autoSyncTimer: ReturnType<typeof setTimeout> | undefined
 watch(() => form.value.sql, () => {
-  if (form.value.mode === 'workflow' || !autoSyncSql.value) return
+  if (form.value.mode === 'workflow' || !autoSyncSql.value || suppressSqlAutoSync.value) return
   if (autoSyncTimer) clearTimeout(autoSyncTimer)
   autoSyncTimer = setTimeout(() => {
     syncSqlToParams()
@@ -1405,6 +1538,27 @@ onBeforeUnmount(() => {
                   <Database :size="12" /> 数据表
                 </button>
                 <button
+                  ref="sqlAgentButtonRef"
+                  type="button"
+                  class="btn line btn-sm btn-sql-agent"
+                  :class="{ 'sql-agent-active': sqlAgentOpen }"
+                  :aria-expanded="sqlAgentOpen"
+                  aria-controls="sql-agent-drawer"
+                  title="打开 SQL Agent 辅助生成"
+                  @click="openSqlAgent"
+                >
+                  <Sparkles :size="12" /> SQL Agent
+                </button>
+                <button
+                  v-if="canUndoSqlAgent"
+                  type="button"
+                  class="btn line btn-sm btn-undo-sql-agent"
+                  title="撤销刚刚应用的 SQL Agent 提案"
+                  @click="undoSqlAgent"
+                >
+                  <RotateCcw :size="12" /> 撤销 Agent
+                </button>
+                <button
                   type="button"
                   class="btn line btn-sm btn-check-sql"
                   :disabled="analysisBusy || !form.sql.trim()"
@@ -2121,10 +2275,26 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </footer>
+
+    <SqlAgentDrawer
+      id="sql-agent-drawer"
+      :open="sqlAgentOpen"
+      :app-id="app?.id || String(route.params.appId || '')"
+      :endpoint="endpoint"
+      :form="form"
+      :datasource-name="sources.find(source => source.id === form.datasourceId)?.name || ''"
+      :status-data="sqlAgentStatus"
+      @close="closeSqlAgent"
+      @apply="handleApplySqlAgent"
+      @update-agent-context="form.agentContext = $event"
+    />
   </div>
 </template>
 
 <style scoped>
+.sql-agent-active { color: #2563eb; background: #eff6ff; border-color: #bfdbfe; }
+.btn-undo-sql-agent { color: #d97706; border-color: #fde68a; background: #fffbeb; }
+.btn-undo-sql-agent:hover { background: #fef3c7; }
 .publish-log-shortcut { display: flex; justify-content: flex-end; }
 /* Full-height Workbench container within main layout */
 .workbench-viewport {

@@ -1,0 +1,8 @@
+{
+  "result": "passed",
+  "checks": [
+    "actual PostgreSQL column-comment change invalidates a ready proposal after documented cache freshness window",
+    "failed validation leaves saved endpoint unchanged"
+  ],
+  "runtime": "qa-runtime-1792048086"
+}

@@ -1,0 +1,13 @@
+{
+  "checks": [
+    "untrusted origin rejected",
+    "POST real schema → public mock-model task → runtime mapper validation; no saved edits",
+    "changed local draft blocked",
+    "GET top-level parameter path generated and validated",
+    "clarification continuation preserves original context",
+    "running generation cancelled"
+  ],
+  "result": "passed",
+  "models": "isolated mock only",
+  "runtime": "qa-runtime-1792048086"
+}

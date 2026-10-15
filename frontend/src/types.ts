@@ -94,10 +94,25 @@ export interface SqlAsset { id: string; appId: string; code: string; name: strin
 export interface SqlAssetInput { code: string; name: string; datasourceId: string; sql: string; params: ParamRow[]; rowVersion?: number }
 export interface SqlAssetReference { kind?: 'draft' | 'published' | 'history'; endpointId: string; endpointName?: string; name?: string; revisionId?: string; stepName?: string; published?: boolean }
 
+export interface AgentRequirements {
+  businessLogic: string
+  inputs: string[]
+  outputs: string[]
+}
+
+export interface AgentContext {
+  schemaVersion: 1
+  datasourceId: string
+  requirements: AgentRequirements
+  relations: string[]
+}
+
 export interface Endpoint extends FlowFields {
   /** SQL 编辑上下文；不属于可执行 SQL 或发布契约。 */
   selectedTables?: { schema: string; name: string }[]
   publishedContract?: PublishedContract | null
+  /** SQL Agent 业务需求上下文（编辑元数据，不进入发布契约或修订指纹） */
+  agentContext?: AgentContext | null
   id: string
   appId: string
   name: string
@@ -187,6 +202,8 @@ export interface EndpointInput extends FlowFields {
   rowVersion?: number
   /** 测试工作台请求输入持久化 */
   testInput?: EndpointTestInput | null
+  /** SQL Agent 业务需求上下文（编辑元数据，不进入发布契约或修订指纹） */
+  agentContext?: AgentContext | null
 }
 
 export interface DatasourceReference {

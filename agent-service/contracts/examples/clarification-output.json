@@ -1,0 +1,21 @@
+{
+  "status": "needs_clarification",
+  "questions": [
+    {
+      "id": "response_shape",
+      "text": "查询结果需要单个对象还是列表？"
+    }
+  ],
+  "requirements": {
+    "businessLogic": "按指定订单编号查询订单",
+    "relations": [],
+    "inputs": [
+      "id：必填整数，取自 data.id"
+    ],
+    "outputs": [
+      "id：订单编号，响应形态待确认"
+    ]
+  },
+  "assumptions": [],
+  "proposal": null
+}

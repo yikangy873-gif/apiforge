@@ -1,0 +1,9 @@
+{
+  "result": "passed",
+  "checks": [
+    "create client closes editor and shows credential exactly once",
+    "scoped setting create and consecutive save use latest optimistic version",
+    "switching tenant resets unsaved binding and creates a separate scoped record",
+    "no browser storage secrets and logout succeeds"
+  ]
+}

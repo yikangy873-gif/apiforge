@@ -1,0 +1,59 @@
+Generation method: built-in image_gen (imagegen skill)
+Purpose: conversation dialog design preview; SQL and validation states are illustrative.
+
+Use case: ui-mockup.
+Create one polished high-resolution desktop UI screenshot showing the SQL Agent CONVERSATION DIALOG inside the existing Chinese SQL interface configuration workbench. The attached screenshot is the existing application reference. Preserve its navy left navigation, white header, compact cobalt blue controls, existing endpoint settings and dark SQL editor. Chinese text must be crisp and correctly spelled. Wide landscape 16:10 or 16:9 image, ideally 2560px wide. Flat production UI screenshot, no perspective, no laptop, no infographic annotations.
+
+Important: this is NOT the model services admin screen. This is the SQL CONFIGURATION PAGE where the user talks to the Agent to generate SQL and interface settings. No model credential fields. Show a large centered dialog over the original workbench with a restrained dim scrim. Modal occupies about 83% viewport width and 85% height, leaving the existing dark navy navigation and some workbench edges recognizable. Existing SQL area toolbar in the underlying page has '数据表' (closed) and 'SQL Agent' (active). Existing request parameters/response/test workbench tabs remain behind the modal.
+
+DIALOG HEADER: sparkle icon + bold 'SQL Agent', small subtitle '描述需求，生成 SQL 与接口配置'. Top right small muted model chip '公司内网模型', close X. Under header a slim context strip '数据源 ids_busi', '已选 2 张表', green check '表结构已就绪', text link '管理选表'. Small chips 'ids_order' and 'co_order' with table icons. No expanded table tree. Model chip is status, not a key input.
+
+Main content TWO columns separated by a thin vertical line: left 48% '需求对话', right 52% '配置预览'. Make the chat dominant and unmistakable; do not replace conversation with four big mandatory form cards.
+
+LEFT CHAT:
+Scrollable conversation on very pale gray/white, understated compact avatars '你' and blue sparkle for assistant.
+First right-aligned pale blue user bubble, exact short content with line breaks:
+'按工单编号查询工单和操作人信息。
+ids_order.order_id 关联 co_order.co_order_id，使用左连接。
+入参 order_code，必填，路径 data.order_code。
+返回 orderCode、operatorTypeName，单个对象。'
+Next left assistant bubble:
+'关联表可能有多条记录。每个工单对应一条，还是需要取最新一条？'
+Next small right user bubble:
+'这里每个工单只对应一条，找不到操作记录也保留工单。'
+Next assistant message:
+'已按你的说明生成草稿，请核对右侧预览。'
+Below within that assistant message a compact subtle summary box, four rows:
+'关联方式    LEFT JOIN'
+'记录关系    一对一 · 用户指定'
+'请求参数    order_code · 必填'
+'返回形态    单个对象 · 2 个字段'
+Do NOT invent filter status values or extra requirements.
+Below conversation, at bottom left, clear multiline input with placeholder '继续描述修改，例如：增加创建时间范围…'. Input footer left muted 'Enter 发送 · Shift + Enter 换行', right blue button '发送' with arrow icon. One small unobtrusive link '新建对话'. Do not show duplicate send buttons or fake voice features.
+
+RIGHT PREVIEW:
+Title '配置预览' and orange small badge '草稿 · 尚未应用'.
+Tabs 'SQL' active with blue underline, '入参 (1)', '出参 (2)'.
+Pale green slim status strip '静态检查通过' plus small muted '仍需实际测试'.
+Dark code panel, readable syntax highlighting and line numbers, exact SQL:
+SELECT
+  io.order_code AS "orderCode",
+  co.operator_type_name AS "operatorTypeName"
+FROM ids_busi.ids_order io
+LEFT JOIN ids_busi.co_order co
+  ON io.order_id = co.co_order_id
+WHERE io.order_code = :order_code;
+No status filter, no executions.
+Below code preview, white bordered compact card '本次变更' with three aligned rows:
+'SQL 脚本' / '更新查询内容'
+'请求参数' / 'order_code → data.order_code'
+'响应配置' / '单个对象 · 2 个字段'
+Outlined link '查看差异' at card top right.
+Below a small amber helper '一对一关系依据你的说明，实际结果请通过测试确认。'
+At bottom right there is breathing space, not a second chat input.
+
+DIALOG FOOTER across both columns with thin top border:
+left small muted text '应用后可撤销；保存、测试和发布仍在工作台完成。'
+right secondary button '关闭', cobalt primary button '应用到工作台'.
+No automatic execution, save, or publish inside the dialog.
+Style constraints: faithful to reference visual language, ordinary enterprise Chinese application, visually restrained, high legibility, comfortable padding, aligned labels, solid blue accents, white panels, 8px corners. No giant marketing heading, no fancy gradient, no robot illustrations, no unsupported tool options, no code file generation, no Vue Agent. Main purpose is clearly user-to-agent conversation next to editable configuration preview.

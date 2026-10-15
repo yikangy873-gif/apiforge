@@ -1,0 +1,17 @@
+{
+  "result": "passed",
+  "endpointPath": "/api/apps/0b053ce8-b25d-4303-9d7e-2609d3b8f506/endpoints/acd0552e-00f3-4498-b72c-bc3b1b48f6ca",
+  "before": [
+    {
+      "id": 1
+    }
+  ],
+  "runtime": "qa-runtime-1792048086",
+  "agentFailureCode": "SQL_AGENT_UNAVAILABLE",
+  "checks": [
+    "only fixture-owned public Agent process stopped after parent/executable verification",
+    "SQL Agent creation returns 503 while public Agent is unavailable",
+    "published fixture endpoint returns identical successful business response",
+    "existing management reads and endpoint execution test remain available"
+  ]
+}

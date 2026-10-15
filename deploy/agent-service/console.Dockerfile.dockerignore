@@ -1,0 +1,12 @@
+**
+!agent-console/
+!agent-console/**
+!deploy/
+!deploy/agent-service/
+!deploy/agent-service/nginx.conf
+agent-console/node_modules/
+agent-console/dist/
+agent-console/.local/
+agent-service/.local/
+**/.env
+**/.env.*

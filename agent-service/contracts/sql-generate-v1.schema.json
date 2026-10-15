@@ -1,0 +1,241 @@
+{
+  "type" : "object",
+  "additionalProperties" : false,
+  "properties" : {
+    "status" : {
+      "type" : "string",
+      "enum" : [ "needs_clarification", "proposed" ]
+    },
+    "questions" : {
+      "type" : "array",
+      "maxItems" : 20,
+      "items" : {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "maxLength" : 128
+          },
+          "text" : {
+            "type" : "string",
+            "maxLength" : 2000
+          }
+        },
+        "required" : [ "id", "text" ]
+      }
+    },
+    "requirements" : {
+      "type" : "object",
+      "additionalProperties" : false,
+      "properties" : {
+        "businessLogic" : {
+          "type" : "string",
+          "maxLength" : 16384
+        },
+        "relations" : {
+          "type" : "array",
+          "maxItems" : 100,
+          "items" : {
+            "type" : "string",
+            "maxLength" : 2000
+          }
+        },
+        "inputs" : {
+          "type" : "array",
+          "maxItems" : 100,
+          "items" : {
+            "type" : "string",
+            "maxLength" : 2000
+          }
+        },
+        "outputs" : {
+          "type" : "array",
+          "maxItems" : 100,
+          "items" : {
+            "type" : "string",
+            "maxLength" : 2000
+          }
+        }
+      },
+      "required" : [ "businessLogic", "relations", "inputs", "outputs" ]
+    },
+    "assumptions" : {
+      "type" : "array",
+      "maxItems" : 20,
+      "items" : {
+        "type" : "string",
+        "maxLength" : 2000
+      }
+    },
+    "proposal" : {
+      "anyOf" : [ {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "sql" : {
+            "type" : "string",
+            "maxLength" : 100000
+          },
+          "parameters" : {
+            "type" : "array",
+            "maxItems" : 100,
+            "items" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "name" : {
+                  "type" : "string",
+                  "maxLength" : 64
+                },
+                "valueType" : {
+                  "type" : "string",
+                  "enum" : [ "string", "integer", "number", "boolean", "date", "datetime", "uuid", "array" ]
+                },
+                "required" : {
+                  "type" : "boolean"
+                },
+                "nullable" : {
+                  "type" : "boolean"
+                },
+                "requestPath" : {
+                  "type" : "string",
+                  "maxLength" : 512
+                },
+                "itemType" : {
+                  "anyOf" : [ {
+                    "type" : "string",
+                    "enum" : [ "string", "integer", "number", "boolean", "date", "datetime", "uuid" ]
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "defaultValue" : {
+                  "anyOf" : [ {
+                    "type" : "null"
+                  }, {
+                    "type" : "string",
+                    "maxLength" : 4096
+                  }, {
+                    "type" : "number"
+                  }, {
+                    "type" : "boolean"
+                  }, {
+                    "type" : "array",
+                    "maxItems" : 100,
+                    "items" : {
+                      "anyOf" : [ {
+                        "type" : "string",
+                        "maxLength" : 4096
+                      }, {
+                        "type" : "number"
+                      }, {
+                        "type" : "boolean"
+                      } ]
+                    }
+                  } ]
+                }
+              },
+              "required" : [ "name", "valueType", "required", "nullable", "requestPath", "itemType", "defaultValue" ]
+            }
+          },
+          "requestExample" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "json" : {
+                "type" : "string",
+                "maxLength" : 16384
+              }
+            },
+            "required" : [ "json" ]
+          },
+          "responseContract" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "shape" : {
+                "type" : "string",
+                "enum" : [ "object", "array", "rows" ]
+              },
+              "fields" : {
+                "type" : "array",
+                "maxItems" : 200,
+                "items" : {
+                  "type" : "object",
+                  "additionalProperties" : false,
+                  "properties" : {
+                    "name" : {
+                      "type" : "string",
+                      "maxLength" : 128
+                    },
+                    "valueType" : {
+                      "type" : "string",
+                      "enum" : [ "string", "integer", "number", "boolean", "date", "datetime", "uuid", "array" ]
+                    }
+                  },
+                  "required" : [ "name", "valueType" ]
+                }
+              },
+              "envelope" : {
+                "anyOf" : [ {
+                  "type" : "object",
+                  "additionalProperties" : false,
+                  "properties" : {
+                    "json" : {
+                      "type" : "string",
+                      "maxLength" : 16384
+                    }
+                  },
+                  "required" : [ "json" ]
+                }, {
+                  "type" : "null"
+                } ]
+              }
+            },
+            "required" : [ "shape", "fields", "envelope" ]
+          },
+          "outputFields" : {
+            "type" : "array",
+            "maxItems" : 200,
+            "items" : {
+              "type" : "string",
+              "maxLength" : 128
+            }
+          },
+          "usedTables" : {
+            "type" : "array",
+            "maxItems" : 20,
+            "items" : {
+              "type" : "object",
+              "additionalProperties" : false,
+              "properties" : {
+                "schema" : {
+                  "type" : "string",
+                  "maxLength" : 128
+                },
+                "name" : {
+                  "type" : "string",
+                  "maxLength" : 128
+                }
+              },
+              "required" : [ "schema", "name" ]
+            }
+          },
+          "changeSummary" : {
+            "type" : "array",
+            "maxItems" : 20,
+            "items" : {
+              "type" : "string",
+              "maxLength" : 2000
+            }
+          }
+        },
+        "required" : [ "sql", "parameters", "requestExample", "responseContract", "outputFields", "usedTables", "changeSummary" ]
+      }, {
+        "type" : "null"
+      } ]
+    }
+  },
+  "required" : [ "status", "questions", "requirements", "assumptions", "proposal" ]
+}

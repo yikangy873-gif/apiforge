@@ -1,0 +1,16 @@
+package com.sharedagent.capability;
+
+import tools.jackson.databind.JsonNode;
+import java.util.List;
+
+/** A capability owns its schema and policy. The common task layer never exposes file or SQL execution tools. */
+public interface AgentCapability {
+    record Diagnostic(String code,String message) {}
+    String id();
+    String contractVersion();
+    String artifactType();
+    JsonNode outputSchema();
+    String systemPrompt();
+    void validateContext(JsonNode context);
+    List<Diagnostic> validate(JsonNode context,JsonNode output);
+}

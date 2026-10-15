@@ -1,0 +1,15 @@
+{
+  "baseCommit": "145a6a7863d208359d0dbe08d37fa481be793ec4",
+  "copiedFiles": {
+    "docs/superpowers/plans/2026-10-15-shared-agent-service.md": "afed5a6ca6194a2f663af7205b5f16a6c9f263197602d31705acddc9278fdedc",
+    "docs/superpowers/plans/2026-10-15-sql-agent.md": "cef4405454d56c3ce3e085a8ecf4934d3de667dc9f69f9e20c986ae7c65f7027",
+    "docs/superpowers/plans/2026-10-15-sql-table-context.md": "39a59960daa698a0e8a75dc6e306882f53d442c602af8d3438e31e1f7831ad53",
+    "docs/改造/2026-10-15-SQL数据表上下文验收.md": "6e1633ff49ff9734cc08a79f684ba6ce1ecf01cc71798e5f1a47e55c546208d4",
+    "docs/设计/2026-10-15-SQL-Agent-设计参考.png": "f742145eb40a6f7922a6446b4c548e3ea898936fc500c42c37a3fd2323ffeb03",
+    "docs/设计/2026-10-15-公共Agent-模型配置设计.png": "2f3c15255c0592adb40c2dc7b4eedabaded6285b8012be47f4019e1c3b3e97bb",
+    "docs/设计/2026-10-15-公共Agent-模型配置生图提示词.txt": "09de52a6fb8b048ffe1b93ecff84db772eb73c9e9f39bd24d4623a0a9f3c925d",
+    "docs/设计/2026-10-15-SQL-Agent-对话框设计.png": "2455b3067bd78856b0dc09e555a1cf7f3ca0e697fe120a28fd9d925d066fe2d6",
+    "docs/设计/2026-10-15-SQL-Agent-对话框生图提示词.txt": "2c53deae1898651ef7cee11ecd633e3e87f6592981375825571a891523a45968"
+  },
+  "businessSourceCopied": false
+}

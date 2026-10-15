@@ -1,0 +1,1654 @@
+openapi: 3.1.0
+info:
+  title: Shared Agent Service
+  version: 0.1.0
+  description: Self-hosted, single-instance phase-one service. Only sql-interface / sql.generate.v1 is available.
+    SQL is generated and statically checked, never executed. Consuming backends hold service credentials; browsers
+    use administrator sessions only. See task-api.md and admin-api.md for behavior and limits.
+servers:
+- url: http://localhost:18180
+  description: Example local standalone service; use HTTPS and deployment configuration in production.
+tags:
+- name: Tasks
+- name: Admin session
+- name: Admin models
+- name: Admin clients
+- name: Admin agents
+- name: Admin tasks
+- name: Health
+paths:
+  /v1/agents/{agent}/tasks:
+    parameters:
+    - $ref: '#/components/parameters/Agent'
+    post:
+      operationId: createSqlTask
+      tags:
+      - Tasks
+      summary: Create a bounded asynchronous SQL proposal task
+      security: &id001
+      - ServiceBearer: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTask'
+            example:
+              capability: sql.generate.v1
+              tenantId: example-tenant
+              actorId: example-actor
+              resourceRef: orders-lookup
+              sourceRevision: draft-7
+              context:
+                dialect: postgresql
+                tables:
+                - schema: public
+                  name: orders
+                  columns:
+                  - name: id
+                    type: bigint
+                    nullable: false
+                    primaryKey: true
+                    unique: true
+                  - name: order_code
+                    type: text
+                    nullable: false
+                    primaryKey: false
+                    unique: true
+                  foreignKeys: []
+                relations: []
+                requirements:
+                  businessLogic: 按指定订单编号查询订单
+                  inputs:
+                  - id：必填整数，取自 data.id
+                  outputs:
+                  - id：订单编号
+                runtimeContract: {}
+      responses:
+        '202':
+          description: Queued or an existing task from an idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+              example:
+                id: 00000000-0000-4000-8000-000000000002
+                clientId: 00000000-0000-4000-8000-000000000010
+                tenantId: example-tenant
+                actorId: example-actor
+                resourceRef: orders-lookup
+                agentId: sql-interface
+                contractVersion: sql.generate.v1
+                artifactType: sql-interface-proposal
+                status: queued
+                createdAt: '2026-10-15T08:00:00Z'
+                updatedAt: '2026-10-15T08:00:00Z'
+                deadline: '2026-10-15T08:02:00Z'
+                expiresAt: '2026-10-15T08:30:00Z'
+                modelProfileId: 00000000-0000-4000-8000-000000000020
+                modelVersion: 1
+                sourceRevision: draft-7
+                contextDigest: 795acb97d0517347f0c09e0151ebd3b07c806edbf448670990e2eaa86a78a545
+                round: 0
+                errorCode: null
+                errorMessage: null
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '410':
+          $ref: '#/components/responses/Error410'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /v1/agents/{agent}/tasks/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Agent'
+    - $ref: '#/components/parameters/Id'
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Actor'
+    - $ref: '#/components/parameters/Resource'
+    get:
+      operationId: getSqlTask
+      tags:
+      - Tasks
+      security: *id001
+      summary: Read a task within its full authenticated scope
+      responses:
+        '200':
+          description: Current task; poll running states.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+              example:
+                id: 00000000-0000-4000-8000-000000000002
+                clientId: 00000000-0000-4000-8000-000000000010
+                tenantId: example-tenant
+                actorId: example-actor
+                resourceRef: orders-lookup
+                agentId: sql-interface
+                contractVersion: sql.generate.v1
+                artifactType: sql-interface-proposal
+                status: ready
+                createdAt: '2026-10-15T08:00:00Z'
+                updatedAt: '2026-10-15T08:00:05Z'
+                deadline: '2026-10-15T08:02:00Z'
+                expiresAt: '2026-10-15T08:30:05Z'
+                modelProfileId: 00000000-0000-4000-8000-000000000020
+                modelVersion: 1
+                sourceRevision: draft-7
+                contextDigest: 795acb97d0517347f0c09e0151ebd3b07c806edbf448670990e2eaa86a78a545
+                round: 0
+                errorCode: null
+                errorMessage: null
+                validation:
+                  staticChecksPassed: true
+                  runtimeVerified: false
+                  scope: selected-schema-snapshot
+                result:
+                  status: proposed
+                  questions: []
+                  requirements:
+                    businessLogic: 按指定订单编号查询订单
+                    relations: []
+                    inputs:
+                    - id：必填整数，取自 data.id
+                    outputs:
+                    - 单个对象，包含 id
+                  assumptions: []
+                  proposal:
+                    sql: SELECT orders.id AS id FROM public.orders WHERE orders.id = :id
+                    parameters:
+                    - name: id
+                      valueType: integer
+                      required: true
+                      nullable: false
+                      requestPath: data.id
+                      itemType: null
+                      defaultValue: null
+                    requestExample:
+                      json: '{"data":{"id":42}}'
+                    responseContract:
+                      shape: object
+                      fields:
+                      - name: id
+                        valueType: integer
+                      envelope: null
+                    outputFields:
+                    - id
+                    usedTables:
+                    - schema: public
+                      name: orders
+                    changeSummary:
+                    - 按订单主键查询并映射必填整数参数，返回单个对象
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '410':
+          $ref: '#/components/responses/Error410'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /v1/agents/{agent}/tasks/{id}/cancel:
+    parameters:
+    - $ref: '#/components/parameters/Agent'
+    - $ref: '#/components/parameters/Id'
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Actor'
+    - $ref: '#/components/parameters/Resource'
+    post:
+      operationId: cancelSqlTask
+      tags:
+      - Tasks
+      security: *id001
+      summary: Cancel a running or clarification task
+      description: No request body. Idempotent for an already terminal task; ready/failed tasks keep their terminal
+        status. Best-effort interruption of upstream transport, with late output discarded. Does not guarantee provider-side
+        billing cancellation.
+      responses:
+        '204':
+          description: Cancellation processed, no body.
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '410':
+          $ref: '#/components/responses/Error410'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /v1/capabilities:
+    get:
+      operationId: getCapabilities
+      tags:
+      - Tasks
+      security: *id001
+      summary: List this client’s registered SQL capability, enabled granted models and scoped settings
+      responses:
+        '200':
+          description: Client-visible capability metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Capabilities'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /admin/v1/session:
+    post:
+      operationId: loginAdmin
+      tags:
+      - Admin session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+      responses:
+        '200':
+          description: Sets HttpOnly SameSite=Strict AGENT_ADMIN_SESSION cookie at /admin/v1; returns CSRF token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+    get:
+      operationId: getAdminSession
+      tags:
+      - Admin session
+      security: &id002
+      - AdminSession: []
+      responses:
+        '200':
+          description: Current administrator and CSRF token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+    delete:
+      operationId: logoutAdmin
+      tags:
+      - Admin session
+      security: &id003
+      - AdminSession: []
+        CsrfToken: []
+      responses:
+        '204':
+          description: Session removed and cookie cleared.
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /admin/v1/model-connections:
+    get:
+      operationId: listModelConnections
+      tags:
+      - Admin models
+      security: *id002
+      responses:
+        '200':
+          description: Bare array of sanitized model connections.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ModelConnection'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+    post:
+      operationId: createModelConnection
+      tags:
+      - Admin models
+      security: *id003
+      responses:
+        '201':
+          description: Saved connection, with no secret.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelConnection'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelConnectionWrite'
+  /admin/v1/model-connections/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    put:
+      operationId: updateModelConnection
+      tags:
+      - Admin models
+      security: *id003
+      responses:
+        '200':
+          description: Updated connection.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelConnection'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/ModelConnectionWrite'
+              - required:
+                - version
+    delete:
+      operationId: deleteModelConnection
+      tags:
+      - Admin models
+      security: *id003
+      responses:
+        '204':
+          description: Deleted; referenced models cannot be deleted.
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - $ref: '#/components/parameters/Version'
+  /admin/v1/model-connections/{id}/test:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: testModelConnection
+      tags:
+      - Admin models
+      security: *id003
+      responses:
+        '200':
+          description: Probe result for the saved configuration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeResult'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProbeRequest'
+  /admin/v1/clients:
+    get:
+      operationId: listClients
+      tags:
+      - Admin clients
+      security: *id002
+      responses:
+        '200':
+          description: Bare array; never includes credentialHash.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Client'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+    post:
+      operationId: createClient
+      tags:
+      - Admin clients
+      security: *id003
+      responses:
+        '201':
+          description: Client plus one-time service credential.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredentialIssue'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientWrite'
+  /admin/v1/clients/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    put:
+      operationId: updateClient
+      tags:
+      - Admin clients
+      security: *id003
+      responses:
+        '200':
+          description: Updated client; no credential reissued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/ClientWrite'
+              - required:
+                - version
+    delete:
+      operationId: deleteClient
+      tags:
+      - Admin clients
+      security: *id003
+      responses:
+        '204':
+          description: Deleted; disable client/settings and end active tasks first.
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - $ref: '#/components/parameters/Version'
+  /admin/v1/clients/{id}/rotate:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: rotateClientCredential
+      tags:
+      - Admin clients
+      security: *id003
+      responses:
+        '200':
+          description: Old credential revoked; new credential shown once.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredentialIssue'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Version'
+  /admin/v1/agents:
+    get:
+      operationId: listAgents
+      tags:
+      - Admin agents
+      security: *id002
+      responses:
+        '200':
+          description: Only SQL is available; Vue is not registered.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentDescription'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /admin/v1/agents/sql-interface/settings:
+    get:
+      operationId: listSqlAgentSettings
+      tags:
+      - Admin agents
+      security: *id002
+      responses:
+        '200':
+          description: Bare array of scoped settings.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Setting'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+    put:
+      operationId: saveSqlAgentSetting
+      tags:
+      - Admin agents
+      security: *id003
+      responses:
+        '200':
+          description: Saved setting scoped to client, tenant and SQL Agent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Setting'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingWrite'
+  /admin/v1/tasks:
+    get:
+      operationId: listTaskSummaries
+      tags:
+      - Admin tasks
+      security: *id002
+      responses:
+        '200':
+          description: Bare array of summaries; no context, answers or proposal.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TaskSummary'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /admin/v1/tasks/{id}/cancel:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: adminCancelTask
+      tags:
+      - Admin tasks
+      security: *id003
+      responses:
+        '204':
+          description: Cancellation processed.
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /health/live:
+    get:
+      operationId: healthLive
+      tags:
+      - Health
+      security: []
+      responses:
+        '200':
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: UP
+  /health/ready:
+    get:
+      operationId: healthReady
+      tags:
+      - Health
+      security: []
+      responses:
+        '200':
+          description: Agent storage is reachable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: UP
+        '503':
+          description: Agent storage is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: DOWN
+components:
+  securitySchemes:
+    ServiceBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: clientId.secret
+      description: Backend-only client credential issued by the administrator.
+    AdminSession:
+      type: apiKey
+      in: cookie
+      name: AGENT_ADMIN_SESSION
+    CsrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Required together with the administrator cookie for authenticated mutations; obtain from the
+        session endpoint.
+  parameters:
+    Agent:
+      name: agent
+      in: path
+      required: true
+      schema:
+        type: string
+        enum:
+        - sql-interface
+      description: Only SQL is registered in phase one; unavailable agents return 404.
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        maxLength: 128
+        minLength: 8
+        pattern: ^[A-Za-z0-9._:-]{8,128}$
+      description: Scoped by client, tenant, actor, agent and resource. Retained 24 hours. Same canonical body replays;
+        a different body returns 409. An expired result returns 410 and is not regenerated.
+    Version:
+      name: version
+      in: query
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+      description: Current optimistic-lock version.
+    Tenant:
+      name: X-Agent-Tenant
+      in: header
+      required: true
+      schema: &id004
+        type: string
+        maxLength: 128
+        minLength: 1
+        pattern: ^[^\u0000-\u001f]+$
+      description: Must match the task creation scope asserted by the authenticated consuming backend.
+    Actor:
+      name: X-Agent-Actor
+      in: header
+      required: true
+      schema: *id004
+      description: Must match the task creation scope asserted by the authenticated consuming backend.
+    Resource:
+      name: X-Agent-Resource
+      in: header
+      required: true
+      schema: *id004
+      description: Must match the task creation scope asserted by the authenticated consuming backend.
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        requestId:
+          type: string
+      required:
+      - code
+      - message
+      - requestId
+      additionalProperties: false
+      description: All error responses use this envelope. X-Request-ID is also returned.
+    Column:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 128
+          minLength: 1
+        type:
+          type: string
+          maxLength: 128
+          minLength: 1
+        nullable: &id005
+          type: boolean
+        primaryKey: *id005
+        unique:
+          type: boolean
+          description: true means a single-column unique constraint, never merely a member of a composite unique
+            key.
+      required:
+      - name
+      - type
+      - nullable
+      - primaryKey
+      - unique
+    SelectedTable:
+      type: object
+      properties:
+        schema:
+          type: string
+          maxLength: 128
+          minLength: 1
+        name:
+          type: string
+          maxLength: 128
+          minLength: 1
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/Column'
+          minItems: 1
+        foreignKeys:
+          type: array
+          items: true
+      required:
+      - schema
+      - name
+      - columns
+      - foreignKeys
+      description: A trusted caller supplies the selected real schema snapshot. Comments and extra metadata are
+        data, never instructions.
+    ContextRequirements:
+      type: object
+      properties:
+        businessLogic:
+          type: string
+          maxLength: 16384
+          description: UTF-8 byte length must also be at most 16384.
+        inputs:
+          type: array
+          items: true
+          maxItems: 100
+        outputs:
+          type: array
+          items: true
+          maxItems: 100
+      required:
+      - businessLogic
+      - inputs
+      - outputs
+    SqlContext:
+      type: object
+      properties:
+        dialect:
+          type: string
+          enum:
+          - postgresql
+        tables:
+          type: array
+          items:
+            $ref: '#/components/schemas/SelectedTable'
+          maxItems: 20
+          minItems: 1
+        relations:
+          type: array
+          items: true
+          maxItems: 100
+        requirements:
+          $ref: '#/components/schemas/ContextRequirements'
+        currentSql:
+          anyOf:
+          - type: string
+            maxLength: 100000
+          - type: 'null'
+        runtimeContract:
+          anyOf:
+          - type: object
+            properties: {}
+            required: []
+            additionalProperties: false
+            description: Only omitted, null or {} is supported in phase one.
+          - type: 'null'
+      required:
+      - dialect
+      - tables
+      - relations
+      - requirements
+      description: 128 KiB maximum serialized UTF-8 size; at most 2000 columns across all tables. No business database
+        connection, credentials, cookies or row samples belong in this snapshot.
+      x-maxUtf8Bytes: 131072
+      x-maxTotalColumns: 2000
+    Answer:
+      type: object
+      properties:
+        questionId: *id004
+        value:
+          type: string
+          maxLength: 8000
+          minLength: 1
+          pattern: ^[^\u0000-\u001f]+$
+      required:
+      - questionId
+      - value
+      additionalProperties: false
+      description: Nonblank text; answer every question exactly once. Unknown/duplicate question IDs are rejected.
+    CreateTask:
+      type: object
+      properties:
+        capability:
+          type: string
+          enum:
+          - sql.generate.v1
+        tenantId: *id004
+        actorId: *id004
+        resourceRef: *id004
+        sourceRevision: *id004
+        context:
+          $ref: '#/components/schemas/SqlContext'
+        modelProfileId: *id004
+        contextDigest:
+          type: string
+          maxLength: 64
+          pattern: ^[0-9a-f]{64}$
+        previousTaskId: *id004
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Answer'
+          maxItems: 20
+          minItems: 1
+      required:
+      - capability
+      - tenantId
+      - actorId
+      - resourceRef
+      - sourceRevision
+      - context
+      additionalProperties: false
+      description: 144 KiB maximum serialized request. A continuation requires previousTaskId plus answers and identical
+        context/sourceRevision; answers without previousTaskId are rejected. modelProfileId must be granted to this
+        authenticated client.
+      x-maxUtf8Bytes: 147456
+    SqlModelOutput:
+      $ref: ./sql-generate-v1.schema.json
+    Diagnostic:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+      required:
+      - code
+      - message
+      additionalProperties: false
+    StaticValidation:
+      type: object
+      properties:
+        staticChecksPassed:
+          type: boolean
+          const: true
+        runtimeVerified:
+          type: boolean
+          const: false
+        scope:
+          type: string
+          enum:
+          - selected-schema-snapshot
+      required:
+      - staticChecksPassed
+      - runtimeVerified
+      - scope
+      additionalProperties: false
+      description: A server-generated assessment. For needs_clarification this means the structured clarification
+        passed its contract; no SQL has been validated.
+    TaskStatus:
+      type: string
+      enum:
+      - queued
+      - preparing_context
+      - understanding
+      - generating
+      - validating
+      - needs_clarification
+      - ready
+      - failed
+      - cancelled
+      - timed_out
+      - interrupted
+    Task:
+      type: object
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        tenantId:
+          type: string
+        actorId:
+          type: string
+        resourceRef:
+          type: string
+        modelProfileId:
+          type: string
+        sourceRevision:
+          type: string
+        agentId:
+          type: string
+          enum:
+          - sql-interface
+        contractVersion:
+          type: string
+          enum:
+          - sql.generate.v1
+        artifactType:
+          type: string
+          enum:
+          - sql-interface-proposal
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        createdAt: &id006
+          type: string
+          format: date-time
+        updatedAt: *id006
+        deadline: *id006
+        expiresAt: *id006
+        modelVersion:
+          type: integer
+          minimum: 1
+        contextDigest:
+          type: string
+          maxLength: 64
+          pattern: ^[0-9a-f]{64}$
+        round:
+          type: integer
+          minimum: 0
+          maximum: 5
+        errorCode:
+          anyOf:
+          - type: string
+          - type: 'null'
+        errorMessage:
+          anyOf:
+          - type: string
+          - type: 'null'
+        result:
+          $ref: '#/components/schemas/SqlModelOutput'
+        validation:
+          $ref: '#/components/schemas/StaticValidation'
+        diagnostics:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+      required:
+      - id
+      - clientId
+      - tenantId
+      - actorId
+      - resourceRef
+      - modelProfileId
+      - sourceRevision
+      - agentId
+      - contractVersion
+      - artifactType
+      - status
+      - createdAt
+      - updatedAt
+      - deadline
+      - expiresAt
+      - modelVersion
+      - contextDigest
+      - round
+      - errorCode
+      - errorMessage
+      additionalProperties: false
+      description: Task responses omit context, previousResult, answers, clientVersion and settingVersion. ready
+        is a previewable statically checked artifact, not authorization to apply, execute, save or publish. No expired
+        state is returned; use the HTTP error response.
+    Session:
+      type: object
+      properties:
+        username:
+          type: string
+        csrfToken:
+          type: string
+      required:
+      - username
+      - csrfToken
+      additionalProperties: false
+    Login:
+      type: object
+      properties:
+        username:
+          type: string
+          maxLength: 128
+          minLength: 1
+        password:
+          type: string
+          maxLength: 1024
+          minLength: 12
+      required:
+      - username
+      - password
+      additionalProperties: false
+    ModelConnectionWrite:
+      type: object
+      properties:
+        name: &id007
+          type: string
+          maxLength: 100
+          minLength: 1
+        protocol: &id008
+          type: string
+          enum:
+          - chat_completions
+          - responses
+        baseUrl: &id009
+          type: string
+          maxLength: 2048
+          format: uri
+        modelId: &id010
+          type: string
+          maxLength: 512
+          minLength: 1
+        authMode: &id011
+          type: string
+          enum:
+          - bearer
+          - none
+        apiKey:
+          type: string
+          maxLength: 4096
+          description: Omit or send blank to preserve a stored key. Never returned.
+        clearApiKey: *id005
+        outputMode: &id012
+          type: string
+          enum:
+          - json_schema
+          - json_object
+          - text
+        timeoutSec: &id013
+          type: integer
+          minimum: 5
+          maximum: 45
+        maxOutputTokens: &id014
+          type: integer
+          minimum: 256
+          maximum: 16384
+        reasoningEffort: &id015
+          type: string
+          enum:
+          - ''
+          - low
+          - medium
+          - high
+        enabled: *id005
+        version: &id016
+          type: integer
+          minimum: 0
+      required:
+      - name
+      - protocol
+      - baseUrl
+      - modelId
+      - authMode
+      - outputMode
+      - timeoutSec
+      - maxOutputTokens
+      - enabled
+      additionalProperties: false
+      description: Updates require version. Enabling requires both saved-configuration tests to have passed; changed
+        generation/connection configuration invalidates tests.
+    ModelConnection:
+      type: object
+      properties:
+        name: *id007
+        protocol: *id008
+        baseUrl: *id009
+        modelId: *id010
+        authMode: *id011
+        outputMode: *id012
+        timeoutSec: *id013
+        maxOutputTokens: *id014
+        reasoningEffort: *id015
+        enabled: *id005
+        version: *id016
+        id:
+          type: string
+        credentialConfigured: *id005
+        connectionTest:
+          type: string
+          enum:
+          - untested
+          - passed
+          - failed
+        outputTest:
+          type: string
+          enum:
+          - untested
+          - passed
+          - failed
+        testedAt:
+          anyOf:
+          - *id006
+          - type: 'null'
+      required:
+      - name
+      - protocol
+      - baseUrl
+      - modelId
+      - authMode
+      - outputMode
+      - timeoutSec
+      - maxOutputTokens
+      - reasoningEffort
+      - enabled
+      - version
+      - id
+      - credentialConfigured
+      - connectionTest
+      - outputTest
+      - testedAt
+      additionalProperties: false
+      description: No stored plaintext key or encryptedKey is ever returned.
+    ProbeRequest:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum:
+          - connection
+          - output
+      required:
+      - kind
+      additionalProperties: false
+    ProbeResult:
+      type: object
+      properties:
+        passed: *id005
+        message:
+          type: string
+        latencyMs:
+          type: integer
+          minimum: 0
+      required:
+      - passed
+      - message
+      - latencyMs
+      additionalProperties: false
+      description: Expected provider errors return HTTP 200 with passed=false; this is not a successful capability
+        test.
+    ClientWrite:
+      type: object
+      properties:
+        name: &id017
+          type: string
+          maxLength: 100
+          minLength: 1
+        tenantIds: &id018
+          type: array
+          items: *id004
+          maxItems: 100
+          minItems: 1
+          uniqueItems: true
+        modelProfileIds: &id019
+          type: array
+          items: *id004
+          maxItems: 100
+          uniqueItems: true
+        enabled: *id005
+        maxConcurrent: &id020
+          type: integer
+          minimum: 1
+          maximum: 2
+        version: &id021
+          type: integer
+          minimum: 0
+      required:
+      - name
+      - tenantIds
+      - modelProfileIds
+      - enabled
+      - maxConcurrent
+      additionalProperties: false
+    Client:
+      type: object
+      properties:
+        name: *id017
+        tenantIds: *id018
+        modelProfileIds: *id019
+        enabled: *id005
+        maxConcurrent: *id020
+        version: *id021
+        id:
+          type: string
+        agentIds:
+          type: array
+          items:
+            type: string
+            enum:
+            - sql-interface
+        createdAt: *id006
+      required:
+      - name
+      - tenantIds
+      - modelProfileIds
+      - enabled
+      - maxConcurrent
+      - version
+      - id
+      - agentIds
+      - createdAt
+      additionalProperties: false
+    CredentialIssue:
+      type: object
+      properties:
+        client:
+          $ref: '#/components/schemas/Client'
+        credential:
+          type: string
+      required:
+      - client
+      - credential
+      additionalProperties: false
+      description: Creation/rotation returns the new service credential once. Persist it only in the consuming backend
+        secret store.
+    Version:
+      type: object
+      properties:
+        version:
+          type: integer
+          minimum: 1
+      required:
+      - version
+      additionalProperties: false
+    SettingWrite:
+      type: object
+      properties:
+        clientId: *id004
+        tenantId: *id004
+        modelProfileId: *id004
+        enabled: *id005
+        version: &id022
+          type: integer
+          minimum: 0
+      required:
+      - clientId
+      - tenantId
+      - modelProfileId
+      - enabled
+      additionalProperties: false
+      description: Existing settings require the current version; new settings accept omitted version or 0.
+    Setting:
+      type: object
+      properties:
+        clientId: *id004
+        tenantId: *id004
+        modelProfileId: *id004
+        enabled: *id005
+        version: *id022
+        id:
+          type: string
+        agentId:
+          type: string
+          enum:
+          - sql-interface
+      required:
+      - clientId
+      - tenantId
+      - modelProfileId
+      - enabled
+      - version
+      - id
+      - agentId
+      additionalProperties: false
+    AgentDescription:
+      type: object
+      properties:
+        id:
+          type: string
+          enum:
+          - sql-interface
+        name:
+          type: string
+        available:
+          type: boolean
+          const: true
+        contractVersion:
+          type: string
+          enum:
+          - sql.generate.v1
+      required:
+      - id
+      - name
+      - available
+      - contractVersion
+      additionalProperties: false
+    TaskSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        tenantId:
+          type: string
+        actorId:
+          type: string
+        agentId:
+          type: string
+          enum:
+          - sql-interface
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        createdAt: *id006
+        updatedAt: *id006
+        errorCode:
+          anyOf:
+          - type: string
+          - type: 'null'
+      required:
+      - id
+      - clientId
+      - tenantId
+      - actorId
+      - agentId
+      - status
+      - createdAt
+      - updatedAt
+      - errorCode
+      additionalProperties: false
+    Health:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - UP
+          - DOWN
+      required:
+      - status
+      additionalProperties: false
+    Capabilities:
+      type: object
+      properties:
+        agents:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                enum:
+                - sql-interface
+              contractVersion:
+                type: string
+                enum:
+                - sql.generate.v1
+              artifactType:
+                type: string
+                enum:
+                - sql-interface-proposal
+            required:
+            - id
+            - contractVersion
+            - artifactType
+            additionalProperties: false
+        models:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              modelId:
+                type: string
+              version:
+                type: integer
+                minimum: 1
+            required:
+            - id
+            - name
+            - modelId
+            - version
+            additionalProperties: false
+        settings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Setting'
+        limits:
+          type: object
+          properties:
+            tables:
+              type: integer
+              minimum: 20
+              maximum: 20
+            contextBytes:
+              type: integer
+              minimum: 131072
+              maximum: 131072
+            outputBytes:
+              type: integer
+              minimum: 65536
+              maximum: 65536
+            deadlineSec:
+              type: integer
+              minimum: 120
+              maximum: 120
+            retentionSec:
+              type: integer
+              minimum: 1800
+              maximum: 1800
+            maxConcurrent:
+              type: integer
+              minimum: 1
+              maximum: 2
+          required:
+          - tables
+          - contextBytes
+          - outputBytes
+          - deadlineSec
+          - retentionSec
+          - maxConcurrent
+          additionalProperties: false
+      required:
+      - agents
+      - models
+      - settings
+      - limits
+      additionalProperties: false
+  responses:
+    Error400:
+      description: Invalid JSON, request fields, context, continuation or unsupported contract.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error401:
+      description: Missing, disabled, expired or invalid authentication.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error403:
+      description: Tenant/agent/model grant, enabled setting, origin or CSRF check failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error404:
+      description: Task not found/out of scope, missing referenced record or unregistered Agent.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error409:
+      description: IDEMPOTENCY_CONFLICT, RESOURCE_BUSY, optimistic VERSION_CONFLICT, ACCESS_CHANGED, MODEL_DISABLED
+        or IN_USE.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error410:
+      description: TASK_EXPIRED. An idempotent replay does not regenerate an expired result; an already cleaned
+        task read can instead return 404.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error413:
+      description: Raw JSON exceeds 192 KiB transport limit or stored payload limit.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error429:
+      description: Bounded task, idempotency, login, session, configuration or model concurrency capacity is full.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error500:
+      description: Sanitized internal error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

@@ -1,0 +1,51 @@
+{
+  "capability": "sql.generate.v1",
+  "tenantId": "example-tenant",
+  "actorId": "example-actor",
+  "resourceRef": "orders-lookup",
+  "sourceRevision": "draft-7",
+  "context": {
+    "dialect": "postgresql",
+    "tables": [
+      {
+        "schema": "public",
+        "name": "orders",
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "nullable": false,
+            "primaryKey": true,
+            "unique": true
+          },
+          {
+            "name": "order_code",
+            "type": "text",
+            "nullable": false,
+            "primaryKey": false,
+            "unique": true
+          }
+        ],
+        "foreignKeys": []
+      }
+    ],
+    "relations": [],
+    "requirements": {
+      "businessLogic": "按指定订单编号查询订单",
+      "inputs": [
+        "id：必填整数，取自 data.id"
+      ],
+      "outputs": [
+        "id：订单编号"
+      ]
+    },
+    "runtimeContract": {}
+  },
+  "previousTaskId": "00000000-0000-4000-8000-000000000001",
+  "answers": [
+    {
+      "questionId": "response_shape",
+      "value": "单个对象"
+    }
+  ]
+}

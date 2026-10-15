@@ -1,0 +1,27 @@
+package com.sharedagent.capability;
+
+import com.sharedagent.security.ApiException;
+import com.sharedagent.sql.SqlProposalValidator;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import java.util.*;
+
+@Component
+public class AgentRegistry {
+    private final Map<String,AgentCapability> agents;
+    public AgentRegistry(){this(List.of(new SqlCapability()));}
+    public AgentRegistry(List<AgentCapability> capabilities){
+        Map<String,AgentCapability> map=new HashMap<>();for(var a:capabilities)if(map.put(a.id(),a)!=null)throw new IllegalArgumentException("duplicate capability");agents=Map.copyOf(map);
+    }
+    public AgentCapability get(String id){var a=agents.get(id);if(a==null)throw new ApiException(404,"AGENT_UNAVAILABLE","该 Agent 尚未接入");return a;}
+    private static final class SqlCapability implements AgentCapability {
+        private final SqlProposalValidator validator=new SqlProposalValidator();
+        public String id(){return "sql-interface";}
+        public String contractVersion(){return "sql.generate.v1";}
+        public String artifactType(){return "sql-interface-proposal";}
+        public JsonNode outputSchema(){return SqlProposalValidator.outputSchema();}
+        public String systemPrompt(){return SqlProposalValidator.systemPrompt();}
+        public void validateContext(JsonNode c){validator.validateContext(c);}
+        public List<Diagnostic> validate(JsonNode c,JsonNode o){return validator.validate(c,o).stream().map(d->new Diagnostic(d.code(),d.message())).toList();}
+    }
+}

@@ -75,6 +75,9 @@ export function configOf(ep: Endpoint): EndpointInput {
     successMessage: ep.successMessage ?? DEFAULT_RESULT_CODES.successMessage,
     failureCode: ep.failureCode ?? DEFAULT_RESULT_CODES.failureCode,
     failureMessage: ep.failureMessage ?? DEFAULT_RESULT_CODES.failureMessage,
+    agentContext: ep.agentContext
+      ? JSON.parse(JSON.stringify(ep.agentContext))
+      : (ep.agentContext === null ? null : undefined),
   }
 }
 

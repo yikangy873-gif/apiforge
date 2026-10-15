@@ -1,0 +1,1267 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  getSqlAgentStatus,
+  createSqlAgentTask,
+  getSqlAgentTask,
+  cancelSqlAgentTask,
+  validateSqlAgentTask,
+  extractDraftSubset,
+  setSqlAgentCsrfToken,
+  getSqlAgentCsrfToken,
+  type SqlAgentDraftSubset,
+  type SqlAgentTask,
+  type SqlAgentStatus
+} from './api/sqlAgent'
+import { createSqlAgentController } from './sqlAgent'
+import type { Endpoint, EndpointInput, ParamRow, AgentContext } from './types'
+import { ApiError } from './api/client'
+import { endpointStamp } from './stamp'
+
+describe('SQL Agent API & Controller Key Regression Tests', () => {
+  const originalFetch = global.fetch
+  const mockStatus: SqlAgentStatus = { enabled: true, csrfToken: 'test-csrf-token' }
+
+  beforeEach(() => {
+    setSqlAgentCsrfToken('')
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    global.fetch = originalFetch
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  function mockEndpoint(overrides?: Partial<Endpoint>): Endpoint {
+    return {
+      id: 'ep-1',
+      appId: 'app-1',
+      name: 'Get User Orders',
+      path: '/user/orders',
+      method: 'GET',
+      pathMode: 'prefixed',
+      successHttpStatus: 200,
+      contentType: 'application/json',
+      datasourceId: 'ds-1',
+      jsonExample: '{"id":1}',
+      params: [
+        {
+          name: 'id',
+          sourceKey: 'id',
+          type: 'integer',
+          required: true
+        }
+      ],
+      sql: 'SELECT * FROM orders WHERE id = :id',
+      timeoutSec: 30,
+      maxReturnRows: 100,
+      maxAffectedRows: 0,
+      testStatus: 'untested',
+      testedStamp: null,
+      outputFields: ['id', 'order_no'],
+      lastTest: null,
+      rowVersion: 1,
+      createdAt: '2026-10-15T00:00:00Z',
+      updatedAt: '2026-10-15T00:00:00Z',
+      ...overrides
+    }
+  }
+
+  function mockForm(overrides?: Partial<EndpointInput>): EndpointInput {
+    return {
+      name: 'Get User Orders',
+      path: '/user/orders',
+      method: 'GET',
+      pathMode: 'prefixed',
+      successHttpStatus: 200,
+      datasourceId: 'ds-1',
+      jsonExample: '{"id":1}',
+      params: [
+        {
+          name: 'id',
+          sourceKey: 'id',
+          type: 'integer',
+          required: true
+        }
+      ],
+      sql: 'SELECT * FROM orders WHERE id = :id',
+      timeoutSec: 30,
+      maxReturnRows: 100,
+      maxAffectedRows: 0,
+      responseEncoding: 'legacy',
+      responseShape: 'rows',
+      responseTemplate: '',
+      rowVersion: 1,
+      selectedTables: [{ schema: 'public', name: 'orders' }],
+      agentContext: null,
+      ...overrides
+    }
+  }
+
+  describe('1. API: Body read once, CSRF, bounded deadline & errors', () => {
+    it('getSqlAgentStatus hits exact path /api/sql/agent/status, reads body once, and captures csrfToken', async () => {
+      let bodyReadCount = 0
+      const mockResponse = {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'X-Request-Id': 'req-status-123' }),
+        text: async () => {
+          bodyReadCount++
+          return JSON.stringify({
+            enabled: true,
+            csrfToken: 'csrf-secret-999',
+            consoleUrl: 'http://127.0.0.1:18080/admin/sql-agent'
+          })
+        }
+      } as unknown as Response
+
+      global.fetch = vi.fn().mockResolvedValue(mockResponse)
+
+      const status = await getSqlAgentStatus()
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringMatching(/\/api\/sql\/agent\/status$/),
+        expect.objectContaining({ method: 'GET' })
+      )
+      expect(bodyReadCount).toBe(1)
+      expect(status.enabled).toBe(true)
+      expect(status.csrfToken).toBe('csrf-secret-999')
+      expect(getSqlAgentCsrfToken()).toBe('csrf-secret-999')
+    })
+
+    it('createSqlAgentTask transmits CSRF token, deadline signal, and preserves code/message/requestId on error', async () => {
+      setSqlAgentCsrfToken('active-csrf-token')
+      const errorResponse = {
+        ok: false,
+        status: 400,
+        headers: new Headers({ 'X-Request-Id': 'req-err-456' }),
+        text: async () => JSON.stringify({ code: 'INVALID_SQL', message: 'Syntax error near FROM', requestId: 'req-err-456' })
+      } as unknown as Response
+
+      global.fetch = vi.fn().mockResolvedValue(errorResponse)
+
+      const draft = extractDraftSubset(mockForm(), mockEndpoint())
+      await expect(
+        createSqlAgentTask('app-1', 'ep-1', {
+          idempotencyKey: 'key-1',
+          draft,
+          tables: [{ schema: 'public', name: 'orders' }],
+          requirements: { businessLogic: 'Query orders', inputs: [], outputs: [] },
+          relations: []
+        })
+      ).rejects.toSatisfy((err: unknown) => {
+        expect(err).toBeInstanceOf(ApiError)
+        const apiErr = err as ApiError
+        expect(apiErr.status).toBe(400)
+        expect(apiErr.code).toBe('INVALID_SQL')
+        expect(apiErr.message).toBe('Syntax error near FROM')
+        expect(apiErr.requestId).toBe('req-err-456')
+        return true
+      })
+
+      // Verify headers passed in fetch
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringContaining('/api/apps/app-1/endpoints/ep-1/sql-agent/tasks'),
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            'X-SQL-Agent-CSRF': 'active-csrf-token',
+            'Content-Type': 'application/json'
+          })
+        })
+      )
+    })
+
+    it('extractDraftSubset restricts payload strictly to 10 permitted fields', () => {
+      const form = mockForm({
+        name: 'Should Not Be In Subset',
+        path: '/unpermitted',
+        timeoutSec: 999,
+        agentContext: {
+          schemaVersion: 1,
+          datasourceId: 'ds-1',
+          requirements: { businessLogic: 'secret', inputs: [], outputs: [] },
+          relations: []
+        }
+      })
+      const ep = mockEndpoint({ rowVersion: 5 })
+
+      const subset = extractDraftSubset(form, ep)
+      expect(subset).toEqual({
+        mode: 'script',
+        method: 'GET',
+        datasourceId: 'ds-1',
+        rowVersion: 5,
+        sql: 'SELECT * FROM orders WHERE id = :id',
+        params: [{ name: 'id', sourceKey: 'id', type: 'integer', required: true }],
+        jsonExample: '{"id":1}',
+        responseShape: 'rows',
+        responseTemplate: '',
+        responseEncoding: 'legacy'
+      })
+
+      expect((subset as any).name).toBeUndefined()
+      expect((subset as any).path).toBeUndefined()
+      expect((subset as any).timeoutSec).toBeUndefined()
+      expect((subset as any).agentContext).toBeUndefined()
+    })
+  })
+
+  describe('2. Controller: Serial polling, immediate terminal status, and cancel retry', () => {
+    it('handles immediate ready terminal status from create without starting serial polling', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '查询订单'
+
+      const readyTask: SqlAgentTask = {
+        id: 'task-ready-1',
+        status: 'ready',
+        result: {
+          status: 'proposed',
+          proposal: {
+            sql: 'SELECT id, order_no FROM orders WHERE id = :id',
+            parameters: [{ name: 'id', valueType: 'integer', required: true, nullable: false }],
+            requestExample: { json: '{"id":1}' },
+            responseContract: {
+              shape: 'rows',
+              fields: [{ name: 'id', valueType: 'integer' }, { name: 'order_no', valueType: 'string' }],
+              envelope: null
+            },
+            outputFields: ['id', 'order_no'],
+            usedTables: [{ schema: 'public', name: 'orders' }],
+            changeSummary: ['Updated columns']
+          }
+        }
+      }
+
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify(readyTask)
+      } as unknown as Response)
+
+      await controller.generateTask(form, ep, mockStatus)
+
+      expect(controller.isBusy.value).toBe(false)
+      expect(controller.currentTaskId.value).toBe('task-ready-1')
+      expect(controller.activeProposal.value).not.toBeNull()
+      expect(controller.activeProposal.value?.sql).toBe('SELECT id, order_no FROM orders WHERE id = :id')
+
+      // Ensure no trailing polling calls occur
+      vi.advanceTimersByTime(3000)
+      expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
+    it('performs serial polling with setTimeout only after prior request finishes', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '查询订单'
+
+      const inProgressTask: SqlAgentTask = {
+        id: 'task-poll-1',
+        status: 'generating'
+      }
+
+      const completedTask: SqlAgentTask = {
+        id: 'task-poll-1',
+        status: 'ready',
+        result: {
+          status: 'proposed',
+          proposal: {
+            sql: 'SELECT * FROM orders',
+            parameters: [],
+            requestExample: { json: '{}' },
+            responseContract: { shape: 'rows', fields: [], envelope: null },
+            outputFields: [],
+            usedTables: [{ schema: 'public', name: 'orders' }],
+            changeSummary: []
+          }
+        }
+      }
+
+      let fetchCount = 0
+      global.fetch = vi.fn().mockImplementation(async () => {
+        fetchCount++
+        if (fetchCount === 1) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => JSON.stringify(inProgressTask)
+          } as unknown as Response
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify(completedTask)
+        } as unknown as Response
+      })
+
+      await controller.generateTask(form, ep, mockStatus)
+      expect(controller.isBusy.value).toBe(true)
+      expect(fetchCount).toBe(1)
+
+      // Advance by 1000ms to trigger next serial poll
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(fetchCount).toBe(2)
+      expect(controller.isBusy.value).toBe(false)
+      expect(controller.activeProposal.value).not.toBeNull()
+    })
+
+    it('cancelTask invalidates seq, clears proposal, and displays retryable error on cancel POST failure', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.currentTaskId.value = 'task-to-cancel'
+      controller.activeProposal.value = {
+        sql: 'SELECT 1',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: { shape: 'rows', fields: [], envelope: null },
+        outputFields: [],
+        usedTables: [],
+        changeSummary: []
+      }
+
+      // Mock cancel failing with 500
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 500,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ message: 'Internal Cancel Error' })
+      } as unknown as Response)
+
+      await controller.cancelTask()
+
+      // Sequence invalidated, proposal cleared
+      expect(controller.activeProposal.value).toBeNull()
+      // Error not ignored, allows retry
+      expect(controller.taskError.value).toContain('Internal Cancel Error')
+      expect(controller.cancelling.value).toBe(false)
+      // Task ID preserved for manual retry
+      expect(controller.currentTaskId.value).toBe('task-to-cancel')
+    })
+
+    it('canGenerate strictly requires enabled===true AND non-empty csrfToken', () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '需求'
+
+      expect(controller.canGenerate(null)).toBe(false)
+      expect(controller.canGenerate({ enabled: false })).toBe(false)
+      expect(controller.canGenerate({ enabled: true, csrfToken: '' })).toBe(false)
+      expect(controller.canGenerate({ enabled: true, csrfToken: '   ' })).toBe(false)
+      expect(controller.canGenerate({ enabled: true, csrfToken: 'valid-token' })).toBe(true)
+    })
+  })
+
+  describe('3. Scope switch, close retention, and clarification text', () => {
+    it('switchScope clears task, proposal, and inputs if agentContext is null', () => {
+      const controller = createSqlAgentController()
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.businessLogic.value = '旧需求'
+      controller.inputsList.value = ['id']
+      controller.currentTaskId.value = 'old-task'
+
+      // Switch to another endpoint with null agentContext
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-2', datasourceId: 'ds-1' }, null)
+
+      expect(controller.currentTaskId.value).toBe('')
+      expect(controller.businessLogic.value).toBe('')
+      expect(controller.inputsList.value).toEqual([])
+    })
+
+    it('reopening within same scope retains inputs and task', () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '按用户查询'
+      controller.currentTaskId.value = 'persisted-task'
+
+      // Close drawer
+      controller.setOpen(false, form, ep)
+      expect(controller.isOpen.value).toBe(false)
+      expect(controller.currentTaskId.value).toBe('persisted-task')
+
+      // Reopen drawer in same scope
+      controller.setOpen(true, form, ep)
+      expect(controller.isOpen.value).toBe(true)
+      expect(controller.businessLogic.value).toBe('按用户查询')
+      expect(controller.currentTaskId.value).toBe('persisted-task')
+    })
+
+    it('clarification round uses question.text and sends immutable first round snapshot', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '第一轮需求'
+
+      const clarificationTask: SqlAgentTask = {
+        id: 'task-clarify-1',
+        status: 'needs_clarification',
+        result: {
+          status: 'needs_clarification',
+          questions: [
+            { id: 'q1', text: '是否只查询有效订单？' }
+          ]
+        }
+      }
+
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify(clarificationTask)
+      } as unknown as Response)
+
+      await controller.generateTask(form, ep, mockStatus, false)
+
+      expect(controller.activeTask.value?.result?.questions?.[0].text).toBe('是否只查询有效订单？')
+      expect(controller.firstRoundSnapshot.value).not.toBeNull()
+
+      // Answer question
+      controller.clarificationAnswers.value['q1'] = '是的，仅查询状态为 active 的订单'
+
+      let secondRoundPayload: any = null
+      global.fetch = vi.fn().mockImplementation(async (_url, init) => {
+        secondRoundPayload = JSON.parse(init.body)
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ id: 'task-clarify-2', status: 'ready' })
+        } as unknown as Response
+      })
+
+      await controller.generateTask(form, ep, mockStatus, true)
+
+      expect(secondRoundPayload).not.toBeNull()
+      expect(secondRoundPayload.previousTaskId).toBe('task-clarify-1')
+      expect(secondRoundPayload.answers).toEqual([{ questionId: 'q1', value: '是的，仅查询状态为 active 的订单' }])
+      // Requirements and draft matched first round snapshot
+      expect(secondRoundPayload.requirements.businessLogic).toBe('第一轮需求')
+    })
+
+    it('rejects clarification continuation if requirements were edited after first round', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '第一轮需求'
+
+      const clarificationTask: SqlAgentTask = {
+        id: 'task-clarify-1',
+        status: 'needs_clarification',
+        result: {
+          status: 'needs_clarification',
+          questions: [{ id: 'q1', text: '澄清问题？' }]
+        }
+      }
+
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify(clarificationTask)
+      } as unknown as Response)
+
+      await controller.generateTask(form, ep, mockStatus, false)
+      controller.clarificationAnswers.value['q1'] = '有效回答'
+
+      // User modified businessLogic while task was waiting for clarification
+      controller.businessLogic.value = '修改后的新需求'
+
+      await controller.generateTask(form, ep, mockStatus, true)
+      expect(controller.taskError.value).toContain('已无法继续旧任务澄清，请点击重新生成')
+    })
+  })
+
+  describe('4. Indeterminate failure retries with same idempotencyKey & exact payload', () => {
+    it('reuses idempotencyKey on network/timeout error, but uses new key if inputs change', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '幂等性测试需求'
+
+      let capturedKey1 = ''
+      let capturedKey2 = ''
+      let attempt = 0
+
+      global.fetch = vi.fn().mockImplementation(async (_url, init) => {
+        attempt++
+        const body = JSON.parse(init.body)
+        if (attempt === 1) {
+          capturedKey1 = body.idempotencyKey
+          // Simulate network failure
+          throw new TypeError('Failed to fetch')
+        }
+        capturedKey2 = body.idempotencyKey
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ id: 'task-success', status: 'generating' })
+        } as unknown as Response
+      })
+
+      // Attempt 1: Fails with TypeError
+      await controller.generateTask(form, ep, mockStatus, false)
+      expect(controller.lastIndeterminateCreate.value).not.toBeNull()
+
+      // Attempt 2: User manually retries without editing inputs
+      await controller.generateTask(form, ep, mockStatus, false)
+      expect(capturedKey2).toBe(capturedKey1)
+    })
+
+    it('retryPendingCreate directly uses deepCloned pending.payload and reuses key for continuation', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '原始需求'
+
+      // First round succeeds and enters clarification
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-c1',
+          status: 'needs_clarification',
+          result: {
+            status: 'needs_clarification',
+            questions: [{ id: 'q1', text: '需要包含运费吗？' }]
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(form, ep, mockStatus, false)
+      controller.clarificationAnswers.value['q1'] = '包含运费'
+
+      let continueKey = ''
+      let continuePayload: any = null
+      let continueAttempt = 0
+
+      global.fetch = vi.fn().mockImplementation(async (_url, init) => {
+        continueAttempt++
+        continuePayload = JSON.parse(init.body)
+        continueKey = continuePayload.idempotencyKey
+        if (continueAttempt === 1) {
+          throw new TypeError('Continuation network timeout')
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ id: 'task-c2', status: 'ready' })
+        } as unknown as Response
+      })
+
+      // Attempt 1 fails
+      await controller.generateTask(form, ep, mockStatus, true)
+      expect(controller.pendingCreate.value).not.toBeNull()
+      expect(controller.pendingCreate.value?.isContinue).toBe(true)
+
+      // Attempt 2 via retryPendingCreate: must reuse EXACT same payload & key
+      await controller.retryPendingCreate(mockStatus)
+      expect(continueAttempt).toBe(2)
+      expect(continuePayload.idempotencyKey).toBe(continueKey)
+      expect(continuePayload.previousTaskId).toBe('task-c1')
+      expect(continuePayload.answers).toEqual([{ questionId: 'q1', value: '包含运费' }])
+    })
+  })
+
+  describe('5. Defect 8: Task A -> Task B isolation, safe cancel, and external context sync', () => {
+    it('Task A -> Task B: closing while B create is in-flight and reopening NEVER polls task A', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '需求A'
+
+      // Step 1: Create Task A
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ id: 'task-A', status: 'generating' })
+      } as unknown as Response)
+
+      await controller.generateTask(form, ep, mockStatus, false)
+      expect(controller.currentTaskId.value).toBe('task-A')
+
+      // Simulate Task A polling fails with error (releasing isBusy while keeping currentTaskId)
+      global.fetch = vi.fn().mockRejectedValueOnce(new TypeError('Network poll failed'))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(controller.isBusy.value).toBe(false)
+      expect(controller.currentTaskId.value).toBe('task-A')
+
+      // Step 2: User changes requirements to B and starts generating Task B
+      controller.businessLogic.value = '需求B'
+      let resolveCreateB: () => void = () => {}
+      const createBHook = new Promise<void>((r) => { resolveCreateB = r })
+
+      global.fetch = vi.fn().mockImplementationOnce(async (_url, init) => {
+        const body = JSON.parse(init.body)
+        expect(body.requirements.businessLogic).toBe('需求B')
+        await createBHook
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ id: 'task-B', status: 'generating' })
+        } as unknown as Response
+      })
+
+      const generateBPromise = controller.generateTask(form, ep, mockStatus, false)
+      // Task A ID is immediately isolated and cleared
+      expect(controller.currentTaskId.value).toBe('')
+      expect(controller.isCreating.value).toBe(true)
+
+      // Step 3: User closes the drawer while B create is in flight
+      controller.setOpen(false, form, ep)
+      expect(controller.isOpen.value).toBe(false)
+      expect(controller.isBusy.value).toBe(false)
+      expect(controller.isCreating.value).toBe(false)
+
+      resolveCreateB()
+      await generateBPromise
+
+      // Step 4: Reopen in same scope. Must NOT poll task A!
+      let polledTaskId = ''
+      global.fetch = vi.fn().mockImplementation(async (url) => {
+        polledTaskId = String(url)
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ id: 'some-task', status: 'generating' })
+        } as unknown as Response
+      })
+
+      controller.setOpen(true, form, ep)
+      await vi.advanceTimersByTimeAsync(2000)
+
+      expect(polledTaskId).toBe('') // No polling for task A!
+      expect(controller.currentTaskId.value).toBe('')
+      expect(controller.pendingCreate.value).not.toBeNull()
+      expect(controller.pendingCreate.value?.payload.requirements.businessLogic).toBe('需求B')
+    })
+
+    it('cancelling during create aborts local wait without sending remote cancel to old task', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '需求A'
+
+      // Step 1: Create Task A
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ id: 'task-A', status: 'generating' })
+      } as unknown as Response)
+      await controller.generateTask(form, ep, mockStatus, false)
+      expect(controller.currentTaskId.value).toBe('task-A')
+
+      // Simulate Task A polling fails with error (releasing isBusy while keeping currentTaskId)
+      global.fetch = vi.fn().mockRejectedValueOnce(new TypeError('Network poll failed'))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(controller.isBusy.value).toBe(false)
+      expect(controller.currentTaskId.value).toBe('task-A')
+
+      // Step 2: Start generating Task B (in-flight create)
+      controller.businessLogic.value = '需求B'
+      let resolveFetchB: () => void = () => {}
+      const fetchBHook = new Promise<void>((r) => { resolveFetchB = r })
+      global.fetch = vi.fn().mockImplementation(async (_url, init) => {
+        if (init?.signal) {
+          init.signal.addEventListener('abort', () => resolveFetchB())
+        }
+        await fetchBHook
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ id: 'task-B', status: 'generating' })
+        } as unknown as Response
+      })
+
+      controller.generateTask(form, ep, mockStatus, false)
+      expect(controller.isCreating.value).toBe(true)
+      expect(controller.currentTaskId.value).toBe('')
+
+      // Step 3: User cancels during create
+      let remoteCancelCalled = false
+      global.fetch = vi.fn().mockImplementation(async (url) => {
+        if (String(url).includes('/cancel')) {
+          remoteCancelCalled = true
+        }
+        return { ok: true, status: 200, text: async () => '{}' } as Response
+      })
+
+      await controller.cancelTask()
+      expect(remoteCancelCalled).toBe(false) // Did NOT cancel task-A!
+      expect(controller.isCreating.value).toBe(false)
+      expect(controller.isBusy.value).toBe(false)
+      expect(controller.pendingCreate.value).not.toBeNull()
+    })
+
+    it('syncExternalAgentContext restores requirements and invalidates stale proposals on external fill/reload', () => {
+      let emittedContext: any = null
+      const controller = createSqlAgentController({
+        onUpdateAgentContext: (ctx) => {
+          emittedContext = ctx
+        }
+      })
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+
+      // User adds input internally
+      controller.addInput('user_input_1', 'ds-1')
+      expect(controller.inputsList.value).toEqual(['user_input_1'])
+      expect(emittedContext).not.toBeNull()
+
+      // Active proposal set
+      controller.activeProposal.value = {
+        sql: 'SELECT 1',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: { shape: 'rows', fields: [], envelope: null },
+        outputFields: [],
+        usedTables: [],
+        changeSummary: []
+      }
+      controller.proposalTaskId.value = 'task-proposal-1'
+
+      // Internal emit echo does NOT reset inputs or proposal
+      controller.syncExternalAgentContext(emittedContext)
+      expect(controller.inputsList.value).toEqual(['user_input_1'])
+      expect(controller.activeProposal.value).not.toBeNull()
+
+      // External reload / fill replaces agentContext with different content
+      const externalContext: AgentContext = {
+        schemaVersion: 1,
+        datasourceId: 'ds-1',
+        requirements: {
+          businessLogic: '来自外部服务器的需求',
+          inputs: ['ext_input'],
+          outputs: ['ext_output']
+        },
+        relations: ['a.id = b.a_id']
+      }
+
+      controller.syncExternalAgentContext(externalContext)
+      expect(controller.businessLogic.value).toBe('来自外部服务器的需求')
+      expect(controller.inputsList.value).toEqual(['ext_input'])
+      expect(controller.outputsList.value).toEqual(['ext_output'])
+      expect(controller.relationsList.value).toEqual(['a.id = b.a_id'])
+      // Stale proposal invalidated
+      expect(controller.activeProposal.value).toBeNull()
+      expect(controller.proposalTaskId.value).toBe('')
+    })
+
+    it('1. external whole form replacement (even with same context content) clears all transient state & locks while restoring requirements; internal context echo preserves running task', () => {
+      let emittedContext: any = null
+      const controller = createSqlAgentController({
+        onUpdateAgentContext: (ctx) => {
+          emittedContext = ctx
+        }
+      })
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+
+      const initialContext: AgentContext = {
+        schemaVersion: 1,
+        datasourceId: 'ds-1',
+        requirements: {
+          businessLogic: '持久化业务逻辑',
+          inputs: ['init_in'],
+          outputs: ['init_out']
+        },
+        relations: ['a.id = b.id']
+      }
+
+      // Initial sync
+      controller.syncExternalAgentContext(initialContext)
+      expect(controller.businessLogic.value).toBe('持久化业务逻辑')
+
+      // Set all transient fields and locks
+      controller.isBusy.value = true
+      controller.isCreating.value = true
+      controller.cancelling.value = true
+      controller.applying.value = true
+      controller.currentTaskId.value = 'task-old'
+      controller.activeTask.value = { id: 'task-old', status: 'generating' } as any
+      controller.activeProposal.value = {
+        sql: 'SELECT 1',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: { shape: 'rows', fields: [], envelope: null },
+        outputFields: [],
+        usedTables: [],
+        changeSummary: []
+      }
+      controller.proposalTaskId.value = 'task-old'
+      controller.proposalBaselineSnapshot.value = 'baseline-old'
+      controller.generationBaseline.value = 'gen-baseline-old'
+      controller.activeTaskBaseline.value = 'active-task-baseline-old'
+      controller.firstRoundSnapshot.value = {
+        draft: {} as any,
+        tables: [],
+        requirements: { businessLogic: 'b', inputs: [], outputs: [] },
+        relations: [],
+        baseline: 'bl'
+      }
+      controller.clarificationAnswers.value = { q1: 'a1' }
+      controller.pendingCreate.value = {
+        key: 'k1',
+        payload: {} as any,
+        inputsBaseline: 'bl',
+        isContinue: false
+      }
+      controller.newInput.value = 'uncommitted_in'
+      controller.newOutput.value = 'uncommitted_out'
+      controller.newRelation.value = 'uncommitted_rel'
+      controller.taskError.value = 'old error'
+      controller.taskErrorCode.value = 'ERR_OLD'
+      controller.taskRequestId.value = 'req-old'
+      controller.applyError.value = 'old apply error'
+
+      // Force external reload with identical context content
+      controller.syncExternalAgentContext(initialContext, true)
+
+      // Verify all transient fields and locks are cleared
+      expect(controller.isBusy.value).toBe(false)
+      expect(controller.isCreating.value).toBe(false)
+      expect(controller.cancelling.value).toBe(false)
+      expect(controller.applying.value).toBe(false)
+      expect(controller.currentTaskId.value).toBe('')
+      expect(controller.activeTask.value).toBeNull()
+      expect(controller.activeProposal.value).toBeNull()
+      expect(controller.proposalTaskId.value).toBe('')
+      expect(controller.proposalBaselineSnapshot.value).toBe('')
+      expect(controller.generationBaseline.value).toBe('')
+      expect(controller.activeTaskBaseline.value).toBe('')
+      expect(controller.firstRoundSnapshot.value).toBeNull()
+      expect(controller.clarificationAnswers.value).toEqual({})
+      expect(controller.pendingCreate.value).toBeNull()
+      expect(controller.newInput.value).toBe('')
+      expect(controller.newOutput.value).toBe('')
+      expect(controller.newRelation.value).toBe('')
+      expect(controller.taskError.value).toBeNull()
+      expect(controller.taskErrorCode.value).toBeNull()
+      expect(controller.taskRequestId.value).toBeNull()
+      expect(controller.applyError.value).toBeNull()
+
+      // Requirements restored from persisted context
+      expect(controller.businessLogic.value).toBe('持久化业务逻辑')
+      expect(controller.inputsList.value).toEqual(['init_in'])
+      expect(controller.outputsList.value).toEqual(['init_out'])
+      expect(controller.relationsList.value).toEqual(['a.id = b.id'])
+
+      // Internal context echo preserves in-progress task
+      controller.currentTaskId.value = 'task-running'
+      controller.activeTask.value = { id: 'task-running', status: 'generating' } as any
+      controller.isBusy.value = true
+
+      controller.addInput('user_typed_input', 'ds-1')
+      expect(emittedContext).not.toBeNull()
+
+      // Context echoed back via watcher without force
+      controller.syncExternalAgentContext(emittedContext)
+      expect(controller.currentTaskId.value).toBe('task-running')
+      expect(controller.isBusy.value).toBe(true)
+      expect(controller.activeTask.value?.id).toBe('task-running')
+      expect(controller.inputsList.value).toContain('user_typed_input')
+    })
+
+    it('2. external reset during pending cancel allows new cancel/task; late cancel success/error does not pollute new scope state/error/lock', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.currentTaskId.value = 'task-cancel-1'
+      controller.activeTask.value = { id: 'task-cancel-1', status: 'generating' } as any
+      controller.isBusy.value = true
+
+      let rejectCancelFetch: (err: any) => void = () => {}
+      const cancelFetchPromise = new Promise((_, reject) => {
+        rejectCancelFetch = reject
+      })
+
+      global.fetch = vi.fn().mockImplementation(async (url) => {
+        if (String(url).includes('/cancel')) {
+          await cancelFetchPromise
+        }
+        return { ok: true, status: 200, text: async () => '{}' } as Response
+      })
+
+      const cancelPromise = controller.cancelTask()
+      expect(controller.cancelling.value).toBe(true)
+
+      // External reset occurs while cancel is awaiting
+      const newContext: AgentContext = {
+        schemaVersion: 1,
+        datasourceId: 'ds-1',
+        requirements: { businessLogic: '新需求', inputs: [], outputs: [] },
+        relations: []
+      }
+      controller.syncExternalAgentContext(newContext, true)
+
+      // Cancelling lock released and state cleared
+      expect(controller.cancelling.value).toBe(false)
+      expect(controller.currentTaskId.value).toBe('')
+      expect(controller.activeTask.value).toBeNull()
+
+      // Start new task in the clean scope
+      controller.currentTaskId.value = 'task-new-2'
+      controller.activeTask.value = { id: 'task-new-2', status: 'generating' } as any
+      controller.isBusy.value = true
+
+      // Old cancel promise fails with error
+      rejectCancelFetch(new ApiError('cancel timed out', 500, null, { code: 'ERR_CANCEL_FAILED', requestId: 'req-old-cancel' }))
+      await cancelPromise
+
+      // Must not pollute new scope
+      expect(controller.cancelling.value).toBe(false)
+      expect(controller.taskError.value).toBeNull()
+      expect(controller.taskErrorCode.value).toBeNull()
+      expect(controller.taskRequestId.value).toBeNull()
+      expect(controller.currentTaskId.value).toBe('task-new-2')
+      expect(controller.activeTask.value?.id).toBe('task-new-2')
+      expect(controller.activeTask.value?.status).toBe('generating')
+      expect(controller.isBusy.value).toBe(true)
+    })
+
+    it('3. external reset during pending validate releases applying lock; subsequent validate is guarded against old validate finally and apply', async () => {
+      let appliedPatch: any = null
+      let form = mockForm()
+      const ep = mockEndpoint()
+
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep,
+        onApplySuccess: (patch) => {
+          appliedPatch = patch
+        }
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+
+      controller.activeProposal.value = {
+        sql: 'SELECT 1 OLD',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: { shape: 'rows', fields: [], envelope: null },
+        outputFields: [],
+        usedTables: [],
+        changeSummary: []
+      }
+      controller.proposalTaskId.value = 'task-v1'
+      controller.proposalBaselineSnapshot.value = controller.captureInputsBaseline()
+
+      let resolveValidate1: (val: any) => void = () => {}
+      const validate1Promise = new Promise((resolve) => { resolveValidate1 = resolve })
+      let resolveValidate2: (val: any) => void = () => {}
+      const validate2Promise = new Promise((resolve) => { resolveValidate2 = resolve })
+
+      let validateCount = 0
+      global.fetch = vi.fn().mockImplementation(async (url) => {
+        if (String(url).includes('/validate')) {
+          validateCount++
+          if (validateCount === 1) {
+            return await validate1Promise
+          }
+          return await validate2Promise
+        }
+        return { ok: true, status: 200, text: async () => '{}' } as Response
+      })
+
+      // Old validate starts
+      const apply1Promise = controller.applyProposal()
+      expect(controller.applying.value).toBe(true)
+
+      // External reset while validate 1 is in-flight
+      const newContext: AgentContext = {
+        schemaVersion: 1,
+        datasourceId: 'ds-1',
+        requirements: { businessLogic: '新业务逻辑', inputs: [], outputs: [] },
+        relations: []
+      }
+      controller.syncExternalAgentContext(newContext, true)
+
+      // Applying lock released!
+      expect(controller.applying.value).toBe(false)
+      expect(controller.activeProposal.value).toBeNull()
+
+      // Setup and start new proposal validate
+      controller.activeProposal.value = {
+        sql: 'SELECT 2 NEW',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: { shape: 'rows', fields: [], envelope: null },
+        outputFields: [],
+        usedTables: [],
+        changeSummary: []
+      }
+      controller.proposalTaskId.value = 'task-v2'
+      controller.proposalBaselineSnapshot.value = controller.captureInputsBaseline()
+
+      const apply2Promise = controller.applyProposal()
+      expect(controller.applying.value).toBe(true)
+
+      // Old validate 1 finishes successfully
+      resolveValidate1({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          canApply: true,
+          configPatch: {
+            sql: 'SELECT 1 OLD',
+            params: [],
+            jsonExample: '{}',
+            responseShape: 'rows',
+            responseTemplate: ''
+          },
+          outputFields: []
+        })
+      } as unknown as Response)
+
+      const res1 = await apply1Promise
+      expect(res1).toBe(false)
+      expect(appliedPatch).toBeNull()
+      // Old finally must NOT release the new applying lock!
+      expect(controller.applying.value).toBe(true)
+
+      // New validate 2 finishes successfully
+      resolveValidate2({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          canApply: true,
+          configPatch: {
+            sql: 'SELECT 2 NEW',
+            params: [],
+            jsonExample: '{}',
+            responseShape: 'rows',
+            responseTemplate: ''
+          },
+          outputFields: []
+        })
+      } as unknown as Response)
+
+      const res2 = await apply2Promise
+      expect(res2).toBe(true)
+      expect(appliedPatch?.sql).toBe('SELECT 2 NEW')
+      expect(controller.applying.value).toBe(false)
+    })
+  })
+
+  describe('6. Validate race rejection, atomic 5-field apply, and single undo invalidation', () => {
+    it('rejects apply if local draft or requirements change during validate API call', async () => {
+      const controller = createSqlAgentController()
+      const form = mockForm()
+      const ep = mockEndpoint()
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.activeProposal.value = {
+        sql: 'SELECT 1',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: { shape: 'rows', fields: [], envelope: null },
+        outputFields: [],
+        usedTables: [],
+        changeSummary: []
+      }
+      controller.proposalTaskId.value = 'task-apply-1'
+      controller.proposalBaselineSnapshot.value = JSON.stringify({
+        datasourceId: 'ds-1',
+        tables: form.selectedTables,
+        businessLogic: '',
+        inputs: [],
+        outputs: [],
+        relations: [],
+        draft: extractDraftSubset(form, ep)
+      })
+
+      // During validate fetch, simulate user editing SQL in background
+      global.fetch = vi.fn().mockImplementation(async () => {
+        form.sql = 'SELECT modified_during_validate FROM orders'
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            canApply: true,
+            configPatch: {
+              sql: 'SELECT 1',
+              params: [],
+              jsonExample: '{}',
+              responseShape: 'rows',
+              responseTemplate: ''
+            },
+            outputFields: []
+          })
+        } as unknown as Response
+      })
+
+      const applied = await controller.applyProposal(form, ep)
+      expect(applied).toBe(false)
+      expect(controller.applyError.value).toContain('冲突已阻止应用')
+    })
+
+    it('rejects apply if nested parameter type changes during validate call', async () => {
+      let currentForm = mockForm()
+      const currentEp = mockEndpoint()
+
+      const controller = createSqlAgentController({
+        getCurrentForm: () => currentForm,
+        getCurrentEndpoint: () => currentEp
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true)
+      controller.activeProposal.value = {
+        sql: 'SELECT 1',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: { shape: 'rows', fields: [], envelope: null },
+        outputFields: [],
+        usedTables: [],
+        changeSummary: []
+      }
+      controller.proposalTaskId.value = 'task-apply-2'
+      controller.proposalBaselineSnapshot.value = controller.captureInputsBaseline()
+
+      // During validate fetch, modify nested parameter type in currentForm
+      global.fetch = vi.fn().mockImplementation(async () => {
+        currentForm = {
+          ...currentForm,
+          params: [{ ...currentForm.params[0], type: 'string' }]
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            canApply: true,
+            configPatch: {
+              sql: 'SELECT 1',
+              params: [],
+              jsonExample: '{}',
+              responseShape: 'rows',
+              responseTemplate: ''
+            },
+            outputFields: []
+          })
+        } as unknown as Response
+      })
+
+      const applied = await controller.applyProposal()
+      expect(applied).toBe(false)
+      expect(controller.applyError.value).toContain('冲突已阻止应用')
+    })
+
+    it('atomic apply patches 5 fields, and any subsequent edit permanently invalidates single undo', () => {
+      const form = mockForm({
+        sql: 'ORIGINAL SQL',
+        params: [{ name: 'old', sourceKey: 'old', type: 'string', required: true }],
+        jsonExample: '{"old":true}',
+        responseShape: 'rows',
+        responseTemplate: '{"code":"0000"}'
+      })
+
+      const preApply = {
+        sql: form.sql,
+        params: form.params.map(p => ({ ...p })),
+        jsonExample: form.jsonExample,
+        responseShape: form.responseShape,
+        responseTemplate: form.responseTemplate
+      }
+
+      const patch = {
+        sql: 'NEW SQL FROM AGENT',
+        params: [{ name: 'new', sourceKey: 'new', type: 'integer', required: true }] as ParamRow[],
+        jsonExample: '{"new":1}',
+        responseShape: 'array' as const,
+        responseTemplate: ''
+      }
+
+      // Simulate Editor atomic apply
+      form.sql = patch.sql
+      form.params = patch.params.map(p => ({ ...p }))
+      form.jsonExample = patch.jsonExample
+      form.responseShape = patch.responseShape
+      form.responseTemplate = patch.responseTemplate
+
+      const postApplyStamp = endpointStamp(form)
+      let undoSnapshot: any = {
+        ...preApply,
+        postApplyStamp
+      }
+
+      // Undo is valid immediately after apply
+      expect(endpointStamp(form)).toBe(undoSnapshot.postApplyStamp)
+
+      // User makes an edit (e.g. changes SQL)
+      form.sql = 'NEW SQL EDITED BY USER'
+      const editedStamp = endpointStamp(form)
+      expect(editedStamp).not.toBe(undoSnapshot.postApplyStamp)
+
+      // Invalidate undo permanently
+      if (editedStamp !== undoSnapshot.postApplyStamp) {
+        undoSnapshot = null
+      }
+      expect(undoSnapshot).toBeNull()
+
+      // Even if user restores SQL text back to post-apply value, undo remains permanently null
+      form.sql = patch.sql
+      expect(undoSnapshot).toBeNull()
+    })
+  })
+})

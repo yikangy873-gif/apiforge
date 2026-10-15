@@ -13,7 +13,7 @@ import org.springframework.context.annotation.Bean;
  * 与旧 Main/ContractServer（18080）双轨并存。
  * 只扫描 bootstrap 包，避免把 contract/Platform 等误装成 Bean。
  */
-@SpringBootApplication(scanBasePackages = {"com.lingye.server.bootstrap", "com.lingye.server.admin", "com.lingye.server.openapi"})
+@SpringBootApplication(scanBasePackages = {"com.lingye.server.bootstrap", "com.lingye.server.admin", "com.lingye.server.openapi", "com.lingye.server.sqlagent"})
 @EnableConfigurationProperties(LingyeProperties.class)
 public class LingyeApplication {
 

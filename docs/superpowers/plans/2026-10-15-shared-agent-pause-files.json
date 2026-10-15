@@ -1,0 +1,522 @@
+{
+  "worktree": "/Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye",
+  "head": "145a6a7863d208359d0dbe08d37fa481be793ec4",
+  "status": "paused_by_user",
+  "files": [
+    {
+      "path": "agent-console/.gitignore",
+      "bytes": 54,
+      "sha256": "73736d429e7f37f7de49dcba946677e497e90c503556139689056a919132a7cc"
+    },
+    {
+      "path": "agent-console/README.md",
+      "bytes": 3012,
+      "sha256": "aa1804d6c8931da10f24cb74d9963a4e837feb3d6fea05edf29847490c214fbb"
+    },
+    {
+      "path": "agent-console/index.html",
+      "bytes": 623,
+      "sha256": "b9cf0b42f27f87c5ebe68b67f2dedb7e0c026835297ebceab796d73deef640f7"
+    },
+    {
+      "path": "agent-console/package-lock.json",
+      "bytes": 79192,
+      "sha256": "b66b0f31f8bebbced11c73c8b34ed8ae61e37dffad4882a4f83071a738f55d8c"
+    },
+    {
+      "path": "agent-console/package.json",
+      "bytes": 635,
+      "sha256": "9e73034bdfe71adbd40ca5e2d1b49e609c97e9e803b04841ad7d072a0b7c028d"
+    },
+    {
+      "path": "agent-console/src/App.vue",
+      "bytes": 1832,
+      "sha256": "886642619d1271d7dcc30646207c83adcb707287d5e56664994ded435dc1b948"
+    },
+    {
+      "path": "agent-console/src/api/agents.ts",
+      "bytes": 617,
+      "sha256": "e85f46ca042bb9e922d515b9057c8cf0316df443c940e40772b2a61a889188c8"
+    },
+    {
+      "path": "agent-console/src/api/auth.ts",
+      "bytes": 568,
+      "sha256": "42947c2781e74bcf4bc40a2e34b6858813b7665547e65f3d563124891ed0a72a"
+    },
+    {
+      "path": "agent-console/src/api/client.ts",
+      "bytes": 3019,
+      "sha256": "a08b7df675d8a8f5612fea9feb6e84e82d89e93d4d542ff153edbc711fed0654"
+    },
+    {
+      "path": "agent-console/src/api/clients.ts",
+      "bytes": 1222,
+      "sha256": "23fa28377a54b1acdac06fe0a1b9717c3216ee5c11eca43fbec577401711c769"
+    },
+    {
+      "path": "agent-console/src/api/connections.ts",
+      "bytes": 1354,
+      "sha256": "e524b0bafaf18d2da0049fd8ab393446609b03e0cce15e4b5b8e367e51a833c3"
+    },
+    {
+      "path": "agent-console/src/api/tasks.ts",
+      "bytes": 485,
+      "sha256": "f0a736ab05b7c3b5129760b663d584a578ad75b9c8a9a659e04bda775893dc05"
+    },
+    {
+      "path": "agent-console/src/assets/main.css",
+      "bytes": 5536,
+      "sha256": "c4752438b69f692bff8b755277de31c3fc7ceef7ab929d87056680bdf7f8a5af"
+    },
+    {
+      "path": "agent-console/src/components/common/ConfirmDialog.vue",
+      "bytes": 2942,
+      "sha256": "008280afb53ec43cae0997cde88f5ecd7297833d97420496b118252b69f98b50"
+    },
+    {
+      "path": "agent-console/src/components/common/CredentialModal.vue",
+      "bytes": 5309,
+      "sha256": "fc8427197e0b16e45fa7d24a286a0b8cd3a3e5e804782cd1d253608bceea1ef0"
+    },
+    {
+      "path": "agent-console/src/components/common/EmptyState.vue",
+      "bytes": 1114,
+      "sha256": "46d5b5abd532b440ef497c64b6869425574089bd6192ae1470d27d22b9be1147"
+    },
+    {
+      "path": "agent-console/src/components/common/ErrorAlert.vue",
+      "bytes": 2857,
+      "sha256": "7d1c96777dedaf00f7a49f48a9ffc1e4181fbb9d00623711f49181061f80c1e1"
+    },
+    {
+      "path": "agent-console/src/components/common/LoadingState.vue",
+      "bytes": 764,
+      "sha256": "dcd650981ae133c641326690eb683a55d616e6a54e9d41acdf19329c513bf08a"
+    },
+    {
+      "path": "agent-console/src/components/common/StatusBadge.vue",
+      "bytes": 2526,
+      "sha256": "82e78cf492c8226d42794082e2c8cf4951a395e1415277abff56ef7bb2408633"
+    },
+    {
+      "path": "agent-console/src/components/connections/ConnectionDrawer.vue",
+      "bytes": 30117,
+      "sha256": "56a54735a8a434bf20da3a09f8c9421459ccb52e6a0e60207cc1f69ddb996474"
+    },
+    {
+      "path": "agent-console/src/components/layout/AppHeader.vue",
+      "bytes": 5610,
+      "sha256": "17ca2347a5ee315d8c9546a52d116991d9198adb87bc3c426f1c651a84df7935"
+    },
+    {
+      "path": "agent-console/src/components/layout/AppSidebar.vue",
+      "bytes": 4511,
+      "sha256": "c8ab700e03493aa9629dc2e8230b0bf2e60483cccc448c27a686910a56520a47"
+    },
+    {
+      "path": "agent-console/src/main.ts",
+      "bytes": 183,
+      "sha256": "792dfc87fb3fc29ec30f745bac9173e6147239aac1398290e294bda0cb4dc48c"
+    },
+    {
+      "path": "agent-console/src/router/index.ts",
+      "bytes": 1908,
+      "sha256": "98cbfc0d6cf6a0af1e2e2239e48924769ac270cd5745673e945a33fab36c5830"
+    },
+    {
+      "path": "agent-console/src/stores/auth.ts",
+      "bytes": 1194,
+      "sha256": "c05a81b7355b13b976c067aa17a17162694e8dd68a3ab4a05875f752dc50c91c"
+    },
+    {
+      "path": "agent-console/src/tests/agent-settings.test.ts",
+      "bytes": 6399,
+      "sha256": "4bb876ac2c3266fd01185e3d5bcd39c10dee6890dc5ee0cbc24765f42bce34a0"
+    },
+    {
+      "path": "agent-console/src/tests/api-client.test.ts",
+      "bytes": 4007,
+      "sha256": "9b83cf37e3c306667bdee090e95c3b1408aec3b602cdf80b965003bf876042ec"
+    },
+    {
+      "path": "agent-console/src/tests/auth.test.ts",
+      "bytes": 2656,
+      "sha256": "03b816f45a5675c21ce1d7ac9fc17e6b29f14572ced0cc836008dbc0407ecae7"
+    },
+    {
+      "path": "agent-console/src/tests/clients.test.ts",
+      "bytes": 3408,
+      "sha256": "70b4b0afd4e2f33527e0aca64efacf3ae9c7a63f532f4a655ff017560e20c6e0"
+    },
+    {
+      "path": "agent-console/src/tests/connections.test.ts",
+      "bytes": 4911,
+      "sha256": "e50758affba42b7b49753c4124206cf00e5f39cb4f201959b75e00e9acf344a9"
+    },
+    {
+      "path": "agent-console/src/tests/tasks.test.ts",
+      "bytes": 3967,
+      "sha256": "2142f36ce223549f0f1149501e92ba4d9f5f62ac60a24ad39017d838b8c27984"
+    },
+    {
+      "path": "agent-console/src/types/agent.ts",
+      "bytes": 384,
+      "sha256": "c6f11b87bb196eaffc880b8a2a9e16644f392423fa51bb2beca91baec7de3061"
+    },
+    {
+      "path": "agent-console/src/types/api.ts",
+      "bytes": 452,
+      "sha256": "6265045e073a61a430a3a1d10ac3a63c405a373b52f8a426a9b89240de281d4f"
+    },
+    {
+      "path": "agent-console/src/types/auth.ts",
+      "bytes": 280,
+      "sha256": "33197075e167e0051ad9955e892ae72a66aae48394959af549223ec8db514a7e"
+    },
+    {
+      "path": "agent-console/src/types/client.ts",
+      "bytes": 636,
+      "sha256": "48ffc7048c9dbd99efc39ce0d2a8cb5c498528391e4eda4d41972f377ee9eaef"
+    },
+    {
+      "path": "agent-console/src/types/connection.ts",
+      "bytes": 1109,
+      "sha256": "8e4388ee83b1d8e48e71cc3d8525f4a6be667f139c150e7e5cdcda8b65c3e8da"
+    },
+    {
+      "path": "agent-console/src/types/task.ts",
+      "bytes": 689,
+      "sha256": "96d0bcab7080774dd6613b5c396abea82b43e8d3b6329f0f38cec2b04d5aacd3"
+    },
+    {
+      "path": "agent-console/src/utils/dialog.ts",
+      "bytes": 3787,
+      "sha256": "1f1de0a359b7398b691e2d21d1a1ea85fbe8569a7aa7c413ed7702216af5fa31"
+    },
+    {
+      "path": "agent-console/src/views/AgentSettingsView.vue",
+      "bytes": 18360,
+      "sha256": "70f47b8d3b3d366293e3f8b860c35627c78d7762f4d6e12d8ea9d334e702b77c"
+    },
+    {
+      "path": "agent-console/src/views/ClientsView.vue",
+      "bytes": 19523,
+      "sha256": "5f9f40e6b47961107acdaa3424c832d5321f57b9a233a8e2952b2dbb1d0426f9"
+    },
+    {
+      "path": "agent-console/src/views/LoginView.vue",
+      "bytes": 4087,
+      "sha256": "cb55d80d20d0e9d6a2e92618ac3aba8b1a36daabd72946a0956b8185a968dfeb"
+    },
+    {
+      "path": "agent-console/src/views/ModelServicesView.vue",
+      "bytes": 12959,
+      "sha256": "ee0360076dcc65684518ef07aa830a59dbd9cce7d930f541974806a8a4b7e0c9"
+    },
+    {
+      "path": "agent-console/src/views/TasksView.vue",
+      "bytes": 10528,
+      "sha256": "3e8c6ef17d2c0c8058216008d786c741afc67d15b47a38afd81db1f6fb50ce79"
+    },
+    {
+      "path": "agent-console/src/vite-env.d.ts",
+      "bytes": 186,
+      "sha256": "cb3a8a70a87f0b1872244cd0bbe5bb5ddd602d820b7766a4d515b04eab8c40c7"
+    },
+    {
+      "path": "agent-console/tsconfig.json",
+      "bytes": 480,
+      "sha256": "79fc0c9e9d384a78ed5e72aaa0c12cfb51d8df5757cedda8471076e785269f81"
+    },
+    {
+      "path": "agent-console/vite.config.ts",
+      "bytes": 638,
+      "sha256": "324807ba4f8db70b84b4a238a04838269fd0e3c50e3670c6aeea5450cfd90ff4"
+    },
+    {
+      "path": "agent-service/.gitignore",
+      "bytes": 18,
+      "sha256": "008a53758b2fe2e2cd0bb65da96f53161ad60c0ca2d56e39ef5a3806604cdc6d"
+    },
+    {
+      "path": "agent-service/contracts/admin-api.md",
+      "bytes": 4381,
+      "sha256": "ef7b83d4acf5cf171f86f7aaf1e2ab71b8693d6da1cfdc42eb61e6b290ae8690"
+    },
+    {
+      "path": "agent-service/contracts/examples/clarification-output.json",
+      "bytes": 448,
+      "sha256": "a4659623155448eaddd3a748a4c10249c01af7d68e088d084c959eb8238841c1"
+    },
+    {
+      "path": "agent-service/contracts/examples/continue-task.json",
+      "bytes": 1136,
+      "sha256": "82bfc93aedd03d403a986a949a83be244a84dcfb548de3f3ffe05b64c6251f33"
+    },
+    {
+      "path": "agent-service/contracts/examples/create-task.json",
+      "bytes": 976,
+      "sha256": "327c9a71c89631bc10341b1ebf3c3445d62277a17aa4073e52ff8acb4a8cf60a"
+    },
+    {
+      "path": "agent-service/contracts/examples/error-idempotency-conflict.json",
+      "bytes": 145,
+      "sha256": "8f2a8e30fb321edf2dafd58f2eddc16bc5022423f36574ada056d233ee4a86e7"
+    },
+    {
+      "path": "agent-service/contracts/examples/proposed-output.json",
+      "bytes": 1129,
+      "sha256": "35639ba62566a9de67913068d95838b1bb90d015b59af4d185fafb2917434498"
+    },
+    {
+      "path": "agent-service/contracts/examples/task-needs-clarification.json",
+      "bytes": 1389,
+      "sha256": "6708e7e9b1a443af2f055f283b24ae05a06b90e2da140c387eee5a59ac2cf4cd"
+    },
+    {
+      "path": "agent-service/contracts/examples/task-queued.json",
+      "bytes": 750,
+      "sha256": "1bf61698c80b11654ebb3379581959202217e677d0c63ae48391c4ed9653e384"
+    },
+    {
+      "path": "agent-service/contracts/examples/task-ready.json",
+      "bytes": 2122,
+      "sha256": "9c2ebcb36ebf4301788e96e610d3cfede793de7e35c8a48581005abeac3625c3"
+    },
+    {
+      "path": "agent-service/contracts/openapi.yaml",
+      "bytes": 46325,
+      "sha256": "72f3cd78628241061ff073e4ddf91f9e38a1baea109f6e2a053d8b90848a6308"
+    },
+    {
+      "path": "agent-service/contracts/sql-generate-v1.schema.json",
+      "bytes": 7037,
+      "sha256": "230faaec7209f6440d7641e1a55b1dabc910506530016587ca27bc40a67a3c2e"
+    },
+    {
+      "path": "agent-service/contracts/task-api.md",
+      "bytes": 16601,
+      "sha256": "47ddfffaf74cdd8fff2f7b8a59c211d7c1ae137887532ae5f94eee055b7ed993"
+    },
+    {
+      "path": "agent-service/contracts/workbench-adapter.md",
+      "bytes": 3550,
+      "sha256": "f1632253d0c545740285f6faee728cb5d4f6a35a5dc6c3b9ecd4263754bafd3c"
+    },
+    {
+      "path": "agent-service/pom.xml",
+      "bytes": 2367,
+      "sha256": "6866b163afa193ec439a4423feb16fd86cdf130e1abfd23f1f3325114b57048e"
+    },
+    {
+      "path": "agent-service/scripts/check-deployment.py",
+      "bytes": 2204,
+      "sha256": "9dbf6a50558d49d92f5450de24b8e987b08b562b8cf42bd96223cc80f3aff902"
+    },
+    {
+      "path": "agent-service/scripts/dev.sh",
+      "bytes": 12437,
+      "sha256": "b94ef7ccfc72205ea64aee479437953934ba95c2dc8291936eb1b9f8a84e8194"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/AgentApplication.java",
+      "bytes": 303,
+      "sha256": "521834796bfbcebbbc8f1793c5f8f16e17b754bb50716df65ec20ed92b1edb98"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/capability/AgentCapability.java",
+      "bytes": 543,
+      "sha256": "d99337914c93ea0363d671e4cfba5c3b69d5739483066c930aa947e6e959b48d"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/capability/AgentRegistry.java",
+      "bytes": 1573,
+      "sha256": "2b974e236be520d89cec0e44672d726cd35da07fed854618bcb3047201deed0e"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/core/AdminController.java",
+      "bytes": 3523,
+      "sha256": "58734ad88125be0650e3c54408a20d8e6629b1a59fd943eded4b276536e4c331"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/core/Catalog.java",
+      "bytes": 14393,
+      "sha256": "b3c10a09b0149ac17cd20ea5c91a5e8ff526716d8a33c8f4da9802bc70bb3eae"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/core/DocumentStore.java",
+      "bytes": 2907,
+      "sha256": "fbb8cf10b192257d7d8af492efd69af01bf6492d3b04df0186416b6ca01efb22"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/core/Json.java",
+      "bytes": 2868,
+      "sha256": "0012cacae4985b1e52de02460f1fca01c6648e235977605435509f70da7ef64d"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/core/JsonConfiguration.java",
+      "bytes": 929,
+      "sha256": "d8f919d585f9094c001ecbb137cd25f870dd303fb90f213a9a1f303d1904da14"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/core/ModelPermits.java",
+      "bytes": 829,
+      "sha256": "f1865956e8b30cd797ee8a2c35263cce95e1ac60c1c5f3314e29aacbfefce53b"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/model/ModelClient.java",
+      "bytes": 19388,
+      "sha256": "5fb04fc59545c7305bcb65df7ffb1f9a4119ee50c37de148c814fb6886f8a56b"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/model/ModelEndpoint.java",
+      "bytes": 449,
+      "sha256": "4c123bba0a8bbc05fed10e57b4d78174eece180278735d445cce45e602b5fb96"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/model/ModelException.java",
+      "bytes": 392,
+      "sha256": "db07c5f22050e2a9f2b18f89a7767188837ad73a91105cbec2a131de4fe08adf"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/security/AdminAuth.java",
+      "bytes": 11083,
+      "sha256": "0cde7a2b20a2007db5d98d6ab955a410325dc8a3de4c25fefa49def7ee54afa7"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/security/ApiErrors.java",
+      "bytes": 3594,
+      "sha256": "20cb246cafc8d379801e5be067b50515fa035f10858496eaa452e939da5d2253"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/security/ApiException.java",
+      "bytes": 496,
+      "sha256": "b1458ef47b96ec129e40c41ef5a6fa3ef4ccf596b39815115806820b8c8008b0"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/security/RequestGuard.java",
+      "bytes": 6131,
+      "sha256": "c1edc1aa619a2e7bef10d51f15637f3d116574cccbea3fffeaa70fd2e878d481"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/security/Secrets.java",
+      "bytes": 2802,
+      "sha256": "229b9c0fabe6f94a079619f2babe8069797f4c36a01915ddeb1e8f46ff512117"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/security/SecurityConfiguration.java",
+      "bytes": 833,
+      "sha256": "153e1ac53727e889b1facab54208af9192038bdb93335eb86ac1d05c3afd3769"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/sql/SqlAstValidator.java",
+      "bytes": 26736,
+      "sha256": "70dd03d245d5408f7f9f9025add85bfa448e9a7dfbedd55a32ab5cfc88117024"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/sql/SqlOutputContract.java",
+      "bytes": 5413,
+      "sha256": "73b2bdf7bc996c8cc1f4c47e91d7611004c947f1f63c52f43fd1b662c1877a1e"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/sql/SqlProposalValidator.java",
+      "bytes": 15466,
+      "sha256": "1031e8e619798da728b8eb8e3fa496362e3f584e9d8193f53b4ee7cab60afaf7"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/sql/package-info.java",
+      "bytes": 3920,
+      "sha256": "5e9b62bbc25b5be89f637a7ef630d0202e399cc32a22618c4cbe1e2b0f3b3241"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/task/AgentTasks.java",
+      "bytes": 20589,
+      "sha256": "54f61904d671b7082cc147e44ea39dc4f7ba43838db585476cdc46b9ae8913a1"
+    },
+    {
+      "path": "agent-service/src/main/java/com/sharedagent/task/TaskController.java",
+      "bytes": 3242,
+      "sha256": "2e6addc40341e9682f9129e7ffc740b403a77c79724593f194edff0c55426cbf"
+    },
+    {
+      "path": "agent-service/src/main/resources/application.yml",
+      "bytes": 738,
+      "sha256": "ac0e1dd8b8144168f35c1cd27ef5acf1c2b9dc54194c9c607dc8c2192f4c2de7"
+    },
+    {
+      "path": "agent-service/src/main/resources/db/migration/V1__shared_agent.sql",
+      "bytes": 434,
+      "sha256": "40274111a2db175e1a8e4da19f801c60ea3054280b3e296bfa01c3acca6c7101"
+    },
+    {
+      "path": "agent-service/src/test/java/com/sharedagent/ServiceIntegrationTest.java",
+      "bytes": 19491,
+      "sha256": "bc24d411cdb158f7717cf22efe21cb20c092956fd72f553aa0d2c324b3fb4855"
+    },
+    {
+      "path": "agent-service/src/test/java/com/sharedagent/model/ModelClientTest.java",
+      "bytes": 22266,
+      "sha256": "6aa0d0cea63b51e41905fe3762abc28bb7b85b54847d4df751d2392fea052be0"
+    },
+    {
+      "path": "agent-service/src/test/java/com/sharedagent/security/AdminSecurityTest.java",
+      "bytes": 20573,
+      "sha256": "456ca50c8842f1ddb7e3e41df22ec409be5790a75ba265e8553b0d3528130e73"
+    },
+    {
+      "path": "agent-service/src/test/java/com/sharedagent/security/SecretsTest.java",
+      "bytes": 1355,
+      "sha256": "62f4f330e642a6472b91c66bf6727a06f7c60f358685ebcb9e2b4825a58c3145"
+    },
+    {
+      "path": "agent-service/src/test/java/com/sharedagent/sql/SqlProposalValidatorTest.java",
+      "bytes": 14393,
+      "sha256": "77d7525425b20952fe4cf5fd48a1f97b4ae46e913e73a0d3f7dd9f260be427d0"
+    },
+    {
+      "path": "deploy/agent-service/.gitignore",
+      "bytes": 34,
+      "sha256": "8e333a450d44a28dca20d63dbd9184922d32f457704aa51d0a916db5fc56a211"
+    },
+    {
+      "path": "deploy/agent-service/backend.Dockerfile",
+      "bytes": 711,
+      "sha256": "4a9531c6bcdb7749fa845a595d91e337abc14a1950979c24ef57067efeb35cf9"
+    },
+    {
+      "path": "deploy/agent-service/backend.Dockerfile.dockerignore",
+      "bytes": 244,
+      "sha256": "8ce9ba189cfd7e7de31b06b9751f5fef31a7cc2301ecf2d7d027983fd413a8ba"
+    },
+    {
+      "path": "deploy/agent-service/compose.yaml",
+      "bytes": 2334,
+      "sha256": "b09e3b3cf6b0c9829b8680fbea8a2d1b617a007bdea4933a76fe76c67c8886b9"
+    },
+    {
+      "path": "deploy/agent-service/console.Dockerfile",
+      "bytes": 570,
+      "sha256": "c72fc5e3f5a879f29eeb5a880c7f936f9d17cfc70825cd6387589c1131b42432"
+    },
+    {
+      "path": "deploy/agent-service/console.Dockerfile.dockerignore",
+      "bytes": 212,
+      "sha256": "1f6d94b8f7d1930ffcbe542d3580c4f5dc7a41d761874daa35804ea238911d07"
+    },
+    {
+      "path": "deploy/agent-service/env.example",
+      "bytes": 1148,
+      "sha256": "0208cc6b684191e99d30fcda37734cf12b922b8605402e3ba0f7c7ace9f47ef3"
+    },
+    {
+      "path": "deploy/agent-service/init-database.sql",
+      "bytes": 349,
+      "sha256": "beab515e03b855ea36bc6831a108524c9817f701f78ab171dbde02d50f44dce7"
+    },
+    {
+      "path": "deploy/agent-service/nginx.conf",
+      "bytes": 1586,
+      "sha256": "af8d5e94fc8724283aa46f9397905df450c5454d5252218cc4edcf38ad226e47"
+    }
+  ]
+}

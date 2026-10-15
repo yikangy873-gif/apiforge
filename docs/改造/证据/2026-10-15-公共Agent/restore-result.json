@@ -1,0 +1,59 @@
+{
+  "passed": true,
+  "checks": {
+    "restored_document_payloads_and_timestamps_equal_exported_snapshot": {
+      "count": 53,
+      "digest": "78f589a75ff2eb447d5dba8647dc9c69"
+    },
+    "dump": {
+      "bytes": 8265,
+      "sha256": "eda313dd998e6b942b05d5e61afd32a7a2e7763474e491d4cd1a267be123f426"
+    },
+    "original_master_key_decrypts_imported_ciphertext": true,
+    "restored_connection_client_and_tenant_settings_visible": true,
+    "queued_and_generating_recovered_as_interrupted_without_model_replay": {
+      "tasks": 2,
+      "mockCalls": 0
+    },
+    "imported_encrypted_credential_sent_correctly_by_both_actual_probes": {
+      "authMatches": 2,
+      "invalidAuth": 0
+    },
+    "explicit_task_positive_control_ready": true,
+    "second_client_cannot_read_first_client_task": true,
+    "second_client_explicit_generation_ready": true,
+    "second_client_explicit_cancel_204_and_cancelled": true,
+    "final_mock_stats": {
+      "calls": 5,
+      "sqlCalls": 3,
+      "authMatches": 5,
+      "invalidAuth": 0
+    },
+    "source_documents_unchanged_after_acceptance": true,
+    "administrator_login_after_restore_creates_a_new_session": true
+  },
+  "cleanup": {
+    "restore-agent": {
+      "pid": 23373,
+      "exitCode": 143,
+      "stopped": true
+    },
+    "restore-mock": {
+      "pid": 23371,
+      "exitCode": -15,
+      "stopped": true
+    }
+  },
+  "originalFixturePortsStillListening": {
+    "pg": true,
+    "agent": true,
+    "model": true,
+    "workbench": true,
+    "console": true,
+    "frontend": true
+  },
+  "cleanupProcessesConfirmedAbsent": {
+    "restore-agent": true,
+    "restore-mock": true
+  }
+}

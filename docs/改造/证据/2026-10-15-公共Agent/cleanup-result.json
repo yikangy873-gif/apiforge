@@ -1,0 +1,16 @@
+{
+  "phase": "stopped",
+  "portsClosed": {
+    "pg": true,
+    "agent": true,
+    "model": true,
+    "workbench": true,
+    "console": true,
+    "frontend": true
+  },
+  "ownPidsStillPresent": [],
+  "playwrightChromeProcesses": 0,
+  "screenControlUsed": false,
+  "preservedFiles": true,
+  "result": "passed"
+}

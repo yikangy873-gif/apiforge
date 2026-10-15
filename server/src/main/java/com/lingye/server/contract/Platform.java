@@ -650,6 +650,7 @@ public final class Platform implements AutoCloseable {
             for (Endpoint endpoint : endpoints) {
                 if (id.equals(endpoint.datasourceId)) {
                     endpoint.datasourceId = null;
+                    endpoint.agentContext = null;
                     endpoint.testStatus = "untested";
                     endpoint.testedStamp = null;
                     endpoint.outputFields = List.of();
@@ -1583,7 +1584,10 @@ public final class Platform implements AutoCloseable {
 
     /** 历史快照 → 新草稿；不改 published*；测试状态重置。 */
     private void applySnapshotAsNewDraft(Endpoint endpoint, PublishedSnapshot snap) {
-        if (!Objects.equals(endpoint.datasourceId, snap.datasourceId)) endpoint.selectedTables = mapper.createArrayNode();
+        if (!Objects.equals(endpoint.datasourceId, snap.datasourceId)) {
+            endpoint.selectedTables = mapper.createArrayNode();
+            endpoint.agentContext = null;
+        }
         endpoint.name = endpoint.name; // 名称保留
         endpoint.mode=snap.mode; endpoint.workflow=snap.workflow; endpoint.responseMapping=snap.responseMapping; endpoint.frozenWorkflow=snap.frozenWorkflow;
         endpoint.path = snap.path;
@@ -1985,6 +1989,8 @@ public final class Platform implements AutoCloseable {
         endpoint.selectedTables = body.has("selectedTables") ? selectedTables(body.get("selectedTables"))
                 : current != null && Objects.equals(current.datasourceId, datasourceId) ? current.selectedTables.deepCopy() : mapper.createArrayNode();
         if (datasourceId == null) endpoint.selectedTables = mapper.createArrayNode();
+        endpoint.agentContext = body.has("agentContext") ? agentContext(body.get("agentContext"), datasourceId)
+                : current != null && Objects.equals(current.datasourceId, datasourceId) && current.agentContext != null ? current.agentContext.deepCopy() : null;
         endpoint.testInput = body.has("testInput") ? testInput(body.get("testInput"))
                 : current == null || current.testInput == null ? null : current.testInput.deepCopy();
         endpoint.mode=text(body,"mode",current==null?"script":current.mode);
@@ -2024,6 +2030,30 @@ public final class Platform implements AutoCloseable {
             if (seen.add(schema + "\0" + name)) normalized.addObject().put("schema", schema).put("name", name);
         }
         return normalized;
+    }
+
+    /** Bounded editor-only requirements; never part of a runtime revision or published contract. */
+    private ObjectNode agentContext(JsonNode input, String datasourceId) {
+        if (input == null || input.isNull() || datasourceId == null) return null;
+        if (!input.isObject() || mapper.writeValueAsBytes(input).length > 65536)
+            throw RuleException.field("agentContext", "Agent 需求必须为不超过 64 KiB 的对象");
+        for (var entry : input.properties()) if (!Set.of("schemaVersion", "datasourceId", "requirements", "relations").contains(entry.getKey()))
+            throw RuleException.field("agentContext", "Agent 需求包含不支持的字段");
+        if (!input.path("schemaVersion").isIntegralNumber() || input.path("schemaVersion").asInt() != 1 || !input.path("datasourceId").isString())
+            throw RuleException.field("agentContext", "Agent 需求版本或数据源不合法");
+        if (!datasourceId.equals(input.path("datasourceId").asString())) return null;
+        JsonNode requirements = input.path("requirements");
+        if (!requirements.isObject()) throw RuleException.field("agentContext", "Agent 需求摘要必须为对象");
+        for (var entry : requirements.properties()) if (!Set.of("businessLogic", "inputs", "outputs").contains(entry.getKey()))
+            throw RuleException.field("agentContext", "Agent 需求摘要包含不支持的字段");
+        if (!requirements.path("businessLogic").isString() || requirements.path("businessLogic").asString().getBytes(StandardCharsets.UTF_8).length > 16384)
+            throw RuleException.field("agentContext", "业务逻辑说明不能超过 16 KiB");
+        for (JsonNode list : List.of(input.path("relations"), requirements.path("inputs"), requirements.path("outputs"))) {
+            if (!list.isArray() || list.size() > 100) throw RuleException.field("agentContext", "需求列表必须是最多 100 项的文本数组");
+            for (JsonNode item : list) if (!item.isString() || item.asString().getBytes(StandardCharsets.UTF_8).length > 4096)
+                throw RuleException.field("agentContext", "每条需求说明不能超过 4 KiB");
+        }
+        return ((ObjectNode) input).deepCopy();
     }
 
     /** Editor input is saved independently of executable configuration and public request examples. */
@@ -2352,6 +2382,7 @@ public final class Platform implements AutoCloseable {
         view.put("datasourceId", endpoint.datasourceId); view.put("jsonExample", endpoint.jsonExample);
         view.put("testInput", endpoint.testInput == null ? null : endpoint.testInput.deepCopy());
         view.put("selectedTables", endpoint.selectedTables.deepCopy());
+        view.put("agentContext", endpoint.agentContext == null ? null : endpoint.agentContext.deepCopy());
         view.put("mode",endpoint.mode); view.put("workflow",endpoint.workflow); view.put("responseMapping",endpoint.responseMapping);
         view.put("params", endpoint.params);
         view.put("sql", endpoint.sql); view.put("timeoutSec", endpoint.timeoutSec); view.put("maxReturnRows", endpoint.maxReturnRows); view.put("maxAffectedRows", endpoint.maxAffectedRows);
@@ -2517,6 +2548,7 @@ public final class Platform implements AutoCloseable {
         Endpoint endpoint = new Endpoint(node.path("id").asString(), node.path("appId").asString(), node.path("name").asString(), node.path("path").asString(), node.path("method").asString(), node.path("contentType").asString(), node.path("datasourceId").isNull() ? null : node.path("datasourceId").asString(), node.path("jsonExample").asString(""), params, node.path("sql").asString(""), node.path("timeoutSec").asInt(), node.path("maxReturnRows").asInt(), node.path("maxAffectedRows").asInt(), node.path("createdAt").asString());
         endpoint.testInput = testInput(node.get("testInput"));
         endpoint.selectedTables = selectedTables(node.get("selectedTables"));
+        endpoint.agentContext = agentContext(node.get("agentContext"), endpoint.datasourceId);
         endpoint.mode=node.path("mode").asString("script"); endpoint.workflow=node.get("workflow"); endpoint.responseMapping=node.get("responseMapping"); endpoint.frozenWorkflow=node.get("frozenWorkflow");
         endpoint.extensions = node.isObject() ? ((ObjectNode)node).deepCopy() : null;
         endpoint.updatedAt = node.path("updatedAt").asString();
@@ -2942,6 +2974,7 @@ public final class Platform implements AutoCloseable {
 
     public static final class Endpoint {
         public ArrayNode selectedTables = new ObjectMapper().createArrayNode();
+        public ObjectNode agentContext;
         public ObjectNode testInput;
         public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
         private ObjectNode extensions;

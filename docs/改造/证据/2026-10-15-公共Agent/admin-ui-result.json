@@ -1,0 +1,14 @@
+{
+  "result": "passed",
+  "checks": [
+    "real admin login and model listing",
+    "create retains drawer and clears input key",
+    "two real provider probes refresh version and enable successfully",
+    "editing config disables model and invalidates probe results",
+    "updating stored key clears dirty state and allows re-test",
+    "no stored key echo or browser-storage credentials",
+    "narrow drawer fits viewport and closes with Escape",
+    "logout clears authenticated UI"
+  ],
+  "errors": []
+}

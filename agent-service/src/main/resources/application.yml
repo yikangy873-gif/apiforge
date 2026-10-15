@@ -1,0 +1,27 @@
+server:
+  port: ${AGENT_PORT:18180}
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 32
+      min-spare: 2
+    max-connections: 64
+    accept-count: 32
+    connection-timeout: 10s
+spring:
+  datasource:
+    url: ${AGENT_DB_URL:jdbc:postgresql://127.0.0.1:18432/shared_agent}
+    username: ${AGENT_DB_USER:shared_agent}
+    password: ${AGENT_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 4
+      connection-timeout: 3000
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
+agent:
+  master-key: ${AGENT_MASTER_KEY:}
+  admin-username: ${AGENT_ADMIN_USERNAME:}
+  admin-password: ${AGENT_ADMIN_PASSWORD:}
+  cookie-secure: ${AGENT_COOKIE_SECURE:true}
+  public-origin: ${AGENT_PUBLIC_ORIGIN:}
+  allowed-origins: ${AGENT_ALLOWED_ORIGINS:}
