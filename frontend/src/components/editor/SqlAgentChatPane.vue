@@ -34,11 +34,14 @@ const props = defineProps<{
   currentTaskId?: string
   canRetryPending?: boolean
   canRetryPolling?: boolean
+  canGenerateProposal?: boolean
+  hasConfirmedDiscussion?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'send', text: string): void
   (e: 'refine', text: string): void
+  (e: 'generate'): void
   (e: 'submitClarification'): void
   (e: 'retryPending'): void
   (e: 'retryPolling'): void
@@ -89,6 +92,13 @@ function handleSend() {
   } else {
     emit('send', text)
   }
+}
+
+function handleConfirmAndGenerate() {
+  if (!props.canGenerateProposal || props.isBusy || props.cancelling) {
+    return
+  }
+  emit('generate')
 }
 
 function handleApplySuggestion(action: string) {
@@ -175,7 +185,7 @@ const statusText = computed(() => {
         </div>
         <h3 class="empty-title">选好数据表，用对话生成 SQL</h3>
         <p class="empty-desc">
-          在下方直接输入你的业务逻辑、关联规则，或粘贴请求/返回 JSON 示例。SQL Agent 将基于真实表结构为你生成配置。
+          在下方直接输入你的业务逻辑、关联规则，或粘贴请求/返回 JSON 示例。可先讨论再确认生成，SQL Agent 将基于真实表结构为你生成配置。
         </p>
       </div>
 
@@ -238,9 +248,10 @@ const statusText = computed(() => {
                   :disabled="isBusy || cancelling"
                   @input="emit('update:clarificationAnswer', { id: q.id, val: ($event.target as HTMLInputElement).value })"
                 />
-                <div v-else class="clarification-answered-text">
-                  {{ (msg as ChatMessageAssistant).answeredQuestions?.[q.id] || '（已回答或已过期）' }}
-                </div>
+                <div
+                  v-else-if="(msg as ChatMessageAssistant).answeredQuestions?.[q.id]"
+                  class="clarification-answered-text"
+                >{{ (msg as ChatMessageAssistant).answeredQuestions?.[q.id] }}</div>
               </div>
 
               <div
@@ -395,10 +406,21 @@ const statusText = computed(() => {
             type="button"
             class="btn-send"
             :disabled="!composerText.trim() || !canSend || isBusy || cancelling"
+            title="发送讨论需求"
             @click="handleSend"
           >
             <Send :size="14" />
             <span>发送</span>
+          </button>
+          <button
+            type="button"
+            class="btn-confirm-generate"
+            :disabled="!canGenerateProposal || isBusy || cancelling"
+            title="确认需求并开始生成 SQL 及配置"
+            @click="handleConfirmAndGenerate"
+          >
+            <Sparkles :size="14" />
+            <span>确认并生成</span>
           </button>
         </div>
       </div>
@@ -706,6 +728,22 @@ const statusText = computed(() => {
   box-sizing: border-box;
 }
 
+.clarification-answered-text {
+  font-size: 12.5px;
+  color: #334155;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.clarification-answered-text:empty {
+  display: none;
+}
+
 .clarification-actions {
   display: flex;
   justify-content: flex-end;
@@ -958,6 +996,32 @@ const statusText = computed(() => {
 
 .btn-send:disabled {
   background-color: #cbd5e1;
+  cursor: not-allowed;
+}
+
+.btn-confirm-generate {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.btn-confirm-generate:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.btn-confirm-generate:disabled {
+  background: #cbd5e1;
+  color: #ffffff;
   cursor: not-allowed;
 }
 </style>

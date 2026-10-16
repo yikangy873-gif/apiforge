@@ -88,10 +88,15 @@ final class SqlAgentExamples {
             require(!key.isBlank() && key.length() <= 128 && !key.contains(".") && !UNSAFE_KEYS.contains(key)
                     && key.chars().noneMatch(c -> c < 32 || c == 127), "responseJson 包含不安全或不支持的响应字段");
             JsonNode value = row.path(key);
-            require(isScalar(value), "responseJson 只支持扁平标量字段，不支持嵌套对象或数组");
-            fields.put(key, value.isNumber() ? "number" : value.isString() ? "string" : value.isBoolean() ? "boolean" : "null");
+            validateResponseValue(value);
+            fields.put(key, value.isObject() ? "object" : value.isArray() ? "array" : value.isNumber() ? "number" : value.isString() ? "string" : value.isBoolean() ? "boolean" : "null");
         }
         return fields;
+    }
+
+    private static void validateResponseValue(JsonNode value) {
+        if(value.isObject()) responseFields(value);
+        else if(value.isArray()) for(JsonNode item:value) validateResponseValue(item);
     }
 
     private static boolean isScalar(JsonNode value) {

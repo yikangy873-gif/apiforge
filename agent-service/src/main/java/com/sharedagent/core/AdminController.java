@@ -25,6 +25,10 @@ public class AdminController {
     @PutMapping("/admin/v1/clients/{id}") public ObjectNode updateClient(@PathVariable("id")String id,@RequestBody JsonNode n){return catalog.saveClient(id,n);}
     @PostMapping("/admin/v1/clients/{id}/rotate") public ObjectNode rotateClient(@PathVariable("id")String id,@RequestBody JsonNode n){return catalog.rotateClient(id,n);}
     @DeleteMapping("/admin/v1/clients/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deleteClient(@PathVariable("id")String id,@RequestParam("version")long version){catalog.deleteClient(id,version);}
+    @GetMapping("/admin/v1/sql-specification") public Map<String,Object> sqlSpecification(){
+        return Map.of("scope", "global", "readOnly", true, "contractVersion", "sql.generate.v1",
+                "prompt", com.sharedagent.sql.SqlProposalValidator.systemPrompt());
+    }
     @GetMapping("/admin/v1/agents") public List<?> agents(){return List.of(Map.of("id","sql-interface","name","SQL 接口 Agent","available",true,"contractVersion","sql.generate.v1"));}
     @GetMapping("/admin/v1/agents/sql-interface/settings") public List<ObjectNode> settings(){return catalog.settings();}
     @PutMapping("/admin/v1/agents/sql-interface/settings") public ObjectNode setting(@RequestBody JsonNode n){return catalog.saveSetting(n);}

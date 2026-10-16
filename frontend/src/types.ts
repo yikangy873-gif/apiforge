@@ -69,6 +69,7 @@ export interface EndpointSummary {
   /** 是否配置了非空外壳；也可由 responseTemplate 非空推断 */
   hasTemplate?: boolean
   responseTemplate?: string | null
+  responseScript?: string | null
   /** 乐观锁版本；列表可能带回 */
   rowVersion?: number
 }
@@ -92,7 +93,6 @@ export interface FlowFields { mode?: 'script' | 'workflow'; workflow?: WorkflowC
 export interface SqlAssetRevision { revision: number; datasourceId: string; sql: string; params: ParamRow[]; createdAt: string }
 export interface SqlAsset { id: string; appId: string; code: string; name: string; rowVersion: number; latestRevision: number; revisions: SqlAssetRevision[]; createdAt: string; updatedAt: string }
 export interface SqlAssetInput { code: string; name: string; datasourceId: string; sql: string; params: ParamRow[]; rowVersion?: number }
-export interface SqlAssetReference { kind?: 'draft' | 'published' | 'history'; endpointId: string; endpointName?: string; name?: string; revisionId?: string; stepName?: string; published?: boolean }
 
 export interface AgentRequirements {
   businessLogic: string
@@ -161,6 +161,8 @@ export interface Endpoint extends FlowFields {
   responseShape?: ResponseShape
   /** 详情里有才回显。没有该字段时输入框为空，不要本地补成示例外壳。 */
   responseTemplate?: string
+  /** 脚本模式 Groovy 转换脚本，非空时替代 responseShape/template 直接返回脚本 return 值 */
+  responseScript?: string
   successCode?: string
   successMessage?: string
   failureCode?: string
@@ -193,6 +195,8 @@ export interface EndpointInput extends FlowFields {
   responseShape?: ResponseShape
   /** 保存时始终带上。空白交空字符串，方便后端清掉外壳、回到 responseShape。 */
   responseTemplate?: string
+  /** 脚本模式 Groovy 转换脚本，保存时始终带上。非空时 responseEncoding 应为 structured */
+  responseScript?: string
   /** 保存时始终带上。空白用默认 0000 / 成功 / 9999 / 失败。 */
   successCode?: string
   successMessage?: string
@@ -360,6 +364,7 @@ export interface ScriptTestRequest extends FlowFields {
   responseEncoding?: 'legacy' | 'structured'
   responseShape?: ResponseShape
   responseTemplate?: string
+  responseScript?: string
   successCode?: string
   successMessage?: string
   failureCode?: string
@@ -546,6 +551,7 @@ export interface RevisionDetail {
   responseEncoding?: 'legacy' | 'structured'
   responseShape?: ResponseShape
   responseTemplate?: string
+  responseScript?: string
   successCode?: string
   successMessage?: string
   failureCode?: string

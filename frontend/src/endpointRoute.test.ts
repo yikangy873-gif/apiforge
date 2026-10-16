@@ -164,9 +164,15 @@ describe('endpointRoute - 路径与状态码契约', () => {
       expect(shouldBypassProxy('/call-logs')).toBe(true)
       expect(shouldBypassProxy('/call-logs/123')).toBe(true)
       expect(shouldBypassProxy('/call-logs?appId=app-1')).toBe(true)
+      expect(shouldBypassProxy('/sql-specification')).toBe(true)
+      expect(shouldBypassProxy('/model-services')).toBe(true)
+      expect(shouldBypassProxy('/models')).toBe(true)
     })
 
-    it('对业务自定义路径与 API 路径不 bypass，交由代理转发后端', () => {
+    it('对业务自定义路径、管理 API 与接口路径不 bypass，交由代理转发后端', () => {
+      expect(shouldBypassProxy('/admin/v1/session')).toBe(false)
+      expect(shouldBypassProxy('/admin/v1/model-connections')).toBe(false)
+      expect(shouldBypassProxy('/admin/v1/sql-specification')).toBe(false)
       expect(shouldBypassProxy('/staff/query')).toBe(false)
       expect(shouldBypassProxy('/partner/v1/orders')).toBe(false)
       expect(shouldBypassProxy('/api/staff/query')).toBe(false)
@@ -179,6 +185,14 @@ describe('endpointRoute - 路径与状态码契约', () => {
       expect(shouldBypassProxy('/__report/query')).toBe(false)
       expect(shouldBypassProxy('/src-extra/query')).toBe(false)
       expect(shouldBypassProxy('/@vite-extra/query')).toBe(false)
+    })
+
+    it('Vite proxy registers ^/admin/v1 before ^/ catch-all and targets agent service', () => {
+      const proxyKeys = Object.keys(viteConfig.server?.proxy || {})
+      expect(proxyKeys[0]).toBe('^/admin/v1')
+      expect(proxyKeys[1]).toBe('^/')
+      const adminProxy = (viteConfig.server?.proxy as any)?.['^/admin/v1']
+      expect(adminProxy.target).toContain('18180')
     })
 
     it('Vite catch-all proxy forwards custom paths and bypasses frontend navigation', () => {

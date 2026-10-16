@@ -181,11 +181,12 @@ public class AgentTasks {
             JsonNode output=null;List<AgentCapability.Diagnostic> diagnostics=List.of();
             boolean formatRepairUsed=false;
             // Repeat the authoritative contract on every call, including clarification continuations and repairs.
-            String systemPrompt=capability.systemPrompt()+"\n输出 JSON Schema（每轮均必须遵守）：\n"+capability.outputSchema();
+            JsonNode outputSchema=capability.outputSchema(t.path("context"));
+            String systemPrompt=capability.systemPrompt(t.path("context"))+"\n输出 JSON Schema（每轮均必须遵守）：\n"+outputSchema;
             for(int attempt=0;attempt<3;attempt++){
                 t=checkpoint(id,"generating");var profile=authorizedProfile(t);
                 try {
-                    output=catalog.model().generate(catalog.endpoint(profile),systemPrompt,prompt.toString(),capability.outputSchema(),time(t,"deadline"));
+                    output=catalog.model().generate(catalog.endpoint(profile),systemPrompt,prompt.toString(),outputSchema,time(t,"deadline"));
                 } catch(ModelException error) {
                     // Only malformed content is repairable here: do not retry transport, refusal, truncation or auth errors.
                     // This consumes the existing three-call budget and keeps the original deadline and authorization checks.
@@ -204,7 +205,7 @@ public class AgentTasks {
                 var latest=store.need("tasks",id);if(!active(latest)||stopping)return null;authorizedProfile(latest);
                 if(time(latest,"deadline").isBefore(Instant.now()))terminal(latest,"timed_out","TASK_DEADLINE","任务超过总时限",null);
                 else if(!errors.isEmpty()){latest.set("diagnostics",MAPPER.valueToTree(errors));terminal(latest,"failed","VALIDATION_FAILED","有限修复后仍未通过校验，请调整需求",null);}
-                else{var v=object().put("staticChecksPassed",true).put("runtimeVerified",false).put("scope","selected-schema-snapshot");latest.set("validation",v);terminal(latest,"needs_clarification".equals(result.path("status").asString())?"needs_clarification":"ready",null,null,result);}
+                else{boolean discussed="discussed".equals(result.path("status").asString());var v=object().put("staticChecksPassed",!discussed).put("runtimeVerified",false).put("scope",discussed?"discussion-only":"selected-schema-snapshot");latest.set("validation",v);terminal(latest,discussed?"discussed":"needs_clarification".equals(result.path("status").asString())?"needs_clarification":"ready",null,null,result);}
                 return null;
             });
         }catch(InterruptedException|CancellationException e){Thread.interrupted();finishFailure(id,stopping?"interrupted":"cancelled",stopping?"SERVICE_STOPPED":"CANCELLED","任务已停止");}

@@ -444,6 +444,7 @@ export function normalizeRevisionDetail(data: unknown): RevisionDetail {
     responseEncoding: r.responseEncoding === 'structured' ? 'structured' : 'legacy',
     responseShape: r.responseShape === 'array' || r.responseShape === 'object' ? r.responseShape : 'rows',
     responseTemplate: typeof r.responseTemplate === 'string' ? r.responseTemplate : '',
+    responseScript: typeof r.responseScript === 'string' ? r.responseScript : '',
     successCode: typeof r.successCode === 'string' ? r.successCode : '0000',
     successMessage: typeof r.successMessage === 'string' ? r.successMessage : '成功',
     failureCode: typeof r.failureCode === 'string' ? r.failureCode : '9999',
@@ -840,9 +841,4 @@ export function analyzeSql(sql: string, method: 'POST' | 'GET', params?: import(
 }
 
 export function listSqlAssets(appId: string): Promise<import('../types').SqlAsset[]> { return request('GET', `/api/apps/${appId}/sql-assets`) }
-export function getSqlAsset(appId: string, id: string): Promise<import('../types').SqlAsset> { return request('GET', `/api/apps/${appId}/sql-assets/${id}`) }
 export function createSqlAsset(appId: string, body: import('../types').SqlAssetInput): Promise<import('../types').SqlAsset> { return request('POST', `/api/apps/${appId}/sql-assets`, body) }
-export function updateSqlAsset(appId: string, id: string, body: import('../types').SqlAssetInput): Promise<import('../types').SqlAsset> { return request('PUT', `/api/apps/${appId}/sql-assets/${id}`, body) }
-export function deleteSqlAsset(appId: string, id: string): Promise<void> { return request('DELETE', `/api/apps/${appId}/sql-assets/${id}`) }
-export function sqlAssetReferences(appId: string, id: string): Promise<import('../types').SqlAssetReference[]> { return request('GET', `/api/apps/${appId}/sql-assets/${id}/references`) }
-export function testSqlAsset(appId: string, id: string, revision: number, payload: unknown, timeoutSec?: number): Promise<RealScriptTest> { return request('POST', `/api/apps/${appId}/sql-assets/${id}/test`, {revision,payload}, executionWaitMs(timeoutSec)) }

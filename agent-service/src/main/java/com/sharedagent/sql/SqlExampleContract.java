@@ -46,6 +46,20 @@ public final class SqlExampleContract {
         return new Examples(request, response);
     }
 
+    /** Types only: never includes example values or rewrites the historical draft. */
+    public static String requestTypeGuidance(JsonNode context) {
+        JsonNode request=parse(context).request();
+        if(request==null)return "";
+        var contract=JSON.createArrayNode();
+        requestPaths(request,"",new LinkedHashMap<>()).forEach((path,value)->{
+            var field=contract.addObject().put("requestPath",path);
+            if(value.isNull())field.put("jsonType","null").put("requiresNullable",true);
+            else field.put("valueType",exampleType(value));
+        });
+        return "\n本轮请求类型合同 requestExampleContract（服务端从最新请求示例推导，不含示例值）："+contract
+            +"\n生成 parameters.valueType 和 requestExample.json 必须遵守上述最新类型；currentParameters/currentSql/previousProposal 是旧草稿参考，类型冲突时应更新生成配置，不能沿用旧类型。整数示例用 integer，带引号的数字用 string；不要要求用户改成旧类型。null 仅确定 nullable，不推断其业务类型。最新需求与请求示例若明确冲突，先追问确认。";
+    }
+
     static void validatePrevious(JsonNode context) {
         if (!context.has("previousProposal")) return;
         JsonNode previous = context.path("previousProposal");
@@ -83,10 +97,11 @@ public final class SqlExampleContract {
                     "EXAMPLE_PARAMETER_TYPE", "参数路径 " + path + "：用户请求示例 JSON 类型=" + exampleType(value)
                         + "，生成 valueType=" + parameter.path("valueType").asString()
                         + "，nullable=" + parameter.path("nullable").asBoolean()
+                        + "。本轮应使用 " + (value.isNull() ? "nullable=true" : "valueType=" + exampleType(value))
                         + "。保留请求示例的原始类型；数字字符串仍为 string，不得按数据库列或响应示例改成 integer/number。null 要求 nullable=true。同步修正 parameters 和 requestExample.json；根据列类型在 SQL 中使用允许的参数 CAST 适配，禁止修改用户输入类型；出参有歧义时再澄清。");
             }
         }
-        if (examples.response() != null) {
+        if (examples.response() != null && proposal.path("responseContract").path("envelope").isNull()) {
             JsonNode row = examples.response().isObject() ? examples.response() : examples.response().get(0);
             require(new HashSet<>(row.propertyNames()).equals(new HashSet<>(strings(proposal.path("outputFields")))),
                 "EXAMPLE_RESPONSE_FIELDS", "用户响应示例字段必须与 SQL 输出别名及 responseContract.fields 完全一致");
@@ -151,8 +166,9 @@ public final class SqlExampleContract {
             String key = entry.getKey();
             require(!key.isBlank() && key.length() <= 128 && key.chars().noneMatch(c -> c < 32 || c == 127) && !key.contains(".") && !RESERVED_PATHS.contains(key), "EXAMPLE_PATH", "响应示例包含不支持的字段名");
             JsonNode value = entry.getValue();
-            require(!value.isContainer(), "EXAMPLE_RESPONSE", "响应字段 " + key + " 是嵌套对象或数组；当前仅支持平面标量响应，不支持响应外壳");
-            fields.put(key, scalarKind(value));
+            if(value.isObject()) responseFields(value);
+            if(value.isArray()) for(JsonNode item:value) if(item.isObject()) responseFields(item);
+            fields.put(key, value.isObject() ? "object" : value.isArray() ? "array" : scalarKind(value));
         }
         return fields;
     }

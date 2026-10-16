@@ -137,6 +137,7 @@ export function testRequest(input: EndpointInput, payload: unknown): ScriptTestR
     params: input.params.map(row => ({ ...row })), payload, timeoutSec: input.timeoutSec,
     maxReturnRows: input.maxReturnRows, maxAffectedRows: input.maxAffectedRows,
     responseEncoding: input.responseEncoding, responseShape: input.responseShape, responseTemplate: input.responseTemplate,
+    ...(input.mode !== 'workflow' && input.responseScript !== undefined ? { responseScript: input.responseScript } : {}),
     successCode: input.successCode, successMessage: input.successMessage,
     failureCode: input.failureCode, failureMessage: input.failureMessage,
     pathMode: input.pathMode === undefined ? 'prefixed' : input.pathMode,

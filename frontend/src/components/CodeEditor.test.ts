@@ -40,4 +40,17 @@ describe('CodeEditor component rendering and features', () => {
     expect(html).toContain('只读')
     expect(html).not.toContain('格式化 SQL')
   })
+
+  it('renders groovy mode toolbar correctly with GROOVY label and 格式化 Groovy button', async () => {
+    const html = await renderToString(createSSRApp(CodeEditor, {
+      modelValue: 'return [data: rows]',
+      label: 'Groovy 编辑器',
+      language: 'groovy'
+    }))
+    expect(html).toContain('GROOVY')
+    expect(html).toContain('复制')
+    expect(html).toContain('格式化 Groovy')
+    expect(html).not.toContain('格式化 SQL')
+    expect(html).not.toContain('格式化 JSON')
+  })
 })

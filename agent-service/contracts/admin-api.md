@@ -1,9 +1,19 @@
 # Public Agent console contract v1
 
-All requests same-origin, JSON. Server defaults 18180; Vite 5180 proxy /admin and /health to 18180. Do not use existing 18080/5173.
+All requests same-origin, JSON. Server defaults 18180. The integrated workbench on 5173 proxies /admin/v1 to 18180 behind a loopback/Host/Origin guard. The legacy standalone console on 5180 remains source-compatible but is no longer the workbench navigation target.
 Errors: HTTP status with {code,message,requestId}. Response lists are bare arrays. Timestamps ISO UTC.
 
 ## Auth
+
+2026-10-16: explicit `AGENT_ADMIN_MODE=local-single-user` enables passwordless development access. Requires a loopback `AGENT_PUBLIC_ORIGIN`, loopback socket peer and matching local Host; Origin remains checked. GET session returns `{username,mode:"local-single-user",csrfToken}` without a login form. Writes still require `X-CSRF-Token`; browser memory only. Default mode remains authenticated sessions for other deployments. This is not production identity/tenant authorization.
+
+## Read-only SQL specification
+
+- GET `/admin/v1/sql-specification` → `{scope:"global",readOnly:true,contractVersion:"sql.generate.v1",prompt:string}`.
+- `prompt` is returned directly from the generation system-prompt source. It is not user editable and has no PUT/POST operation.
+- Workbench sidebar order after 调用日志: SQL 规范, 模型管理. No specification tab inside endpoint editor.
+
+## Session-mode authentication
 - POST /admin/v1/session {username,password} -> {username,csrfToken}; HttpOnly SameSite=Strict session cookie. No hardcoded default login.
 - GET /admin/v1/session -> {username,csrfToken} or 401.
 - DELETE /admin/v1/session -> 204.

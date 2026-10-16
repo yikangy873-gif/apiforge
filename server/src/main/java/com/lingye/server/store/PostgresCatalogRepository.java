@@ -277,6 +277,7 @@ public final class PostgresCatalogRepository implements CatalogRepository {
             Map.entry("mode","mode"),Map.entry("workflow","workflow_json"),Map.entry("responseEncoding","response_encoding"),
             Map.entry("pathMode","path_mode"),Map.entry("successHttpStatus","success_http_status"));
         private void overlayRevision(ObjectNode target, JsonNode row) {
+            target.put("responseScript",row.path("runtime_json").path("responseScript").asString(""));
             for(var field:CONFIG_COLUMNS.entrySet()) if(row.has(field.getValue()) && (target.has(field.getKey()) || !Set.of("mode","workflow").contains(field.getKey()))) target.set(field.getKey(),row.get(field.getValue()));
         }
         private JsonNode one(String sql,Object...args)throws Exception {
@@ -432,8 +433,9 @@ public final class PostgresCatalogRepository implements CatalogRepository {
         /** Configuration identity only. Omits the endpoint envelope so snapshots do not nest revisionHistory. */
         private ObjectNode configSnapshot(JsonNode n) {
             ObjectNode copy=JSON.createObjectNode();
-            for(String field:List.of("revisionId","revisionNumber","revisionSeq","testedRevisionNumber","publishedRevisionNumber","mode","workflow","responseMapping","frozenWorkflow","frozenSource","method","path","pathMode","successHttpStatus","contentType","datasourceId","sql","params","timeoutSec","maxReturnRows","maxAffectedRows","responseEncoding","responseShape","responseTemplate","successCode","successMessage","failureCode","failureMessage","jsonExample","stamp"))
+            for(String field:List.of("revisionId","revisionNumber","revisionSeq","testedRevisionNumber","publishedRevisionNumber","mode","workflow","responseMapping","frozenWorkflow","frozenSource","method","path","pathMode","successHttpStatus","contentType","datasourceId","sql","params","timeoutSec","maxReturnRows","maxAffectedRows","responseEncoding","responseShape","responseTemplate","responseScript","successCode","successMessage","failureCode","failureMessage","jsonExample","stamp"))
                 if(n.has(field) && !n.get(field).isNull()) copy.set(field, n.get(field).deepCopy());
+            if(copy.path("responseScript").asString().isBlank()) copy.remove("responseScript");
             return copy;
         }
         /** Stable across reload. Hydration turns a null workflow into {} and jsonb reorders object keys. */

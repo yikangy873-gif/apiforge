@@ -71,6 +71,7 @@ export function configOf(ep: Endpoint): EndpointInput {
     responseEncoding: ep.responseEncoding ?? 'legacy',
     responseShape: ep.responseShape ?? 'rows',
     responseTemplate: ep.responseTemplate ?? '',
+    responseScript: ep.responseScript ?? '',
     successCode: ep.successCode ?? DEFAULT_RESULT_CODES.successCode,
     successMessage: ep.successMessage ?? DEFAULT_RESULT_CODES.successMessage,
     failureCode: ep.failureCode ?? DEFAULT_RESULT_CODES.failureCode,

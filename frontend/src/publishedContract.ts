@@ -16,6 +16,7 @@ export interface PublishedContract extends FlowFields {
   responseEncoding?: 'legacy' | 'structured'
   responseShape?: 'rows' | 'array' | 'object'
   responseTemplate?: string
+  responseScript?: string
   successCode?: string
   successMessage?: string
   failureCode?: string
@@ -118,6 +119,9 @@ export function requestCurl(contract: PublishedContract, origin = ''): string {
 /** Mirrors ResponseRenderer shape/template rules with clearly marked symbolic row values. */
 export function responseStructureExample(contract: PublishedContract): string {
   if (contract.mode === 'workflow') return '流程响应映射（ref 为数据路径；实际响应见测试预览）\n' + JSON.stringify(contract.responseMapping ?? {}, null, 2)
+  if (contract.responseScript && contract.responseScript.trim()) {
+    return `// Groovy 响应转换脚本（直接返回脚本 return 结果；编码 structured）\n${contract.responseScript}`
+  }
   const row = { '<列名>': '<值；类型以实际执行结果为准>' }
   const shape = contract.responseShape ?? 'rows'
   let body: unknown = shape === 'object' ? row : shape === 'array' ? [row] : { rows: [row] }

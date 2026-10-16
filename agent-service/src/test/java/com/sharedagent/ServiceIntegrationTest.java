@@ -28,6 +28,7 @@ class ServiceIntegrationTest {
     static volatile String mode="valid";
     static volatile JsonNode capturedPrompt;
     static volatile String capturedSystem;
+    static volatile JsonNode capturedSchema;
     static volatile CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(0);
     static final String CONTEXT="""
         {"dialect":"postgresql","tables":[{"schema":"public","name":"orders","columns":[{"name":"id","type":"bigint","nullable":false,"primaryKey":true,"unique":true}],"foreignKeys":[]}],"relations":[],"requirements":{"businessLogic":"查询订单编号","inputs":[],"outputs":[]}}
@@ -48,9 +49,18 @@ class ServiceIntegrationTest {
                 var request=JSON.readTree(exchange.getRequestBody().readAllBytes());String output="{\"ok\":true}";
                 if(request.path("messages").get(0).path("content").asString().contains("SQL Agent")){
                     capturedSystem=request.path("messages").get(0).path("content").asString();
+                    capturedSchema=request.path("response_format").path("json_schema").path("schema");
                     capturedPrompt=JSON.readTree(request.path("messages").get(1).path("content").asString());
                     generations.incrementAndGet();String currentMode=mode;entered.countDown();release.await(8,TimeUnit.SECONDS);
                     output=PROPOSAL;
+                    if(currentMode.equals("discussion")) output="{\"status\":\"discussed\",\"message\":\"先按编号查询，返回列表。\"}";
+                    if(currentMode.equals("groovy_syntax_once") || currentMode.equals("groovy_syntax_always")){
+                        var n=(ObjectNode)JSON.readTree(PROPOSAL);
+                        boolean valid=currentMode.equals("groovy_syntax_once") && capturedPrompt.has("validationErrors");
+                        var descriptor=JSON.createObjectNode().put("version","groovy-response.v1").put("script",valid?"return [code:200,data:rows]":"return [code:200,data:rows");
+                        n.withObject("proposal").withObject("responseContract").putObject("envelope").put("json",descriptor.toString());
+                        output=n.toString();
+                    }
                     if(currentMode.equals("malformed_always") || (currentMode.equals("malformed_once") && !capturedPrompt.has("formatRepairInstruction")))output="```json\n"+PROPOSAL+"\n```";
                     if(currentMode.equals("malformed_then_unsafe"))output=capturedPrompt.has("formatRepairInstruction") ? PROPOSAL.replace("SELECT id FROM public.orders LIMIT 10","DELETE FROM public.orders") : "not-json";
                     if(currentMode.equals("invalid"))output=PROPOSAL.replace("SELECT id FROM public.orders LIMIT 10","DELETE FROM public.orders");
@@ -110,6 +120,65 @@ class ServiceIntegrationTest {
         cookie=r.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
         var n=JSON.readTree(r.body());csrf=n.path("csrfToken").asString();assertFalse(csrf.isBlank());return n;
     }
+    @Test void malformedGroovyIsRepairedBeforeReadyWithoutExecution() throws Exception {
+        var fixture=configured();mode="groovy_syntax_once";int before=generations.get();
+        var body=taskBody();((ObjectNode)body.path("context")).put("supportsGroovyResponse",true);
+        var result=await(fixture,submit(fixture,UUID.randomUUID().toString(),body),"ready");
+        assertEquals(before+2,generations.get());
+        assertEquals("GROOVY_SYNTAX",capturedPrompt.path("validationErrors").get(0).path("code").asString());
+        assertEquals("return [code:200,data:rows]",JSON.readTree(result.path("result").path("proposal").path("responseContract").path("envelope").path("json").asString()).path("script").asString());
+        assertFalse(result.path("validation").path("runtimeVerified").asBoolean());
+    }
+    @Test void discussionUsesSmallSchemaAndNeverBecomesAnApplicableArtifact() throws Exception {
+        var fixture=configured();mode="discussion";
+        var body=taskBody();((ObjectNode)body.path("context")).put("interactionMode","discuss");
+        var result=await(fixture,submit(fixture,UUID.randomUUID().toString(),body),"discussed");
+        assertEquals("先按编号查询，返回列表。",result.path("result").path("message").asString());
+        assertFalse(result.path("result").has("proposal"));
+        assertFalse(result.path("validation").path("staticChecksPassed").asBoolean());
+        assertFalse(result.path("validation").path("runtimeVerified").asBoolean());
+        assertEquals(Set.of("status","message"),capturedSchema.path("properties").propertyNames());
+        assertFalse(result.has("context"));
+        mode="valid";((ObjectNode)body.path("context")).put("interactionMode","generate");
+        var generated=await(fixture,submit(fixture,UUID.randomUUID().toString(),body),"ready");
+        assertTrue(generated.path("result").path("proposal").isObject());
+        assertTrue(generated.path("validation").path("staticChecksPassed").asBoolean());
+    }
+    @Test void discussionRejectsModelAttemptToReturnAProposal() throws Exception {
+        var fixture=configured();var body=taskBody();((ObjectNode)body.path("context")).put("interactionMode","discuss");
+        int before=generations.get();
+        var failed=await(fixture,submit(fixture,UUID.randomUUID().toString(),body),"failed");
+        assertEquals(before+3,generations.get());assertEquals("VALIDATION_FAILED",failed.path("errorCode").asString());
+        assertFalse(failed.has("result"));
+    }
+    @Test void unrepairableGroovyFailsWithinExistingThreeCallBudget() throws Exception {
+        var fixture=configured();mode="groovy_syntax_always";int before=generations.get();
+        var body=taskBody();((ObjectNode)body.path("context")).put("supportsGroovyResponse",true);
+        var result=await(fixture,submit(fixture,UUID.randomUUID().toString(),body),"failed");
+        assertEquals(before+3,generations.get());
+        assertEquals("VALIDATION_FAILED",result.path("errorCode").asString());
+        assertEquals("GROOVY_SYNTAX",result.path("diagnostics").get(0).path("code").asString());
+        assertFalse(result.has("result"));
+    }
+
+    @Test void modelReceivesRequestExampleTypesAheadOfStaleDraftTypes() throws Exception {
+        var fixture=configured();mode="clarify";
+        var context=(ObjectNode)JSON.readTree(CONTEXT);
+        context.putObject("examples").put("requestJson","{\"data\":{\"id\":1}}");
+        context.putArray("currentParameters").addObject().put("name","id").put("requestPath","data.id").put("type","string");
+        var body=taskBody();body.set("context",context);
+        String first=submit(fixture,UUID.randomUUID().toString(),body);
+        await(fixture,first,"needs_clarification");
+        mode="example_contract";
+        var continuation=body.deepCopy().put("previousTaskId",first);
+        continuation.putArray("answers").addObject().put("questionId","limit").put("value","10");
+        var result=await(fixture,submit(fixture,UUID.randomUUID().toString(),continuation),"ready");
+        assertEquals("ready",result.path("status").asString());
+        assertTrue(capturedSystem.contains("requestExampleContract"),"derived type contract must be repeated on every model call");
+        assertTrue(capturedSystem.contains("\"requestPath\":\"data.id\",\"valueType\":\"integer\""));
+        assertEquals("string",capturedPrompt.path("context").path("currentParameters").get(0).path("type").asString(),"the historical draft must not be rewritten");
+    }
+
     @Test void authRequiresLoginAndCsrf() throws Exception {
         assertEquals(401,req("GET","/admin/v1/model-connections",null,false).statusCode());
         login();

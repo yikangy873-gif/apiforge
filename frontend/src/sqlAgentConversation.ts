@@ -88,6 +88,7 @@ export function createSqlAgentConversation() {
   const requestJson = ref('')
   const responseJson = ref('')
   const lastReadyTaskId = ref<string>('')
+  const lastConfirmedTaskId = ref<string>('')
   const isApplied = ref(false)
   const frozenRoundInput = ref<FrozenRoundInput | null>(null)
 
@@ -128,11 +129,29 @@ export function createSqlAgentConversation() {
     return msg
   }
 
+  function recordAssistantDiscussion(
+    taskId: string,
+    message: string
+  ): ChatMessageAssistant {
+    lastConfirmedTaskId.value = taskId
+    const msg: ChatMessageAssistant = {
+      id: generateId('asst'),
+      role: 'assistant',
+      content: message,
+      timestamp: Date.now(),
+      status: 'discussed',
+      taskId
+    }
+    messages.value.push(msg)
+    return msg
+  }
+
   function recordAssistantClarification(
     taskId: string,
     questions: SqlAgentClarificationQuestion[],
     message = '请确认以下规则以继续生成：'
   ): ChatMessageAssistant {
+    lastConfirmedTaskId.value = taskId
     const msg: ChatMessageAssistant = {
       id: generateId('asst'),
       role: 'assistant',
@@ -152,6 +171,7 @@ export function createSqlAgentConversation() {
     message = 'SQL 已生成。确认后可应用到草稿，再前往测试工作台。',
     suggestedActions?: string[]
   ): ChatMessageAssistant {
+    lastConfirmedTaskId.value = taskId
     lastReadyTaskId.value = taskId
     isApplied.value = false
     const msg: ChatMessageAssistant = {
@@ -204,7 +224,7 @@ export function createSqlAgentConversation() {
       m => m.role === 'assistant' && (m as ChatMessageAssistant).taskId === taskId
     ) as ChatMessageAssistant | undefined
     if (target) {
-      target.answeredQuestions = { ...answers }
+      target.answeredQuestions = { ...(target.answeredQuestions || {}), ...answers }
     }
   }
 
@@ -214,6 +234,7 @@ export function createSqlAgentConversation() {
     requestJson.value = ''
     responseJson.value = ''
     lastReadyTaskId.value = ''
+    lastConfirmedTaskId.value = ''
     isApplied.value = false
     frozenRoundInput.value = null
   }
@@ -241,6 +262,9 @@ export function createSqlAgentConversation() {
     previousTaskId?: string
     answers?: SqlAgentClarificationAnswer[]
     isRefine?: boolean
+    refineTaskId?: string
+    interactionMode?: 'discuss' | 'generate'
+    conversationTaskId?: string
   }
 
   function buildTaskCreateRequest(params: BuildPayloadParams): SqlAgentTaskCreateRequest {
@@ -254,6 +278,7 @@ export function createSqlAgentConversation() {
       const frozen = frozenRoundInput.value
       const req: SqlAgentTaskCreateRequest = {
         idempotencyKey: params.idempotencyKey,
+        interactionMode: 'generate',
         draft: JSON.parse(JSON.stringify(frozen.draft)),
         tables: JSON.parse(JSON.stringify(frozen.tables)),
         requirements: JSON.parse(JSON.stringify(frozen.requirements)),
@@ -283,11 +308,17 @@ export function createSqlAgentConversation() {
       relations: [...params.relations]
     }
 
+    if (params.interactionMode) {
+      req.interactionMode = params.interactionMode
+    }
+
     if (currentExamples) {
       req.examples = currentExamples
     }
 
-    if (params.isRefine && lastReadyTaskId.value) {
+    if (params.conversationTaskId && !params.refineTaskId && !params.previousTaskId) {
+      req.conversationTaskId = params.conversationTaskId
+    } else if (params.isRefine && lastReadyTaskId.value && !params.conversationTaskId) {
       req.refineTaskId = lastReadyTaskId.value
     }
 
@@ -300,6 +331,7 @@ export function createSqlAgentConversation() {
     requestJson,
     responseJson,
     lastReadyTaskId,
+    lastConfirmedTaskId,
     isApplied,
     frozenRoundInput,
     requestJsonValidation,
@@ -309,6 +341,7 @@ export function createSqlAgentConversation() {
     areExamplesValid,
     addMessage,
     recordUserTurn,
+    recordAssistantDiscussion,
     recordAssistantClarification,
     recordAssistantProposal,
     recordAssistantFailure,

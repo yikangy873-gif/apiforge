@@ -204,18 +204,16 @@ describe('sqlAgentJsonValidator', () => {
       expect(res.error).toContain('包含不支持的字段名')
     })
 
-    it('rejects nested object in response', () => {
-      const json = '{"id": 1, "profile": {"age": 30}}'
+    it('accepts nested object in response (16-level container support)', () => {
+      const json = '{"id": 1, "profile": {"age": 30, "address": {"city": "Beijing"}}}'
       const res = validateResponseJson(json)
-      expect(res.valid).toBe(false)
-      expect(res.error).toContain('当前仅支持平面标量响应，不支持响应外壳')
+      expect(res.valid).toBe(true)
     })
 
-    it('rejects nested array in response', () => {
-      const json = '{"id": 1, "tags": ["admin", "dev"]}'
+    it('accepts nested array in response', () => {
+      const json = '{"id": 1, "tags": ["admin", "dev"], "items": [{"count": 5}]}'
       const res = validateResponseJson(json)
-      expect(res.valid).toBe(false)
-      expect(res.error).toContain('当前仅支持平面标量响应，不支持响应外壳')
+      expect(res.valid).toBe(true)
     })
 
     it('rejects primitives at root', () => {

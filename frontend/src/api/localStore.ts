@@ -239,6 +239,10 @@ export function createStore(storage: Kv) {
       current.maxAffectedRows = next.maxAffectedRows
       if (next.responseShape) current.responseShape = next.responseShape
       else delete current.responseShape
+      if (next.responseTemplate !== undefined) current.responseTemplate = next.responseTemplate
+      else delete current.responseTemplate
+      if (next.responseScript !== undefined) current.responseScript = next.responseScript
+      else delete current.responseScript
       current.updatedAt = now()
       if (!same) {
         current.testStatus = 'untested'
@@ -396,6 +400,7 @@ function normalizeInput(body: EndpointInput): EndpointInput {
       ? { responseShape: body.responseShape }
       : {}),
     ...(body.responseTemplate !== undefined ? { responseTemplate: body.responseTemplate } : {}),
+    ...(body.responseScript !== undefined ? { responseScript: body.responseScript } : {}),
     successCode: body.successCode?.trim() || '0000',
     successMessage: body.successMessage?.trim() || '成功',
     failureCode: body.failureCode?.trim() || '9999',

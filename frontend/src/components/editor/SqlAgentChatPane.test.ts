@@ -284,4 +284,223 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
     expect(assistantIndex).toBeGreaterThan(userIndex)
     expect(systemIndex).toBeGreaterThan(assistantIndex)
   })
+
+  it('renders historical clarification card with user answers and whitespace preserved, without placeholder', async () => {
+    const { renderToString } = await import('@vue/server-renderer')
+    const { default: SqlAgentChatPane } = await import('./SqlAgentChatPane.vue')
+
+    const html = await renderToString(
+      Vue.createSSRApp(SqlAgentChatPane, {
+        messages: [
+          {
+            id: 'asst-1',
+            role: 'assistant',
+            content: '请确认以下规则：',
+            timestamp: 1000,
+            status: 'needs_clarification',
+            taskId: 'task-h1',
+            questions: [{ id: 'q_rule', text: '是否包含停用人员？' }],
+            answeredQuestions: { q_rule: '不包含停用人员\n仅在职人员' }
+          }
+        ],
+        businessLogic: '',
+        inputsList: [],
+        outputsList: [],
+        relationsList: [],
+        requestJson: '',
+        responseJson: '',
+        isBusy: false,
+        isCreating: false,
+        cancelling: false,
+        taskError: null,
+        taskErrorCode: null,
+        taskRequestId: null,
+        clarificationAnswers: {},
+        canSend: true,
+        composerText: '',
+        currentTaskId: 'task-h2' // different from task-h1 -> historical
+      })
+    )
+
+    expect(html).toContain('历史规则澄清（只读）')
+    expect(html).toContain('是否包含停用人员？')
+    expect(html).toContain('不包含停用人员\n仅在职人员')
+    expect(html).not.toContain('（已回答或已过期）')
+
+    // Style checks for white-space: pre-wrap on clarification-answered-text
+    const styleContent = descriptor.styles.map(s => s.content).join('\n')
+    expect(styleContent).toContain('.clarification-answered-text')
+    expect(styleContent).toContain('white-space: pre-wrap;')
+  })
+
+  it('renders empty historical clarification without placeholder text and does not fabricate answer', async () => {
+    const { renderToString } = await import('@vue/server-renderer')
+    const { default: SqlAgentChatPane } = await import('./SqlAgentChatPane.vue')
+
+    const html = await renderToString(
+      Vue.createSSRApp(SqlAgentChatPane, {
+        messages: [
+          {
+            id: 'asst-empty',
+            role: 'assistant',
+            content: '请确认以下规则：',
+            timestamp: 1000,
+            status: 'needs_clarification',
+            taskId: 'task-unanswered',
+            questions: [{ id: 'q_empty', text: '历史未填写的规则？' }]
+          }
+        ],
+        businessLogic: '',
+        inputsList: [],
+        outputsList: [],
+        relationsList: [],
+        requestJson: '',
+        responseJson: '',
+        isBusy: false,
+        isCreating: false,
+        cancelling: false,
+        taskError: null,
+        taskErrorCode: null,
+        taskRequestId: null,
+        clarificationAnswers: {},
+        canSend: true,
+        composerText: '',
+        currentTaskId: 'task-active-now' // historical
+      })
+    )
+
+    expect(html).toContain('历史规则澄清（只读）')
+    expect(html).toContain('历史未填写的规则？')
+    expect(html).not.toContain('（已回答或已过期）')
+  })
+
+  it('keeps active clarification card editable while typing draft answers without premature locking', async () => {
+    const { renderToString } = await import('@vue/server-renderer')
+    const { default: SqlAgentChatPane } = await import('./SqlAgentChatPane.vue')
+
+    const html = await renderToString(
+      Vue.createSSRApp(SqlAgentChatPane, {
+        messages: [
+          {
+            id: 'asst-active',
+            role: 'assistant',
+            content: '请确认以下规则：',
+            timestamp: 1000,
+            status: 'needs_clarification',
+            taskId: 'task-current-round',
+            questions: [{ id: 'q_live', text: '确认金额单位？' }]
+          }
+        ],
+        businessLogic: '',
+        inputsList: [],
+        outputsList: [],
+        relationsList: [],
+        requestJson: '',
+        responseJson: '',
+        isBusy: false,
+        isCreating: false,
+        cancelling: false,
+        taskError: null,
+        taskErrorCode: null,
+        taskRequestId: null,
+        clarificationAnswers: { q_live: '元（精确到分）' },
+        canSend: true,
+        composerText: '',
+        currentTaskId: 'task-current-round' // active task
+      })
+    )
+
+    // Header says 规则澄清 (not 只读)
+    expect(html).toContain('规则澄清')
+    expect(html).not.toContain('历史规则澄清（只读）')
+    // Renders editable input with draft answer
+    expect(html).toContain('class="clarification-input"')
+    expect(html).toContain('元（精确到分）')
+    // Submit button is present
+    expect(html).toContain('提交回答并继续')
+    expect(html).not.toContain('（已回答或已过期）')
+  })
+
+  it('renders "确认并生成" button and emits generate on click', async () => {
+    const { state, emitted } = mountPane({
+      composerText: '',
+      canGenerateProposal: true,
+      hasConfirmedDiscussion: true
+    })
+
+    expect(state.handleConfirmAndGenerate).toBeDefined()
+    state.handleConfirmAndGenerate()
+
+    const genEvents = emitted.filter(e => e.event === 'generate')
+    expect(genEvents).toHaveLength(1)
+  })
+
+  it('renders discussed assistant message with textContent, preserving newlines and without v-html', async () => {
+    const { renderToString } = await import('@vue/server-renderer')
+    const { default: SqlAgentChatPane } = await import('./SqlAgentChatPane.vue')
+
+    const rawMessage = '说明第一行\n说明第二行\n<b id="test-bold">加粗内容</b>'
+    const html = await renderToString(
+      Vue.createSSRApp(SqlAgentChatPane, {
+        messages: [
+          {
+            id: 'asst-disc',
+            role: 'assistant',
+            content: rawMessage,
+            timestamp: 1000,
+            status: 'discussed',
+            taskId: 'task-disc-9'
+          }
+        ],
+        businessLogic: '',
+        inputsList: [],
+        outputsList: [],
+        relationsList: [],
+        requestJson: '',
+        responseJson: '',
+        isBusy: false,
+        isCreating: false,
+        cancelling: false,
+        taskError: null,
+        taskErrorCode: null,
+        taskRequestId: null,
+        clarificationAnswers: {},
+        canSend: true,
+        composerText: ''
+      })
+    )
+
+    // Escaped HTML entities (no raw HTML tag rendered)
+    expect(html).toMatch(/&lt;b id=(&quot;|")test-bold(&quot;|")&gt;加粗内容&lt;\/b&gt;/)
+    expect(html).not.toContain('<b id="test-bold">')
+    expect(html).toContain('说明第一行\n说明第二行')
+  })
+
+  it('empty state explains discussing first before confirming generation', async () => {
+    const { renderToString } = await import('@vue/server-renderer')
+    const { default: SqlAgentChatPane } = await import('./SqlAgentChatPane.vue')
+
+    const html = await renderToString(
+      Vue.createSSRApp(SqlAgentChatPane, {
+        messages: [],
+        businessLogic: '',
+        inputsList: [],
+        outputsList: [],
+        relationsList: [],
+        requestJson: '',
+        responseJson: '',
+        isBusy: false,
+        isCreating: false,
+        cancelling: false,
+        taskError: null,
+        taskErrorCode: null,
+        taskRequestId: null,
+        clarificationAnswers: {},
+        canSend: true,
+        composerText: ''
+      })
+    )
+
+    expect(html).toContain('先讨论再确认生成')
+  })
 })

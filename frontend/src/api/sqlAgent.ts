@@ -36,6 +36,7 @@ export interface SqlAgentDraftSubset {
   responseShape: ResponseShape
   responseTemplate: string
   responseEncoding: 'legacy' | 'structured'
+  responseScript?: string
 }
 
 export interface SqlAgentTableSelection {
@@ -67,6 +68,8 @@ export interface SqlAgentExamples {
 
 export interface SqlAgentTaskCreateRequest {
   idempotencyKey: string
+  interactionMode?: 'discuss' | 'generate'
+  conversationTaskId?: string
   draft: SqlAgentDraftSubset
   tables: SqlAgentTableSelection[]
   requirements: SqlAgentRequirements
@@ -116,6 +119,7 @@ export interface SqlAgentTask {
     | 'validating'
     | 'needs_clarification'
     | 'ready'
+    | 'discussed'
     | 'failed'
     | 'cancelled'
     | 'timed_out'
@@ -129,7 +133,8 @@ export interface SqlAgentTask {
     scope: string
   }
   result?: {
-    status: 'needs_clarification' | 'proposed'
+    status: 'needs_clarification' | 'proposed' | 'discussed'
+    message?: string
     questions?: SqlAgentClarificationQuestion[]
     requirements?: {
       businessLogic: string
@@ -141,6 +146,7 @@ export interface SqlAgentTask {
     proposal?: SqlAgentProposal
   }
 }
+
 
 export interface SqlAgentValidateRequest {
   draft: SqlAgentDraftSubset
@@ -155,6 +161,8 @@ export interface SqlAgentValidateResult {
     jsonExample: string
     responseShape: ResponseShape
     responseTemplate: string
+    responseEncoding?: 'legacy' | 'structured'
+    responseScript?: string
   }
   outputFields: string[]
   validation?: unknown
@@ -209,6 +217,19 @@ export function buildSqlAgentTaskBasePath(appId: string, endpointId: string): st
   return `${apiBase()}/api/apps/${encApp}/endpoints/${encodeURIComponent(endpointId)}/sql-agent/tasks`
 }
 
+export function extractGroovyScriptFromEnvelope(envelope?: { json: string } | null): string {
+  if (!envelope || !envelope.json) return ''
+  try {
+    const parsed = JSON.parse(envelope.json)
+    if (parsed && parsed.version === 'groovy-response.v1' && typeof parsed.script === 'string') {
+      return parsed.script
+    }
+  } catch {
+    // fallback
+  }
+  return ''
+}
+
 /** Extract strictly permitted draft fields per contract */
 export function extractDraftSubset(form: EndpointInput, endpoint?: Endpoint | null): SqlAgentDraftSubset {
   return {
@@ -221,7 +242,8 @@ export function extractDraftSubset(form: EndpointInput, endpoint?: Endpoint | nu
     jsonExample: form.jsonExample || '',
     responseShape: form.responseShape ?? 'rows',
     responseTemplate: form.responseTemplate ?? '',
-    responseEncoding: form.responseEncoding ?? 'legacy'
+    responseEncoding: form.responseEncoding ?? 'legacy',
+    responseScript: form.responseScript ?? ''
   }
 }
 

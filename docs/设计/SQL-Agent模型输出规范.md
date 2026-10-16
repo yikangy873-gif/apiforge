@@ -1,5 +1,7 @@
 # SQL Agent 模型输出规范
 
+2026-10-16：SQL Agent 已拆分讨论与生成。讨论使用独立的 status=discussed/message 小型闭合合同，不产生可应用配置；下文完整 SQL/参数/脚本合同适用于显式生成。每轮由 AgentCapability.outputSchema(context) 选择对应 Schema；严格解析、有限格式修复、最新请求类型和应用前校验仍生效。见 [任务合同](../../agent-service/contracts/task-api.md)。
+
 版本：sql-json-output.v1（2026-10-15）
 
 适用于首次生成、澄清续轮、草稿修改和校验修复。机器合同来源为 `SqlOutputContract.schema()`；提示词必须引用同一份 Schema，不手工维护第二份字段定义。

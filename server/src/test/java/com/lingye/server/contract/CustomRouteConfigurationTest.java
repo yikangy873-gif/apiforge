@@ -79,7 +79,7 @@ class CustomRouteConfigurationTest {
                 platform.createEndpoint(app, input);
             });
             assertEquals("pathMode", missingMode.field);
-            for (String path : List.of("/api/apps", "/api/apps/extra", "/api/datasources", "/api/sql/analyze", "/api/admin/infra/info",
+            for (String path : List.of("/sql-specification", "/model-services", "/models", "/admin/v1/session", "/api/apps", "/api/apps/extra", "/api/datasources", "/api/sql/analyze", "/api/admin/infra/info",
                     "/error", "/error/x", "/actuator", "/actuator/health", "/apps", "/apps/demo", "/datasources", "/assets/app.js",
                     "/src/main.ts", "/node_modules/vue", "/@vite/client", "/@id/x", "/@fs/tmp", "/@react-refresh", "/__vite/ping",
                     "/__open-in-editor", "/index.html", "/favicon.ico", "/", "/api", "/api/open", "/staff/query/", "/a//b",

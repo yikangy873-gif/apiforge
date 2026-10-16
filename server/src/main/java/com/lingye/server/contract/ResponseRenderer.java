@@ -16,12 +16,21 @@ public final class ResponseRenderer {
     private final ObjectMapper mapper;
     public ResponseRenderer(ObjectMapper mapper) { this.mapper = mapper; }
     public record Config(String responseShape, String responseTemplate, String successCode,
-                         String successMessage, String failureCode, String failureMessage, String responseEncoding) {}
+                         String successMessage, String failureCode, String failureMessage, String responseEncoding, String responseScript) {
+        public Config(String shape,String template,String code,String message,String failureCode,String failureMessage,String encoding) {
+            this(shape,template,code,message,failureCode,failureMessage,encoding,"");
+        }
+        @Override public String toString() {
+            String legacy="Config[responseShape="+responseShape+", responseTemplate="+responseTemplate+", successCode="+successCode+", successMessage="+successMessage+", failureCode="+failureCode+", failureMessage="+failureMessage+", responseEncoding="+responseEncoding+"]";
+            return responseScript==null||responseScript.isBlank()?legacy:legacy+"\nresponseScript="+responseScript;
+        }
+    }
     private record Placeholder(String name, int start, int end, boolean inString) {}
 
     public void validateTemplate(String template) { if (template != null && !template.isBlank()) requirePlaceholder(template); }
 
     public Object failure(Config config, String reason, String errorId) {
+        if (config.responseScript != null && !config.responseScript.isBlank()) return null;
         if (config.responseTemplate == null || config.responseTemplate.isBlank()) return null;
         Placeholder hit = requirePlaceholder(config.responseTemplate);
         String filled = config.responseTemplate.substring(0, hit.start) + "null" + config.responseTemplate.substring(hit.end);
@@ -55,6 +64,8 @@ public final class ResponseRenderer {
 
     /** 空模板沿用 responseShape。有模板时占位也按 responseShape 填（不再按行数决定对象/数组/null）。 */
     public Object render(Config endpoint, List<Map<String, Object>> rows) {
+        if (endpoint.responseScript != null && !endpoint.responseScript.isBlank())
+            return com.lingye.server.transform.GroovyResponseTransform.evaluate(endpoint.responseScript, rows);
         String template = endpoint.responseTemplate;
         if (template == null || template.isBlank()) return shaped(endpoint.responseShape, rows);
         Placeholder hit = requirePlaceholder(template);

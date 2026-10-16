@@ -2,6 +2,7 @@ package com.sharedagent.capability;
 
 import com.sharedagent.security.ApiException;
 import com.sharedagent.sql.SqlProposalValidator;
+import com.sharedagent.sql.SqlDiscussion;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import java.util.*;
@@ -20,7 +21,9 @@ public class AgentRegistry {
         public String contractVersion(){return "sql.generate.v1";}
         public String artifactType(){return "sql-interface-proposal";}
         public JsonNode outputSchema(){return SqlProposalValidator.outputSchema();}
+        public JsonNode outputSchema(JsonNode context){return SqlDiscussion.requested(context)?SqlDiscussion.schema():outputSchema();}
         public String systemPrompt(){return SqlProposalValidator.systemPrompt();}
+        public String systemPrompt(JsonNode context){return (SqlDiscussion.requested(context)?"你是 SQL Agent，只依据当前元数据讨论 SQL 接口需求，不执行任何 SQL 或工具。":systemPrompt())+com.sharedagent.sql.SqlExampleContract.requestTypeGuidance(context)+SqlDiscussion.guidance(context);}
         public void validateContext(JsonNode c){validator.validateContext(c);}
         public List<Diagnostic> validate(JsonNode c,JsonNode o,JsonNode evidence){return validator.validate(c,o,evidence).stream().map(d->new Diagnostic(d.code(),d.message())).toList();}
         public List<Diagnostic> validate(JsonNode c,JsonNode o){return validator.validate(c,o).stream().map(d->new Diagnostic(d.code(),d.message())).toList();}

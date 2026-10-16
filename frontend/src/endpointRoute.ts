@@ -24,6 +24,10 @@ export const RESERVED_CUSTOM_PATH_PREFIXES: readonly string[] = [
   '/apps',
   '/datasources',
   '/call-logs',
+  '/sql-specification',
+  '/model-services',
+  '/models',
+  '/admin',
   '/assets',
   '/src',
   '/node_modules',
@@ -193,6 +197,15 @@ export function shouldBypassProxy(urlOrPath: string): boolean {
     return true
   }
   if (pathname === '/call-logs' || pathname.startsWith('/call-logs/')) {
+    return true
+  }
+  if (pathname === '/sql-specification' || pathname.startsWith('/sql-specification/')) {
+    return true
+  }
+  if (pathname === '/model-services' || pathname.startsWith('/model-services/')) {
+    return true
+  }
+  if (pathname === '/models' || pathname.startsWith('/models/')) {
     return true
   }
 

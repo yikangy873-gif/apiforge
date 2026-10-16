@@ -30,6 +30,8 @@ public final class AdminAuth {
     private static final int MAX_SESSIONS = 128;
     private static final int MAX_LOGIN_ADDRESSES = 1024;
     private static final int MAX_LOGIN_ATTEMPTS = 5;
+    private final boolean localMode;
+    private final String localCsrf;
     private final String username;
     private final byte[] passwordSalt;
     private final byte[] passwordHash;
@@ -45,10 +47,12 @@ public final class AdminAuth {
     public AdminAuth(Environment environment) { this(environment, Clock.systemUTC()); }
 
     AdminAuth(Environment environment, Clock clock) {
+        this.localMode = "local-single-user".equals(environment.getProperty("agent.admin-mode", "session"));
+        this.localCsrf = newToken();
         String configuredUser = environment.getProperty("agent.admin-username", "");
         String configuredPassword = environment.getProperty("agent.admin-password", "");
-        if (configuredUser.isBlank() || configuredUser.length() > 128
-                || configuredPassword.length() < 12 || configuredPassword.length() > 1024) {
+        if (!localMode && (configuredUser.isBlank() || configuredUser.length() > 128
+                || configuredPassword.length() < 12 || configuredPassword.length() > 1024)) {
             throw new IllegalStateException("Administrator username and a password of 12 to 1024 characters must be configured.");
         }
         this.username = configuredUser;
@@ -60,12 +64,15 @@ public final class AdminAuth {
         } catch (RuntimeException failure) {
             throw new IllegalStateException("The public browser origin configuration is invalid.");
         }
+        if (localMode && (publicOrigin == null || !loopback(publicOrigin.host())))
+            throw new IllegalStateException("Local administrator mode requires an explicit loopback browser origin.");
         this.passwordSalt = new byte[32];
         random.nextBytes(passwordSalt);
         this.passwordHash = derivePassword(configuredPassword);
     }
 
     public Map<String, String> login(HttpServletRequest request, HttpServletResponse response, JsonNode body) {
+        if (localMode) return current(request);
         validateOrigin(request);
         takeLoginAttempt(request.getRemoteAddr());
         if (body == null || !body.isObject() || !body.path("username").isTextual() || !body.path("password").isTextual()) {
@@ -97,6 +104,17 @@ public final class AdminAuth {
     }
 
     public Map<String, String> current(HttpServletRequest request) {
+        if (localMode) {
+            if (!loopback(request.getRemoteAddr())) throw unauthorized();
+            var hosts=request.getHeaders("Host");
+            if(hosts==null||!hosts.hasMoreElements())throw unauthorized();
+            String host=hosts.nextElement();
+            if(hosts.hasMoreElements())throw unauthorized();
+            try {if(!publicOrigin.host().equals(parseOrigin("http://"+host).host()))throw unauthorized();}
+            catch(RuntimeException error){throw unauthorized();}
+            validateOrigin(request);
+            return Map.of("username", "本机开发", "mode", "local-single-user", "csrfToken", localCsrf);
+        }
         String key = sessionKey(request);
         Session session = key == null ? null : sessions.get(key);
         if (session == null) throw unauthorized();
@@ -110,6 +128,7 @@ public final class AdminAuth {
     public void logout(HttpServletRequest request, HttpServletResponse response) {
         validateOrigin(request);
         current(request);
+        if (localMode) return;
         sessions.remove(sessionKey(request));
         setCookie(response, "", Duration.ZERO);
     }
@@ -196,6 +215,10 @@ public final class AdminAuth {
         } catch (Exception failure) {
             throw new IllegalStateException("Session verification is unavailable.");
         }
+    }
+
+    private static boolean loopback(String host) {
+        return Set.of("127.0.0.1", "::1", "[::1]", "0:0:0:0:0:0:0:1").contains(host == null ? "" : host);
     }
 
     private static Origin parseOrigin(String value) {

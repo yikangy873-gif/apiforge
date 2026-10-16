@@ -13,7 +13,7 @@ function fnv(text: string): string {
 /** Complete persisted user configuration identity; server versions are excluded. */
 export function endpointStamp(input: Pick<EndpointInput,
   'path' | 'method' | 'datasourceId' | 'jsonExample' | 'params' | 'sql' |
-  'timeoutSec' | 'maxReturnRows' | 'maxAffectedRows'
+  'timeoutSec' | 'maxReturnRows' | 'maxAffectedRows' | 'responseScript'
 > & Partial<EndpointInput>): string {
   return fnv(JSON.stringify({
     name: input.name ?? '', path: input.path, method: input.method,
@@ -27,6 +27,7 @@ export function endpointStamp(input: Pick<EndpointInput,
     sql: input.sql, timeoutSec: input.timeoutSec,
     maxReturnRows: input.maxReturnRows, maxAffectedRows: input.maxAffectedRows,
     responseEncoding: input.responseEncoding ?? 'legacy', responseShape: input.responseShape ?? 'rows', responseTemplate: input.responseTemplate ?? '',
+    responseScript: input.responseScript && input.responseScript.trim().length > 0 ? input.responseScript : undefined,
     successCode: input.successCode ?? '0000', successMessage: input.successMessage ?? '成功',
     failureCode: input.failureCode ?? '9999', failureMessage: input.failureMessage ?? '失败',
     pathMode: input.pathMode === undefined || input.pathMode === 'prefixed' ? undefined : input.pathMode,

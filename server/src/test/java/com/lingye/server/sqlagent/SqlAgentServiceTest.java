@@ -22,6 +22,153 @@ class SqlAgentServiceTest {
     static final String ORIGIN = "http://localhost:15173";
     static final String ACTOR = "local-developer";
 
+    @Test void discussionAndExplicitGenerationCarryOwnedFrozenHistory() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first = draft().put("interactionMode", "discuss");
+            String root = f.create(first).path("id").asString();
+            makeDiscussion(f.task, "可以按编号查询，请确认返回形状。");
+            assertEquals("discuss", f.requests.getFirst().path("context").path("interactionMode").asString());
+            assertStatus(409, () -> f.service.validate(f.auth(), "app", "endpoint", root, validationBody(first)));
+            ObjectNode second = first.deepCopy().put("idempotencyKey", "discussion-two-123").put("conversationTaskId", root);
+            ((ObjectNode)second.path("requirements")).put("businessLogic", "返回列表，参数使用字符串");
+            String next = f.create(second).path("id").asString();
+            var history = f.requests.getLast().path("context").path("conversationHistory");
+            assertEquals(2, history.size());
+            assertEquals(first.path("requirements").path("businessLogic"), history.get(0).path("content"));
+            assertEquals("可以按编号查询，请确认返回形状。", history.get(1).path("content").asString());
+            makeDiscussion(f.task, "按字符串参数匹配，返回列表。");
+            ObjectNode generation = second.deepCopy().put("idempotencyKey", "explicit-generate-123").put("interactionMode", "generate").put("conversationTaskId", next);
+            ((ObjectNode)generation.path("requirements")).put("businessLogic", "根据以上讨论生成");
+            String generated = f.create(generation).path("id").asString();
+            assertEquals(4, f.requests.getLast().path("context").path("conversationHistory").size());
+            assertEquals("返回列表，参数使用字符串", f.requests.getLast().path("context").path("conversationHistory").get(2).path("content").asString());
+            assertTrue(f.service.validate(f.auth(), "app", "endpoint", generated, validationBody(generation)).path("canApply").asBoolean());
+            assertEquals(1, f.access.analyses.get(), "only explicit application validation should analyze a proposal");
+        }
+    }
+
+    @Test void discussionLineageRejectsChangedScopeModeAndUnboundedHistory() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first = draft().put("interactionMode", "discuss");
+            String root=f.create(first).path("id").asString(); makeDiscussion(f.task, "请补充");
+            ObjectNode next=first.deepCopy().put("idempotencyKey", "discussion-next-123").put("conversationTaskId", root);
+            assertStatus(404, () -> f.service.create(f.auth(), "app", "other", next));
+            ObjectNode changed=next.deepCopy(); ((ObjectNode)changed.path("draft")).put("sql", "select id from public.orders");
+            assertStatus(409, () -> f.create(changed));
+            ObjectNode sameKey=first.deepCopy().put("interactionMode", "generate"); assertStatus(409, () -> f.create(sameKey));
+            ObjectNode conflicting=next.deepCopy().put("refineTaskId", root); assertStatus(400, () -> f.create(conflicting));
+            ObjectNode invalid=first.deepCopy().put("interactionMode", "apply"); assertStatus(400, () -> f.create(invalid));
+            ObjectNode injected=next.deepCopy(); injected.putArray("conversationHistory"); assertStatus(400, () -> f.create(injected));
+            makeDiscussion(f.task, "汉".repeat(11000));
+            assertStatus(400, () -> f.create(next));
+            assertEquals(1, f.creates.get());
+        }
+    }
+
+    @Test void discussionCreationRetryKeepsExactHistoryAndMode() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode first=draft().put("interactionMode", "discuss");
+            String root=f.create(first).path("id").asString();makeDiscussion(f.task, "返回列表吗？");
+            ObjectNode next=first.deepCopy().put("idempotencyKey", "discuss-retry-123").put("conversationTaskId", root);
+            f.failCreateOnce=true;assertStatus(503, () -> f.create(next));
+            int gets=f.getIds.size();makeDiscussion(f.tasks.get(root), "changed remote content must not change retries");
+            f.create(next); assertEquals(gets, f.getIds.size());
+            assertEquals(f.requests.get(1), f.requests.get(2));
+        }
+    }
+
+    static void makeClarification(ObjectNode task) {
+        task.put("status","needs_clarification");
+        ((ObjectNode)task.path("result")).put("status","needs_clarification").putNull("proposal").putArray("questions").addObject().put("id","q1").put("text","确认当前查询规则吗？");
+    }
+
+    static void makeDiscussion(ObjectNode task, String message) {
+        task.put("status", "discussed");task.putObject("validation").put("staticChecksPassed", false).put("runtimeVerified", false);
+        task.putObject("result").put("status", "discussed").put("message", message);
+    }
+
+    @Test void discussionGenerationClarificationKeepsFrozenHistoryAfterParentExpiry() throws Exception {
+        MutableClock clock=new MutableClock();
+        try(Fixture f=new Fixture(Duration.ofSeconds(15),100,clock)) {
+            ObjectNode first=draft().put("interactionMode","discuss");
+            String root=f.create(first).path("id").asString();makeDiscussion(f.task,"请确认过滤方式");
+            clock.millis+=Duration.ofMinutes(10).toMillis();
+            ObjectNode generate=first.deepCopy().put("idempotencyKey","history-generate-123").put("interactionMode","generate").put("conversationTaskId",root);
+            String next=f.create(generate).path("id").asString();makeClarification(f.task);
+            JsonNode frozen=f.requests.getLast().path("context").path("conversationHistory").deepCopy();
+            ObjectNode answer=continuation(generate,next);answer.remove("conversationTaskId");
+            String result=f.create(answer).path("id").asString();
+            assertEquals(frozen,f.requests.getLast().path("context").path("conversationHistory"));
+            assertEquals(f.requests.get(1).path("contextDigest"),f.requests.getLast().path("contextDigest"));
+            clock.millis+=Duration.ofMinutes(21).toMillis();f.getIds.clear();
+            assertTrue(f.service.validate(f.auth(),"app","endpoint",result,validationBody(answer)).path("canApply").asBoolean());
+            assertEquals(List.of(result),f.getIds);
+        }
+    }
+
+    @Test void changedResponseExampleDoesNotInheritOldShapeConsentThroughDiscussion() throws Exception {
+        try(Fixture f=new Fixture()) {
+            ObjectNode first=draft();first.putObject("examples").put("responseJson","{\"id\":1}");
+            String root=f.create(first).path("id").asString();
+            ObjectNode refine=refinement(first,root);String next=f.create(refine).path("id").asString();
+            assertTrue(f.requests.getLast().path("context").has("confirmedResponseShape"));
+            ObjectNode discuss=refine.deepCopy().put("idempotencyKey","change-shape-123").put("interactionMode","discuss").put("conversationTaskId",next);discuss.remove("refineTaskId");
+            ((ObjectNode)discuss.path("examples")).put("responseJson","{\"newId\":1}");
+            f.create(discuss);
+            assertFalse(f.requests.getLast().path("context").has("confirmedResponseShape"));
+        }
+    }
+
+    @Test void groovyInputRowsNeverImplyConsentToChangeFinalResponseToAList() throws Exception {
+        try(Fixture f=new Fixture()) {
+            ObjectNode first=draft();first.putObject("examples").put("responseJson","{\"id\":1}");
+            String root=f.create(first).path("id").asString();
+            ObjectNode response=(ObjectNode)f.task.path("result").path("proposal").path("responseContract");
+            response.put("shape","array").putObject("envelope").put("json","{\"version\":\"groovy-response.v1\",\"script\":\"return [id:1]\"}");
+            ObjectNode discuss=first.deepCopy().put("idempotencyKey","groovy-discuss-123").put("interactionMode","discuss").put("conversationTaskId",root);
+            f.create(discuss);assertFalse(f.requests.getLast().path("context").has("confirmedResponseShape"));
+            f.create(refinement(first,root));assertFalse(f.requests.getLast().path("context").has("confirmedResponseShape"));
+        }
+    }
+
+    @Test void allClarificationQuestionsAndAnswersSurviveSwitchToDiscussion() throws Exception {
+        try(Fixture f=new Fixture()) {
+            ObjectNode first=draft().put("interactionMode","generate");String root=f.create(first).path("id").asString();
+            makeClarification(f.task);((ObjectNode)f.task.path("result")).putArray("questions").addObject().put("id","q1").put("text","手机号要精确还是模糊匹配？");
+            ObjectNode answer=continuation(first,root);((ObjectNode)answer.path("answers").get(0)).put("value","  精确匹配，不用 LIKE  ");
+            String next=f.create(answer).path("id").asString();
+            makeClarification(f.task);((ObjectNode)f.task.path("result")).putArray("questions").addObject().put("id","q2").put("text","查不到员工时返回什么？");
+            ObjectNode second=continuation(first,next).put("idempotencyKey","second-answer-123");
+            ((ObjectNode)second.path("answers").get(0)).put("questionId","q2").put("value","返回空数组");
+            String finalTask=f.create(second).path("id").asString();
+            ObjectNode discuss=first.deepCopy().put("idempotencyKey","after-answers-123").put("interactionMode","discuss").put("conversationTaskId",finalTask);
+            f.create(discuss);JsonNode history=f.requests.getLast().path("context").path("conversationHistory");
+            assertTrue(history.toString().contains("手机号要精确还是模糊匹配？"));
+            assertTrue(history.toString().contains("  精确匹配，不用 LIKE  "));
+            assertTrue(history.toString().contains("查不到员工时返回什么？"));
+            assertTrue(history.toString().contains("返回空数组"));
+        }
+    }
+
+    @Test void validationFailureShowsSafeActionableCauseWithoutRemoteSecrets() throws Exception {
+        try (Fixture f = new Fixture()) {
+            var task=f.create(draft());
+            f.task.put("status","failed").put("errorCode","VALIDATION_FAILED").put("errorMessage","fixture-private-credential");
+            f.task.putArray("diagnostics").addObject().put("code","EXAMPLE_PARAMETER_TYPE").put("message","fixture-private-credential");
+            var visible=f.service.get(f.request(null),"app","endpoint",task.path("id").asString());
+            assertTrue(visible.path("errorMessage").asString().contains("参数类型"));
+            assertTrue(visible.path("errorMessage").asString().contains("请求 JSON"));
+            assertFalse(visible.toString().contains("fixture-private-credential"));
+            ((ObjectNode)f.task.path("diagnostics").get(0)).put("code","GROOVY_SYNTAX");
+            var scriptFailure=f.service.get(f.request(null),"app","endpoint",task.path("id").asString());
+            assertTrue(scriptFailure.path("errorMessage").asString().contains("Groovy"));
+            assertTrue(scriptFailure.path("errorMessage").asString().contains("括号"));
+            assertFalse(scriptFailure.toString().contains("fixture-private-credential"));
+            f.task.put("errorCode","MODEL_AUTH_FAILED");
+            assertFalse(f.service.get(f.request(null),"app","endpoint",task.path("id").asString()).toString().contains("fixture-private-credential"));
+        }
+    }
+
     @Test void unsavedDraftRouteGeneratesAndValidatesWithoutReadingOrSavingEndpoint() throws Exception {
         try (Fixture f = new Fixture()) {
             ObjectNode body = draft(); ((ObjectNode)body.path("draft")).put("rowVersion", 0);
@@ -126,7 +273,7 @@ class SqlAgentServiceTest {
     @Test void rejectedClarificationHistoryReleasesOnlyUnacceptedSnapshotForSameKeyCorrection() throws Exception {
         try (Fixture f = new Fixture()) {
             ObjectNode first = draft(); String id = f.create(first).path("id").asString();
-            f.task.put("status", "needs_clarification");
+            makeClarification(f.task);
             ObjectNode answer = continuation(first, id);
             ((ObjectNode)answer.path("answers").get(0)).put("value", "x".repeat(8000));
             f.rejectCreateStatus = 413; f.rejectCreateCode = "CLARIFICATION_HISTORY_LIMIT";
@@ -159,7 +306,7 @@ class SqlAgentServiceTest {
         for (int rejectedStatus : List.of(503, 413)) {
             try (Fixture f = new Fixture()) {
                 ObjectNode first = draft(); String id = f.create(first).path("id").asString();
-                f.task.put("status", "needs_clarification");
+                makeClarification(f.task);
                 ObjectNode answer = continuation(first, id);
                 f.rejectCreateStatus = rejectedStatus;
                 f.rejectCreateCode = rejectedStatus == 503 ? "CLARIFICATION_HISTORY_LIMIT" : "UNRECOGNIZED_LIMIT";
@@ -183,7 +330,7 @@ class SqlAgentServiceTest {
             assertStatus(404, () -> f.service.get(f.auth(), "app", "other", id));
             assertStatus(404, () -> f.service.cancel(f.auth(), "app", "other", id));
             assertStatus(404, () -> f.service.validate(f.auth(), "app", "other", id, validationBody(first)));
-            f.task.put("status", "needs_clarification");
+            makeClarification(f.task);
             f.access.fetchedAt = "later";
             ObjectNode next = first.deepCopy().put("idempotencyKey", "next-round-123").put("previousTaskId", id);
             next.putArray("answers").addObject().put("questionId", "q1").put("value", "yes");
@@ -427,7 +574,7 @@ class SqlAgentServiceTest {
             String id = f.create(first).path("id").asString();
             ObjectNode next = continuation(first, id);
             assertStatus(409, () -> f.create(next));
-            f.task.put("status", "needs_clarification");
+            makeClarification(f.task);
             for (String name : List.of("requirements", "relations", "examples", "draft", "tables")) {
                 ObjectNode changed = next.deepCopy();
                 if (name.equals("examples")) ((ObjectNode)changed.path(name)).put("requestJson", "{\"id\":2}");
@@ -454,7 +601,7 @@ class SqlAgentServiceTest {
             String refining = f.create(refine).path("id").asString();
             JsonNode frozen = f.requests.getLast().path("context").path("previousProposal").deepCopy();
             assertEquals("rows", f.requests.getLast().path("context").path("confirmedResponseShape").asString());
-            f.task.put("status", "needs_clarification");
+            makeClarification(f.task);
             clock.millis += Duration.ofMinutes(10).toMillis();
             ObjectNode next = continuation(refine, refining);
             String finalId = f.create(next).path("id").asString();

@@ -199,8 +199,16 @@ describe('SQL Agent API & Controller Key Regression Tests', () => {
         jsonExample: '{"id":1}',
         responseShape: 'rows',
         responseTemplate: '',
-        responseEncoding: 'legacy'
+        responseEncoding: 'legacy',
+        responseScript: ''
       })
+
+      const formWithScript = {
+        ...form,
+        responseScript: 'return [data: rows]'
+      }
+      const subsetWithScript = extractDraftSubset(formWithScript, ep)
+      expect(subsetWithScript.responseScript).toBe('return [data: rows]')
 
       expect((subset as any).name).toBeUndefined()
       expect((subset as any).path).toBeUndefined()
@@ -1211,6 +1219,185 @@ describe('SQL Agent API & Controller Key Regression Tests', () => {
       expect(controller.applyError.value).toContain('冲突已阻止应用')
     })
 
+    it('blocks Groovy proposal apply if server validate patch is missing responseScript', async () => {
+      const currentForm = mockForm()
+      const currentEp = mockEndpoint()
+
+      const controller = createSqlAgentController({
+        getCurrentForm: () => currentForm,
+        getCurrentEndpoint: () => currentEp
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true)
+      controller.activeProposal.value = {
+        sql: 'SELECT 1',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: {
+          shape: 'rows',
+          fields: [],
+          envelope: {
+            json: JSON.stringify({
+              version: 'groovy-response.v1',
+              script: 'return [data: rows]'
+            })
+          }
+        },
+        outputFields: [],
+        usedTables: [],
+        changeSummary: []
+      }
+      controller.proposalTaskId.value = 'task-groovy-missing-script'
+      controller.proposalBaselineSnapshot.value = controller.captureInputsBaseline()
+
+      global.fetch = vi.fn().mockImplementation(async () => {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            canApply: true,
+            configPatch: {
+              sql: 'SELECT 1',
+              params: [],
+              jsonExample: '{}',
+              responseShape: 'rows',
+              responseTemplate: '',
+              responseEncoding: 'structured'
+            },
+            outputFields: []
+          })
+        } as unknown as Response
+      })
+
+      const applied = await controller.applyProposal()
+      expect(applied).toBe(false)
+      expect(controller.applyError.value).toBe('服务端未提供验证脚本或结构化编码配置，无法应用未验证的转换。')
+    })
+
+    it('blocks Groovy proposal apply if server validate patch responseEncoding is not structured', async () => {
+      const currentForm = mockForm()
+      const currentEp = mockEndpoint()
+
+      const controller = createSqlAgentController({
+        getCurrentForm: () => currentForm,
+        getCurrentEndpoint: () => currentEp
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true)
+      controller.activeProposal.value = {
+        sql: 'SELECT 1',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: {
+          shape: 'rows',
+          fields: [],
+          envelope: {
+            json: JSON.stringify({
+              version: 'groovy-response.v1',
+              script: 'return [data: rows]'
+            })
+          }
+        },
+        outputFields: [],
+        usedTables: [],
+        changeSummary: []
+      }
+      controller.proposalTaskId.value = 'task-groovy-legacy-enc'
+      controller.proposalBaselineSnapshot.value = controller.captureInputsBaseline()
+
+      global.fetch = vi.fn().mockImplementation(async () => {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            canApply: true,
+            configPatch: {
+              sql: 'SELECT 1',
+              params: [],
+              jsonExample: '{}',
+              responseShape: 'rows',
+              responseTemplate: '',
+              responseScript: 'return [data: rows]',
+              responseEncoding: 'legacy'
+            },
+            outputFields: []
+          })
+        } as unknown as Response
+      })
+
+      const applied = await controller.applyProposal()
+      expect(applied).toBe(false)
+      expect(controller.applyError.value).toBe('服务端未提供验证脚本或结构化编码配置，无法应用未验证的转换。')
+    })
+
+    it('successfully applies Groovy proposal when server validate patch provides responseScript and structured encoding', async () => {
+      const currentForm = mockForm()
+      const currentEp = mockEndpoint()
+      let appliedPatch: any = null
+
+      const controller = createSqlAgentController({
+        getCurrentForm: () => currentForm,
+        getCurrentEndpoint: () => currentEp,
+        onApplySuccess: (patch) => {
+          appliedPatch = patch
+        }
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true)
+      controller.activeProposal.value = {
+        sql: 'SELECT 1',
+        parameters: [],
+        requestExample: { json: '{}' },
+        responseContract: {
+          shape: 'rows',
+          fields: [],
+          envelope: {
+            json: JSON.stringify({
+              version: 'groovy-response.v1',
+              script: 'return [data: rows]'
+            })
+          }
+        },
+        outputFields: [],
+        usedTables: [],
+        changeSummary: []
+      }
+      controller.proposalTaskId.value = 'task-groovy-valid'
+      controller.proposalBaselineSnapshot.value = controller.captureInputsBaseline()
+
+      global.fetch = vi.fn().mockImplementation(async () => {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            canApply: true,
+            configPatch: {
+              sql: 'SELECT 1',
+              params: [],
+              jsonExample: '{}',
+              responseShape: 'rows',
+              responseTemplate: '',
+              responseScript: 'return [data: rows]',
+              responseEncoding: 'structured'
+            },
+            outputFields: []
+          })
+        } as unknown as Response
+      })
+
+      const applied = await controller.applyProposal()
+      expect(applied).toBe(true)
+      expect(appliedPatch).not.toBeNull()
+      expect(appliedPatch.responseScript).toBe('return [data: rows]')
+      expect(appliedPatch.responseEncoding).toBe('structured')
+    })
+
     it('atomic apply patches 5 fields, and any subsequent edit permanently invalidates single undo', () => {
       const form = mockForm({
         sql: 'ORIGINAL SQL',
@@ -2174,6 +2361,890 @@ describe('SQL Agent API & Controller Key Regression Tests', () => {
       expect(controller2.activeProposal.value).toBeNull()
       expect(controller2.currentTaskId.value).toBe('')
       expect(controller2.businessLogic.value).toBe('需求 B')
+    })
+  })
+
+  describe('Clarification history preservation and multi-round isolation', () => {
+    it('preserves user raw answer text with newlines on the clarification message matching previousTaskId while sending trimmed payload', async () => {
+      const form = mockForm()
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '查询订单'
+
+      // Step 1: Initial creation returns needs_clarification
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-c1',
+          status: 'needs_clarification',
+          result: {
+            status: 'needs_clarification',
+            questions: [{ id: 'q_range', text: '查询时间范围？' }]
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+      expect(controller.currentTaskId.value).toBe('task-c1')
+      const msg1 = controller.conversation.messages.value.find(
+        m => m.role === 'assistant' && (m as any).taskId === 'task-c1'
+      ) as any
+      expect(msg1).toBeDefined()
+      expect(msg1.answeredQuestions).toBeUndefined()
+
+      // User types answer with leading/trailing spaces and internal newline
+      controller.clarificationAnswers.value['q_range'] = '  最近30天\n包括今天  '
+
+      // Step 2: Continuation request returns ready proposal
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-c2',
+          status: 'ready',
+          result: {
+            status: 'proposed',
+            proposal: {
+              sql: 'SELECT * FROM orders WHERE created_at >= NOW() - INTERVAL 30 DAY',
+              parameters: [],
+              requestExample: { json: '{}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: [],
+              usedTables: [],
+              changeSummary: []
+            }
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, true)
+
+      // 1. Verify sent payload has trimmed answer
+      const answerCall = (fetch as any).mock.calls[0]
+      const answerPayload = JSON.parse(answerCall[1].body)
+      expect(answerPayload.previousTaskId).toBe('task-c1')
+      expect(answerPayload.answers).toEqual([{ questionId: 'q_range', value: '最近30天\n包括今天' }])
+
+      // 2. Verify previous clarification message retains raw user input with newlines and spaces
+      expect(msg1.answeredQuestions).toBeDefined()
+      expect(msg1.answeredQuestions['q_range']).toBe('  最近30天\n包括今天  ')
+      expect(controller.currentTaskId.value).toBe('task-c2')
+    })
+
+    it('isolates multiple clarification rounds with the exact same questionId without overwriting', async () => {
+      const form = mockForm()
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '查询订单多轮'
+
+      // Round 1 create -> needs_clarification (q_mode)
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-round-1',
+          status: 'needs_clarification',
+          result: {
+            status: 'needs_clarification',
+            questions: [{ id: 'q_mode', text: '按订单还是商品？' }]
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+      const msgRound1 = controller.conversation.messages.value.find(
+        m => m.role === 'assistant' && (m as any).taskId === 'task-round-1'
+      ) as any
+      expect(msgRound1).toBeDefined()
+
+      // User answers Round 1
+      controller.clarificationAnswers.value['q_mode'] = '按订单'
+
+      // Round 1 continuation -> server again needs_clarification (same q_mode!)
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-round-2',
+          status: 'needs_clarification',
+          result: {
+            status: 'needs_clarification',
+            questions: [{ id: 'q_mode', text: '按主单还是子单？' }]
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, true)
+
+      // msgRound1 must have round 1 answer
+      expect(msgRound1.answeredQuestions).toEqual({ q_mode: '按订单' })
+
+      const msgRound2 = controller.conversation.messages.value.find(
+        m => m.role === 'assistant' && (m as any).taskId === 'task-round-2'
+      ) as any
+      expect(msgRound2).toBeDefined()
+      expect(msgRound2.answeredQuestions).toBeUndefined()
+
+      // User answers Round 2 with different answer for same questionId
+      controller.clarificationAnswers.value['q_mode'] = '按主单'
+
+      // Round 2 continuation -> server returns ready
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-round-3',
+          status: 'ready',
+          result: {
+            status: 'proposed',
+            proposal: {
+              sql: 'SELECT * FROM parent_orders',
+              parameters: [],
+              requestExample: { json: '{}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: [],
+              usedTables: [],
+              changeSummary: []
+            }
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, true)
+
+      // Verify each round's message has its own answer without cross-contamination
+      expect(msgRound1.answeredQuestions).toEqual({ q_mode: '按订单' })
+      expect(msgRound2.answeredQuestions).toEqual({ q_mode: '按主单' })
+    })
+
+    it('preserves answers snapshot across indeterminate failure and subsequent retry', async () => {
+      const form = mockForm()
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '查询订单重试'
+
+      // Step 1: Initial create -> needs_clarification
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-retry-clarify',
+          status: 'needs_clarification',
+          result: {
+            status: 'needs_clarification',
+            questions: [{ id: 'q_fail_retry', text: '重试问题？' }]
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+      controller.clarificationAnswers.value['q_fail_retry'] = '重试回答内容\n第二行'
+
+      // Step 2: Continuation request fails with 503
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        headers: new Headers({ 'X-Request-Id': 'req-retry-503' }),
+        text: async () => JSON.stringify({ code: 'SQL_AGENT_UNAVAILABLE', message: '服务临时不可用' })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, true)
+
+      // Answers snapshot must be saved on task-retry-clarify message even though network failed
+      const msg = controller.conversation.messages.value.find(
+        m => m.role === 'assistant' && (m as any).taskId === 'task-retry-clarify'
+      ) as any
+      expect(msg.answeredQuestions).toEqual({ q_fail_retry: '重试回答内容\n第二行' })
+      expect(controller.pendingCreate.value).not.toBeNull()
+
+      // Regression: Even if global clarificationAnswers map is modified before retry, historical snapshot retains first original text
+      controller.clarificationAnswers.value['q_fail_retry'] = '重试前被外部修改的新答案'
+
+      // Step 3: User clicks retryPendingCreate -> server returns ready
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-retry-success',
+          status: 'ready',
+          result: {
+            status: 'proposed',
+            proposal: {
+              sql: 'SELECT 42',
+              parameters: [],
+              requestExample: { json: '{}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: [],
+              usedTables: [],
+              changeSummary: []
+            }
+          }
+        })
+      } as unknown as Response)
+
+      await controller.retryPendingCreate(mockStatus)
+
+      // Message still has user's original first answers (not overwritten by the modified map)
+      expect(msg.answeredQuestions).toEqual({ q_fail_retry: '重试回答内容\n第二行' })
+      expect(msg.answeredQuestions['q_fail_retry']).not.toBe('重试前被外部修改的新答案')
+      expect(controller.activeProposal.value?.sql).toBe('SELECT 42')
+    })
+
+    it('archives draft answers when user sends a new task instead of continuing clarification', async () => {
+      const form = mockForm()
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '初始任务'
+
+      // Initial task -> needs_clarification
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-abandoned',
+          status: 'needs_clarification',
+          result: {
+            status: 'needs_clarification',
+            questions: [{ id: 'q_draft', text: '草稿问题？' }]
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+
+      // User types draft answer but DOES NOT click submit clarification
+      controller.clarificationAnswers.value['q_draft'] = '用户填写的草稿答案'
+
+      // Instead, user types a new requirement in composer and triggers new generateTask (isContinue: false)
+      controller.conversation.composerText.value = '全新需求'
+      controller.businessLogic.value = '全新需求'
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-fresh',
+          status: 'ready',
+          result: {
+            status: 'proposed',
+            proposal: {
+              sql: 'SELECT * FROM new_table',
+              parameters: [],
+              requestExample: { json: '{}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: [],
+              usedTables: [],
+              changeSummary: []
+            }
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+
+      // The historical task-abandoned message preserves the typed draft answer
+      const abandonedMsg = controller.conversation.messages.value.find(
+        m => m.role === 'assistant' && (m as any).taskId === 'task-abandoned'
+      ) as any
+      expect(abandonedMsg.answeredQuestions).toEqual({ q_draft: '用户填写的草稿答案' })
+    })
+
+    it('does not fabricate answers for empty historical clarification when new task starts', async () => {
+      const form = mockForm()
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '初始任务2'
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-empty-hist',
+          status: 'needs_clarification',
+          result: {
+            status: 'needs_clarification',
+            questions: [{ id: 'q_empty_hist', text: '完全没回答的问题' }]
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+
+      // User did NOT fill any answer (clarificationAnswers is empty)
+      // User starts fresh new task
+      controller.businessLogic.value = '另一个需求'
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-fresh-2',
+          status: 'ready',
+          result: {
+            status: 'proposed',
+            proposal: {
+              sql: 'SELECT 1',
+              parameters: [],
+              requestExample: { json: '{}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: [],
+              usedTables: [],
+              changeSummary: []
+            }
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+
+      // The historical message does NOT have answeredQuestions fabricated
+      const msg = controller.conversation.messages.value.find(
+        m => m.role === 'assistant' && (m as any).taskId === 'task-empty-hist'
+      ) as any
+      expect(msg.answeredQuestions).toBeUndefined()
+    })
+
+    it('retains clarification history when closing/reopening in same scope, but clears on scope switch or newConversation', async () => {
+      const form = mockForm()
+      const ep = mockEndpoint()
+      const controller = createSqlAgentController({
+        getCurrentForm: () => form,
+        getCurrentEndpoint: () => ep
+      })
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+      controller.setOpen(true, form, ep)
+      controller.businessLogic.value = '测试保留'
+
+      // Clarification round
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-retain-c1',
+          status: 'needs_clarification',
+          result: {
+            status: 'needs_clarification',
+            questions: [{ id: 'q_keep', text: '是否保留？' }]
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, false)
+      controller.clarificationAnswers.value['q_keep'] = '必须保留\n换行内容'
+
+      // Continuation
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          id: 'task-retain-c2',
+          status: 'ready',
+          result: {
+            status: 'proposed',
+            proposal: {
+              sql: 'SELECT 100',
+              parameters: [],
+              requestExample: { json: '{}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: [],
+              usedTables: [],
+              changeSummary: []
+            }
+          }
+        })
+      } as unknown as Response)
+
+      await controller.generateTask(mockStatus, true)
+
+      const msg = controller.conversation.messages.value.find(
+        m => m.role === 'assistant' && (m as any).taskId === 'task-retain-c1'
+      ) as any
+      expect(msg.answeredQuestions).toEqual({ q_keep: '必须保留\n换行内容' })
+
+      // Close and reopen in same scope
+      controller.setOpen(false)
+      expect(controller.isOpen.value).toBe(false)
+      controller.setOpen(true)
+      expect(controller.isOpen.value).toBe(true)
+
+      // Verified: messages and answeredQuestions retained in memory
+      expect(controller.conversation.messages.value).toHaveLength(2)
+      expect(msg.answeredQuestions).toEqual({ q_keep: '必须保留\n换行内容' })
+
+      // New conversation clears in-memory history
+      controller.newConversation()
+      expect(controller.conversation.messages.value).toHaveLength(0)
+
+      // Scope switch clears in-memory history
+      controller.conversation.recordAssistantClarification('task-scope-old', [{ id: 'q_sc', text: 'Q' }])
+      controller.conversation.markClarificationAnswered('task-scope-old', { q_sc: 'A' })
+      expect(controller.conversation.messages.value).toHaveLength(1)
+
+      controller.switchScope({ appId: 'app-1', endpointId: 'ep-2', datasourceId: 'ds-1' })
+      expect(controller.conversation.messages.value).toHaveLength(0)
+    })
+
+    describe('Discussion and Explicit Generation (interactionMode & conversationTaskId)', () => {
+      it('discussTask sends interactionMode discuss and updates lastConfirmedTaskId without proposal on status discussed', async () => {
+        const form = mockForm()
+        const ep = mockEndpoint()
+        const controller = createSqlAgentController({
+          getCurrentForm: () => form,
+          getCurrentEndpoint: () => ep
+        })
+
+        controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+        controller.setOpen(true, form, ep)
+
+        let capturedPayload: any = null
+        global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+          if (init?.method === 'POST') {
+            capturedPayload = JSON.parse(init.body as string)
+            return {
+              ok: true,
+              status: 200,
+              headers: new Headers(),
+              text: async () => JSON.stringify({
+                id: 'task-disc-01',
+                status: 'discussed',
+                validation: { staticChecksPassed: false, runtimeVerified: false, scope: 'table' },
+                result: {
+                  status: 'discussed',
+                  message: '需要关联部门表 bfm_dept 才能按部门查询'
+                }
+              })
+            } as unknown as Response
+          }
+          return { ok: true, status: 200, text: async () => '{}' } as unknown as Response
+        })
+
+        await controller.discussTask('我想按部门统计员工人数', mockStatus)
+
+        expect(capturedPayload).toBeDefined()
+        expect(capturedPayload.interactionMode).toBe('discuss')
+        expect(capturedPayload.conversationTaskId).toBeUndefined()
+        expect(capturedPayload.requirements.businessLogic).toBe('我想按部门统计员工人数')
+
+        // Task status & conversation assistant message
+        expect(controller.activeTask.value?.status).toBe('discussed')
+        expect(controller.activeProposal.value).toBeNull()
+        expect(controller.conversation.lastConfirmedTaskId.value).toBe('task-disc-01')
+
+        const msgs = controller.conversation.messages.value
+        expect(msgs).toHaveLength(2) // user + assistant
+        expect(msgs[1].role).toBe('assistant')
+        expect((msgs[1] as any).content).toBe('需要关联部门表 bfm_dept 才能按部门查询')
+      })
+
+      it('next discussion or confirm-and-generate carries conversationTaskId from last confirmed task', async () => {
+        const form = mockForm()
+        const ep = mockEndpoint()
+        const controller = createSqlAgentController({
+          getCurrentForm: () => form,
+          getCurrentEndpoint: () => ep
+        })
+
+        controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+        controller.setOpen(true, form, ep)
+
+        // 1. First discuss round
+        global.fetch = vi.fn().mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            id: 'task-disc-01',
+            status: 'discussed',
+            result: { status: 'discussed', message: '已记录第一轮讨论' }
+          })
+        } as unknown as Response)
+
+        await controller.discussTask('讨论第一轮', mockStatus)
+        expect(controller.conversation.lastConfirmedTaskId.value).toBe('task-disc-01')
+
+        // 2. Second discuss round carries conversationTaskId
+        let capturedPayload2: any = null
+        global.fetch = vi.fn().mockImplementationOnce(async (url: string, init?: RequestInit) => {
+          capturedPayload2 = JSON.parse(init?.body as string)
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => JSON.stringify({
+              id: 'task-disc-02',
+              status: 'discussed',
+              result: { status: 'discussed', message: '已记录第二轮讨论' }
+            })
+          } as unknown as Response
+        })
+
+        await controller.discussTask('补充第二轮要求', mockStatus)
+        expect(capturedPayload2.interactionMode).toBe('discuss')
+        expect(capturedPayload2.conversationTaskId).toBe('task-disc-01')
+        expect(controller.conversation.lastConfirmedTaskId.value).toBe('task-disc-02')
+
+        // 3. Confirm and generate with empty composer uses default instruction and lastConfirmedTaskId
+        let capturedPayload3: any = null
+        global.fetch = vi.fn().mockImplementationOnce(async (url: string, init?: RequestInit) => {
+          capturedPayload3 = JSON.parse(init?.body as string)
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => JSON.stringify({
+              id: 'task-gen-03',
+              status: 'ready',
+              result: {
+                status: 'proposed',
+                proposal: {
+                  sql: 'SELECT * FROM bfm_dept',
+                  parameters: [{ name: 'deptId', valueType: 'integer', required: true, nullable: false }],
+                  requestExample: { json: '{"deptId": 1}' },
+                  responseContract: { shape: 'rows', fields: [], envelope: null },
+                  outputFields: [],
+                  usedTables: [],
+                  changeSummary: []
+                }
+              }
+            })
+          } as unknown as Response
+        })
+
+        controller.conversation.composerText.value = ''
+        await controller.confirmAndGenerateTask('', mockStatus)
+
+        expect(capturedPayload3.interactionMode).toBe('generate')
+        expect(capturedPayload3.conversationTaskId).toBe('task-disc-02')
+        expect(capturedPayload3.requirements.businessLogic).toBe('根据以上讨论生成 SQL 和返回配置')
+        expect(controller.activeProposal.value).not.toBeNull()
+        expect(controller.conversation.lastConfirmedTaskId.value).toBe('task-gen-03')
+      })
+
+      it('failed discussion retains previously confirmed task in chain', async () => {
+        const form = mockForm()
+        const ep = mockEndpoint()
+        const controller = createSqlAgentController({
+          getCurrentForm: () => form,
+          getCurrentEndpoint: () => ep
+        })
+
+        controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+        controller.setOpen(true, form, ep)
+
+        // Succeeded first round
+        global.fetch = vi.fn().mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            id: 'task-disc-success',
+            status: 'discussed',
+            result: { status: 'discussed', message: '成功' }
+          })
+        } as unknown as Response)
+
+        await controller.discussTask('第一轮成功', mockStatus)
+        expect(controller.conversation.lastConfirmedTaskId.value).toBe('task-disc-success')
+
+        // Failed second round
+        global.fetch = vi.fn().mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            id: 'task-disc-fail',
+            status: 'failed',
+            errorMessage: '模型服务异常'
+          })
+        } as unknown as Response)
+
+        await controller.discussTask('第二轮异常', mockStatus)
+        // Verified: lastConfirmedTaskId remains task-disc-success (does not break chain)
+        expect(controller.conversation.lastConfirmedTaskId.value).toBe('task-disc-success')
+      })
+
+      it('new discussion round makes previous proposal unapplicable and marks it expired', async () => {
+        const form = mockForm()
+        const ep = mockEndpoint()
+        const controller = createSqlAgentController({
+          getCurrentForm: () => form,
+          getCurrentEndpoint: () => ep
+        })
+
+        controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+        controller.setOpen(true, form, ep)
+
+        // Generate ready proposal
+        global.fetch = vi.fn().mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            id: 'task-prop-1',
+            status: 'ready',
+            result: {
+              status: 'proposed',
+              proposal: {
+                sql: 'SELECT 1',
+                parameters: [],
+                requestExample: { json: '{}' },
+                responseContract: { shape: 'rows', fields: [], envelope: null },
+                outputFields: [],
+                usedTables: [],
+                changeSummary: []
+              }
+            }
+          })
+        } as unknown as Response)
+
+        await controller.confirmAndGenerateTask('生成初始提案', mockStatus)
+        expect(controller.activeProposal.value).not.toBeNull()
+        expect(controller.isProposalExpired()).toBe(false)
+
+        // Now user starts a new discussion
+        global.fetch = vi.fn().mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            id: 'task-disc-after-gen',
+            status: 'discussed',
+            result: { status: 'discussed', message: '已收到修改建议' }
+          })
+        } as unknown as Response)
+
+        await controller.discussTask('我想添加过滤条件', mockStatus)
+
+        // Proposal is retained for read-only preview, but expired/unapplicable
+        expect(controller.activeProposal.value).not.toBeNull()
+        expect(controller.isProposalExpired()).toBe(true)
+      })
+
+      it('metadata/selectedTables change clears lineage and prevents referencing stale conversationTaskId', async () => {
+        const form = mockForm()
+        const ep = mockEndpoint()
+        const controller = createSqlAgentController({
+          getCurrentForm: () => form,
+          getCurrentEndpoint: () => ep
+        })
+
+        controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+        controller.setOpen(true, form, ep)
+
+        global.fetch = vi.fn().mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            id: 'task-disc-before-meta-change',
+            status: 'discussed',
+            result: { status: 'discussed', message: 'OK' }
+          })
+        } as unknown as Response)
+
+        await controller.discussTask('第一轮', mockStatus)
+        expect(controller.conversation.lastConfirmedTaskId.value).toBe('task-disc-before-meta-change')
+
+        // User changes selected tables
+        form.selectedTables = [{ schema: 'public', name: 'different_table' }]
+
+        let capturedPayload: any = null
+        global.fetch = vi.fn().mockImplementationOnce(async (url: string, init?: RequestInit) => {
+          capturedPayload = JSON.parse(init?.body as string)
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => JSON.stringify({
+              id: 'task-disc-new-table',
+              status: 'discussed',
+              result: { status: 'discussed', message: '已针对新表讨论' }
+            })
+          } as unknown as Response
+        })
+
+        await controller.discussTask('关于新表的讨论', mockStatus)
+        // Lineage must be cleared when tables or metadata changed
+        expect(capturedPayload.conversationTaskId).toBeUndefined()
+      })
+
+      it('modifying tables/draft during execution binds lineage snapshot to task launch, preventing stale reference next round', async () => {
+        const form = mockForm()
+        const ep = mockEndpoint()
+        const controller = createSqlAgentController({
+          getCurrentForm: () => form,
+          getCurrentEndpoint: () => ep
+        })
+
+        controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+        controller.setOpen(true, form, ep)
+
+        global.fetch = vi.fn().mockImplementationOnce(async () => {
+          // User changes tables while request is in flight
+          form.selectedTables = [{ schema: 'public', name: 'modified_mid_flight' }]
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => JSON.stringify({
+              id: 'task-disc-launch-snap',
+              status: 'discussed',
+              result: { status: 'discussed', message: '已讨论' }
+            })
+          } as unknown as Response
+        })
+
+        await controller.discussTask('第一轮', mockStatus)
+        expect(controller.canUseConversationLineage()).toBe(false)
+
+        let capturedPayloadNext: any = null
+        global.fetch = vi.fn().mockImplementationOnce(async (_url, init) => {
+          capturedPayloadNext = JSON.parse(init?.body as string)
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => JSON.stringify({
+              id: 'task-disc-next',
+              status: 'discussed',
+              result: { status: 'discussed', message: '第二轮' }
+            })
+          } as unknown as Response
+        })
+
+        await controller.discussTask('第二轮', mockStatus)
+        expect(capturedPayloadNext.conversationTaskId).toBeUndefined()
+      })
+
+      it('discussTask and confirmAndGenerateTask successfully send explicit textArg with empty initial baseline', async () => {
+        const form = mockForm()
+        const ep = mockEndpoint()
+        const controller = createSqlAgentController({
+          getCurrentForm: () => form,
+          getCurrentEndpoint: () => ep
+        })
+
+        controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+        controller.setOpen(true, form, ep)
+        expect(controller.businessLogic.value).toBe('')
+        expect(controller.conversation.composerText.value).toBe('')
+
+        let capturedPayload: any = null
+        global.fetch = vi.fn().mockImplementationOnce(async (_url, init) => {
+          capturedPayload = JSON.parse(init?.body as string)
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => JSON.stringify({
+              id: 'task-explicit-text',
+              status: 'discussed',
+              result: { status: 'discussed', message: '明确参数讨论成功' }
+            })
+          } as unknown as Response
+        })
+
+        await controller.discussTask('显式需求参数', mockStatus)
+        expect(capturedPayload).not.toBeNull()
+        expect(capturedPayload.requirements.businessLogic).toBe('显式需求参数')
+        expect(capturedPayload.interactionMode).toBe('discuss')
+      })
+
+      it('consecutive 503 error on discussTask reuses identical payload and idempotencyKey on retry', async () => {
+        const form = mockForm()
+        const ep = mockEndpoint()
+        const controller = createSqlAgentController({
+          getCurrentForm: () => form,
+          getCurrentEndpoint: () => ep
+        })
+
+        controller.switchScope({ appId: 'app-1', endpointId: 'ep-1', datasourceId: 'ds-1' })
+        controller.setOpen(true, form, ep)
+
+        let firstKey = ''
+        global.fetch = vi.fn().mockImplementationOnce(async (_url, init) => {
+          const body = JSON.parse(init?.body as string)
+          firstKey = body.idempotencyKey
+          return {
+            ok: false,
+            status: 503,
+            headers: new Headers(),
+            text: async () => JSON.stringify({ code: 'SQL_AGENT_UNAVAILABLE', message: 'Service Unavailable' })
+          } as unknown as Response
+        })
+
+        await controller.discussTask('讨论业务需求', mockStatus)
+        expect(controller.pendingCreate.value).not.toBeNull()
+        expect(controller.pendingCreate.value?.payload.idempotencyKey).toBe(firstKey)
+
+        // Repeat the same action (clicking discussTask again with same content)
+        let secondKey = ''
+        let secondMode = ''
+        global.fetch = vi.fn().mockImplementationOnce(async (_url, init) => {
+          const body = JSON.parse(init?.body as string)
+          secondKey = body.idempotencyKey
+          secondMode = body.interactionMode
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => JSON.stringify({
+              id: 'task-disc-retry-ok',
+              status: 'discussed',
+              result: { status: 'discussed', message: '重试成功' }
+            })
+          } as unknown as Response
+        })
+
+        await controller.discussTask('讨论业务需求', mockStatus)
+        expect(secondKey).toBe(firstKey)
+        expect(secondMode).toBe('discuss')
+        expect(controller.pendingCreate.value).toBeNull()
+      })
     })
   })
 })

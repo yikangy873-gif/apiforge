@@ -1,4 +1,20 @@
+> 2026-10-16 扩展：脚本模式新增受限 Groovy 响应转换，见 [完整合同](../../docs/设计/2026-10-16-Groovy响应转换合同.md)。该扩展取代下文一期中“不支持响应外壳/仅五字段”的限制；其余身份、只读 SQL、显式应用边界不变。
+
 # SQL 工作台本机适配器（第一阶段）
+
+## 讨论、确认生成、手动应用（2026-10-16）
+
+创建 body 兼容增加 `interactionMode?: "discuss"|"generate"`（省略仍按旧客户端生成）和 `conversationTaskId?: string`。conversationTaskId/refineTaskId/previousTaskId 三者互斥。浏览器不能提供 conversationHistory 或自报 assistant 历史。默认发送 discuss；点击「确认并生成」才提交 generate；应用仍单独点击并调用 validate。
+
+discuss 的终态为 `discussed`，`result={status:"discussed",message:string}`；没有提案，staticChecksPassed=false/runtimeVerified=false，前端停止轮询并作为普通助手文本展示，不能显示生成校验通过或调用应用。
+
+conversationTaskId 引用本接口/草稿的 discussed、ready 或 needs_clarification 任务，且草稿、选表、保存版本、数据源版本、实际结构必须与父任务一致；父任务取消、过期或活动中均拒绝。适配器从自身冻结输入和受控任务结果构造有界 conversationHistory；继续 ready 提案时同时保留 previousProposal。上限 40 条/32 KiB、单条 16 KiB，超限明确要求整理需求后新建对话，不截断、不编造用户确认。新需求和最新 JSON 示例优先；更换 responseJson 不继承旧 confirmedResponseShape。
+
+生成澄清续轮只带 previousTaskId/answers，保留原 interactionMode/draft/tables/requirements/relations/examples，不再带 conversationTaskId；历史和旧提案从该任务冻结上下文恢复。适配器另在当前 Prepared 快照累计保存服务端配对的问题原文及用户原回答，不进入冻结 contextDigest；转为普通讨论时完整带入，不能只保留最后一轮回答。幂等未知结果重试复用同模式、同历史、同请求，应用刷新也不重新读取祖先，避免祖先过期后改变有效任务。
+
+confirmedResponseShape 只能从 envelope=null 的已验证平面列表提案继承。Groovy 的 shape=array 仅指 SQL 输入行，不能推导为用户同意将最终对象改为列表。
+
+前端新讨论或输入变更使旧提案不可应用，完成新生成后才解锁；旧产物可保留只读预览。讨论、生成与应用不执行、保存或发布 SQL，不改动流程模式。
 
 用户已选择本机单用户开发，部署前接统一登录。`LINGYE_SQL_AGENT_MODE=local-single-user` 显式启用，默认关闭。
 
@@ -58,3 +74,17 @@ validate 必须重新核对当前保存版本/数据源revision/结构和本地d
 模型context补充调用方约束：`requestMethod` 为 GET/POST，`requestParameterTypes` 为四种可无损映射标量类型，`requestPathStyle` 为 GET 的flat或POST的dotted。GET参数必须直接对应同名顶层字段；不将data.id默默改成id。公共服务在生成提示与静态校验中遵循这些约束，工作台最终仍通过实际ParamBinder确认。
 
 两层及公共服务持久化/模型输出均使用精确十进制JSON解析；contextDigest使用按键排序的规范JSON，避免默认值因Double舍入或指数格式变化而导致摘要不一致。
+
+## 最新请求类型与校验失败说明（2026-10-16）
+
+每轮 SQL 模型调用（包括澄清续轮、有限修复）会重复附加 `requestExampleContract`：从本轮冻结的 requestJson 派生的路径/传输类型清单，不含示例值。它优先于 currentParameters/currentSql 等历史参考，不覆盖或重写原上下文。生成参数、请求示例和 SQL 参数转换应同步适应最新输入；整数为 integer、带引号的数字为 string，null 仅确定 nullable。最新需求与示例明确冲突时追问，未提供示例时依据当前需求及真实结构生成。静态校验继续阻止类型漂移。
+
+工作台对 VALIDATION_FAILED 的请求类型/路径和响应字段/形状错误返回固定、可操作的中文原因，其他失败继续使用本地通用文案；不直接透传上游诊断消息、模型内容或私有上下文。
+
+## 澄清回答的前端历史展示（2026-10-16）
+
+澄清续轮开始前，前端按 previousTaskId/questionId 将本轮用户答案快照归档到原澄清消息；历史卡片只读展示原输入，不再显示“已回答或已过期”。另发新任务时也保留已填写的旧轮答案，没有输入的项不编造回复。归档不改变发送给后端的原有 trim、冻结上下文或幂等键语义。关闭重开同一接口弹窗保留内存记录；新对话、作用域切换仍清除，未引入浏览器或后端永久聊天存储。修复之前未被记录的历史答案不能据此补造。
+
+## 返回脚本的生成阶段语法校验（2026-10-16）
+
+公共 SQL 提案校验在检查 groovy-response.v1 描述符后，对 script 以 Groovy 5.0.8 构建语法 AST；缺失/错配括号、未闭合字符串等返回 GROOVY_SYNTAX，原有有限修复循环最多三次模型调用保持不变。注解、依赖加载、反斜杠转义按既有受限合同拒绝；不执行 AST 变换、字节码编译或生成脚本。ready 表示 SQL 与脚本语法已通过静态校验，应用端仍验证完整受限子集和列映射，runtimeVerified 仍为 false。连续语法修复失败不提供 ready 提案，工作台显示固定脚本语法提示，不透传上游消息。

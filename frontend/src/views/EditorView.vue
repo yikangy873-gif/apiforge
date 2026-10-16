@@ -26,7 +26,7 @@ import UiSelect, { type SelectOption } from '../components/UiSelect.vue'
 import { paramNameError, validatePayload, paramTypeLabel, paramContractErrors, queryPayloadErrors } from '../json/params'
 import { readPathValue } from '../json/requestPath'
 import { scriptParams } from '../sql/analyze'
-import { statementStartLine } from '../editorText'
+import { statementStartLine, formatSql, formatGroovy } from '../editorText'
 import { endpointStamp, executionStamp } from '../stamp'
 import { publishedSnapshot, editorPrimaryAction, PublishCoordinator, configOf } from '../publishedState'
 import { contractPayload, publishedRequestPath, requestCurl, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from '../publishedContract'
@@ -186,6 +186,8 @@ const sqlUndoSnapshot = ref<{
   jsonExample: string
   responseShape: ResponseShape
   responseTemplate: string
+  responseEncoding: 'legacy' | 'structured'
+  responseScript: string
   postApplyStamp: string
 } | null>(null)
 
@@ -481,19 +483,52 @@ function handleApplySqlAgent(patch: SqlAgentValidateResult['configPatch']) {
     jsonExample: form.value.jsonExample || '',
     responseShape: form.value.responseShape || 'rows',
     responseTemplate: form.value.responseTemplate || '',
+    responseEncoding: form.value.responseEncoding || 'legacy',
+    responseScript: form.value.responseScript || '',
   }
 
-  form.value.sql = patch.sql
+  let appliedSql = patch.sql
+  try {
+    const formattedSqlResult = formatSql(patch.sql)
+    if (formattedSqlResult.formatted) {
+      appliedSql = formattedSqlResult.formatted
+    }
+  } catch {
+    // 格式化失败回退原文，不能阻断应用
+  }
+
+  form.value.sql = appliedSql
   form.value.params = patch.params.map(p => ({ ...p }))
   form.value.jsonExample = patch.jsonExample || ''
   form.value.responseShape = patch.responseShape || 'rows'
-  form.value.responseTemplate = patch.responseTemplate || ''
+  if (patch.responseScript && patch.responseScript.trim().length > 0) {
+    let appliedScript = patch.responseScript
+    try {
+      const formattedScriptResult = formatGroovy(patch.responseScript)
+      if (formattedScriptResult.formatted) {
+        appliedScript = formattedScriptResult.formatted
+      }
+    } catch {
+      // 格式化失败回退原文，不能阻断应用
+    }
+    form.value.responseScript = appliedScript
+    form.value.responseEncoding = patch.responseEncoding || 'structured'
+    form.value.responseTemplate = ''
+  } else {
+    // 旧平面提案缺 responseScript 则清空原 script 避免旧转换与新 SQL 不匹配，encoding 沿用
+    form.value.responseScript = ''
+    form.value.responseTemplate = patch.responseTemplate || ''
+    if (patch.responseEncoding) {
+      form.value.responseEncoding = patch.responseEncoding
+    }
+  }
 
   const postApplyStamp = endpointStamp(form.value)
   sqlUndoSnapshot.value = {
     ...preApply,
     postApplyStamp
   }
+  panelGeneration.value++
 
   notice.value = '已应用 SQL Agent 提案（未保存）。若无进一步编辑可点击「撤销 Agent」。'
 
@@ -518,6 +553,10 @@ function undoSqlAgent() {
   form.value.jsonExample = snapshot.jsonExample
   form.value.responseShape = snapshot.responseShape
   form.value.responseTemplate = snapshot.responseTemplate
+  form.value.responseEncoding = snapshot.responseEncoding
+  form.value.responseScript = snapshot.responseScript
+
+  panelGeneration.value++
 
   notice.value = '已撤销 SQL Agent 提案应用'
   nextTick(() => {
@@ -614,7 +653,7 @@ function runPrimaryAction() {
 function showPublishedDocs() { docMode.value = 'published'; section.value = 'docs' }
 
 function blank(): EndpointInput {
-  return { mode:'script', name: '', path: '', pathMode: 'prefixed', successHttpStatus: 200, method: 'POST', datasourceId: null, jsonExample: '', params: [], sql: '', timeoutSec: 5, maxReturnRows: 1000, maxAffectedRows: 1, responseEncoding: 'legacy', responseShape: 'rows', responseTemplate: '', ...DEFAULT_RESULT_CODES }
+  return { mode:'script', name: '', path: '', pathMode: 'prefixed', successHttpStatus: 200, method: 'POST', datasourceId: null, jsonExample: '', params: [], sql: '', timeoutSec: 5, maxReturnRows: 1000, maxAffectedRows: 1, responseEncoding: 'structured', responseShape: 'array', responseTemplate: '', responseScript: '', ...DEFAULT_RESULT_CODES }
 }
 
 function snapshot(): EndpointInput { return JSON.parse(JSON.stringify(form.value)) }
@@ -1463,11 +1502,6 @@ onBeforeUnmount(() => {
             <button v-if="form.mode !== 'workflow'" type="button" class="btn line btn-xs btn-convert" @click="enableWorkflow">
               转换为流程草稿
             </button>
-            <span class="sub-sep"></span>
-            <RouterLink v-if="app" :to="`/apps/${app.id}/sql-assets`" class="sub-link">
-              <Database :size="12" />
-              <span>管理 SQL 库</span>
-            </RouterLink>
           </div>
 
           <div class="sub-right">
@@ -1645,11 +1679,11 @@ onBeforeUnmount(() => {
                   :class="{ active: rightCardTab === 'response' }"
                   @click="rightCardTab = 'response'"
                 >
-                  <Code2 :size="12" /> 响应外壳
+                  <Code2 :size="12" /> 返回脚本
                   <span
-                    v-if="form.responseTemplate || form.responseEncoding === 'structured'"
+                    v-if="form.responseScript && form.responseScript.trim()"
                     class="dot-indicator"
-                    title="已配置自定义响应外壳"
+                    title="已配置 Groovy 转换脚本"
                   ></span>
                 </button>
                 <button
@@ -1691,13 +1725,11 @@ onBeforeUnmount(() => {
               />
               <ResponseConfigPanel
                 v-show="rightCardTab === 'response'"
+                :key="`resp_${panelGeneration}_${endpoint?.id || 'new'}`"
                 v-model:response-encoding="form.responseEncoding"
                 v-model:response-shape="form.responseShape"
-                v-model:success-code="form.successCode"
-                v-model:success-message="form.successMessage"
-                v-model:failure-code="form.failureCode"
-                v-model:failure-message="form.failureMessage"
                 v-model:response-template="form.responseTemplate"
+                v-model:response-script="form.responseScript"
               />
             </div>
           </section>
@@ -1836,7 +1868,7 @@ onBeforeUnmount(() => {
             <FileText :size="16" class="title-ico blue" />
             <div>
               <h2>接口文档与契约规范</h2>
-              <span class="card-desc">自动根据接口 SQL、参数及响应外壳生成的标准化接口说明文档</span>
+              <span class="card-desc">自动根据接口 SQL、参数及返回配置生成的标准化接口说明文档</span>
             </div>
           </div>
           <div class="doc-switch-group">
@@ -2845,27 +2877,6 @@ onBeforeUnmount(() => {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 4px;
-}
-
-.sub-sep {
-  width: 1px;
-  height: 12px;
-  background: #e2e8f0;
-}
-
-.sub-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: #0052d9;
-  text-decoration: none;
-  transition: color 0.15s;
-}
-
-.sub-link:hover {
-  color: #0045b8;
-  text-decoration: underline;
 }
 
 .sub-right {

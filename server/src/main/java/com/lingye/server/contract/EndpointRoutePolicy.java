@@ -13,7 +13,7 @@ public final class EndpointRoutePolicy {
     private static final String[] RESERVED_TREES = {
             "/api/apps", "/api/datasources", "/api/sql", "/api/admin", "/error", "/actuator",
             "/apps", "/datasources", "/assets", "/src", "/node_modules", "/@vite", "/@id", "/@fs",
-            "/@react-refresh", "/__vite", "/__open-in-editor", "/index.html", "/favicon.ico", "/call-logs"
+            "/@react-refresh", "/__vite", "/__open-in-editor", "/index.html", "/favicon.ico", "/call-logs", "/sql-specification", "/model-services", "/models", "/admin"
     };
 
     private EndpointRoutePolicy() {}

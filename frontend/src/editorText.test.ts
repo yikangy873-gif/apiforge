@@ -82,7 +82,7 @@ it('nested block comments do not create navigation targets or change protected t
   expect(tidySqlWhitespace(sql)).toBe(sql)
 })
 
-import { formatJson, minifyJson, compactJson, formatSql } from './editorText'
+import { formatJson, minifyJson, compactJson, formatSql, formatGroovy } from './editorText'
 
 describe('formatJson and formatSql', () => {
   it('formats unformatted JSON with 2 space indentation', () => {
@@ -119,5 +119,140 @@ describe('formatJson and formatSql', () => {
     expect(result.formatted).toContain('FROM')
     expect(result.formatted).toContain('WHERE')
     expect(result.formatted).toContain(':staffId')
+  })
+
+  it('preserves binds inside strings, quoted identifiers, dollar quotes, comments and escaped quotes during formatSql', () => {
+    const raw = `SELECT
+  'status=:active' AS label,
+  'user''s=:active' AS escaped_quote,
+  "col=:active",
+  $$raw=:active$$ AS dollar_raw,
+  $tag$raw<=:active$tag$ AS tagged_raw,
+  id::bigint
+FROM users
+WHERE id=:id AND score<=:score
+-- line comment =:active
+/* block comment <=:active */
+;`
+    const result = formatSql(raw)
+    expect(result.error).toBeUndefined()
+    expect(result.formatted).toContain("'status=:active'")
+    expect(result.formatted).toContain("'user''s=:active'")
+    expect(result.formatted).toContain('"col=:active"')
+    expect(result.formatted).toContain('$$raw=:active$$')
+    expect(result.formatted).toContain('$tag$raw<=:active$tag$')
+    expect(result.formatted).toContain('::bigint')
+    expect(result.formatted).toContain('-- line comment =:active')
+    expect(result.formatted).toContain('/* block comment <=:active */')
+    expect(result.formatted).toMatch(/id\s+=\s+:id/)
+    expect(result.formatted).toMatch(/score\s+<=\s+:score/)
+  })
+})
+
+describe('formatGroovy conservative formatting', () => {
+  it('formats single-line return map into multi-line indented fields', () => {
+    const raw = "return [code:200,success:true,data:rows,msg:'操作成功']"
+    const result = formatGroovy(raw)
+    expect(result.error).toBeUndefined()
+    expect(result.changed).toBe(true)
+    expect(result.formatted).toBe(
+      "return [\n  code: 200,\n  success: true,\n  data: rows,\n  msg: '操作成功'\n]"
+    )
+  })
+
+  it('splits statements at semicolons into separate lines and formats return map', () => {
+    const raw = "def row=rows.isEmpty()?null:rows[0];return [code:200,success:true,data:row,message:'成功']"
+    const result = formatGroovy(raw)
+    expect(result.error).toBeUndefined()
+    expect(result.changed).toBe(true)
+    expect(result.formatted).toContain("def row = rows.isEmpty() ? null : rows[0];\nreturn [")
+    expect(result.formatted).toContain("  code: 200,")
+    expect(result.formatted).toContain("  data: row,")
+    expect(result.formatted).toContain("  message: '成功'")
+  })
+
+  it('preserves string punctuation intact (commas, semicolons, brackets inside strings)', () => {
+    const raw = "return [msg:'操作成功;请稍候,状态:[ok]{done}',code:200]"
+    const result = formatGroovy(raw)
+    expect(result.error).toBeUndefined()
+    expect(result.formatted).toContain("msg: '操作成功;请稍候,状态:[ok]{done}'")
+    expect(result.formatted).toContain("code: 200")
+  })
+
+  it('preserves trailing comma without dropping token', () => {
+    const raw = "return [code:200,data:rows,]"
+    const result = formatGroovy(raw)
+    expect(result.error).toBeUndefined()
+    expect(result.formatted).toBe("return [\n  code: 200,\n  data: rows,\n]")
+  })
+
+  it('preserves original newlines and multiple statements inside closure without merging', () => {
+    const raw = `def orders = rows.collect {
+  def a = it.user_id
+  [userId: a]
+}
+return [data: orders]`
+    const result = formatGroovy(raw)
+    expect(result.error).toBeUndefined()
+    expect(result.formatted).toContain("  def a = it.user_id\n  [userId: a]")
+    expect(result.formatted).toContain("return [\n  data: orders\n]")
+  })
+
+  it('formats nested maps while preserving indexing and decimals', () => {
+    const raw = "def rate = 0.95; def first = rows[0]?.name; return [rate:rate,data:[first:first,list:rows]]"
+    const result = formatGroovy(raw)
+    expect(result.error).toBeUndefined()
+    expect(result.formatted).toContain("def rate = 0.95;")
+    expect(result.formatted).toContain("rows[0]?.name;")
+    expect(result.formatted).toContain("  rate: rate,")
+    expect(result.formatted).toContain("  data: [\n    first: first,\n    list: rows\n  ]")
+  })
+
+  it('is idempotent on already formatted code', () => {
+    const raw = "return [\n  code: 200,\n  success: true,\n  data: rows,\n  msg: '操作成功'\n]"
+    const result1 = formatGroovy(raw)
+    expect(result1.formatted).toBe(raw)
+    expect(result1.changed).toBe(false)
+
+    const unformatted = "return [code:200,data:rows]"
+    const pass1 = formatGroovy(unformatted).formatted
+    const pass2 = formatGroovy(pass1)
+    expect(pass2.formatted).toBe(pass1)
+    expect(pass2.changed).toBe(false)
+  })
+
+  it('falls back to raw text on unclosed strings or unmatched brackets without throwing', () => {
+    const unclosedStr = "return [msg: 'unclosed string"
+    const res1 = formatGroovy(unclosedStr)
+    expect(res1.error).toBeDefined()
+    expect(res1.changed).toBe(false)
+    expect(res1.formatted).toBe(unclosedStr)
+
+    const unclosedBracket = "return [code: 200"
+    const res2 = formatGroovy(unclosedBracket)
+    expect(res2.error).toBeDefined()
+    expect(res2.changed).toBe(false)
+    expect(res2.formatted).toBe(unclosedBracket)
+  })
+
+  it('safely falls back to raw text on comments or bare slashes/dollars without corrupting', () => {
+    const withComment = "return [a: 1 // keep\n, b: 2]"
+    const res1 = formatGroovy(withComment)
+    expect(res1.error).toContain('包含注释或特殊斜杠/美元语法')
+    expect(res1.changed).toBe(false)
+    expect(res1.formatted).toBe(withComment)
+
+    const withSlashy = "return [a: /x,y/, b:2]"
+    const res2 = formatGroovy(withSlashy)
+    expect(res2.error).toContain('包含注释或特殊斜杠/美元语法')
+    expect(res2.changed).toBe(false)
+    expect(res2.formatted).toBe(withSlashy)
+  })
+
+  it('preserves newline between def and variable name without merging', () => {
+    const raw = "def\nx=1; return [x:x]"
+    const res = formatGroovy(raw)
+    expect(res.error).toBeUndefined()
+    expect(res.formatted).toContain("def\nx=1;")
   })
 })

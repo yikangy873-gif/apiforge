@@ -105,9 +105,14 @@ class SqlAgentExamplesTest {
         }
     }
 
-    @Test void rejectsNestedResponseValuesEmptyArraysAndNonObjectRows() {
-        for (String raw : List.of("[]", "null", "1", "false", "\"text\"", "[1]", "[null]", "[[]]", "[{},1]", "{\"data\":{}}", "{\"data\":[]}", "[{\"data\":{\"id\":1}}]"))
+    @Test void rejectsEmptyRootArraysAndNonObjectRows() {
+        for (String raw : List.of("[]", "null", "1", "false", "\"text\"", "[1]", "[null]", "[[]]", "[{},1]"))
             assertBad(object().put("responseJson", raw));
+    }
+
+    @Test void acceptsNestedResponseAndRetainsLargeIntegerText() {
+        for(String raw:List.of("{\"data\":{}}", "{\"data\":[]}", "{\"data\":{\"orders\":[{\"id\":371000000000010042196257,\"taches\":[{\"name\":\"受理\"}]}]}}"))
+            assertEquals(raw,SqlAgentExamples.validate(object().put("responseJson",raw)).path("responseJson").asString());
     }
 
     @Test void rejectsResponseRowsWithDifferentFieldSetsOrScalarKinds() {

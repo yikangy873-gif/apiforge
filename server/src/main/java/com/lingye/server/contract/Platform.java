@@ -1040,7 +1040,7 @@ public final class Platform implements AutoCloseable {
                 snap.contentType == null || snap.contentType.isBlank() ? "application/json" : snap.contentType,
                 snap.datasourceId, datasourceName.isEmpty() ? null : datasourceName, snap.jsonExample == null ? "" : snap.jsonExample,
                 snap.params == null ? List.of() : List.copyOf(snap.params),
-                snap.responseEncoding, snap.responseShape, snap.responseTemplate == null ? "" : snap.responseTemplate,
+                snap.responseEncoding, snap.responseShape, snap.responseTemplate == null ? "" : snap.responseTemplate, snap.responseScript,
                 snap.successCode, snap.successMessage, snap.failureCode, snap.failureMessage,
                 storedStamp(snap.extensions, "createdAt"), storedStamp(snap.extensions, "publishedAt"),
                 snap.sql == null ? "" : snap.sql, snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows, plan, planProblem, source, sourceProblem);
@@ -1073,6 +1073,7 @@ public final class Platform implements AutoCloseable {
         row.put("responseEncoding", trial.responseEncoding);
         row.put("responseShape", trial.responseShape);
         row.put("responseTemplate", trial.responseTemplate);
+        row.put("responseScript", trial.responseScript);
         row.put("successCode", trial.successCode);
         row.put("successMessage", trial.successMessage);
         row.put("failureCode", trial.failureCode);
@@ -1262,10 +1263,11 @@ public final class Platform implements AutoCloseable {
                 ParameterPolicy.validate(snap.sql, snap.method, snap.params);
                 try (SqlSession session = openSession(source, snap.timeoutSec, deadline)) {
                     session.setResponseEncoding(snap.responseEncoding);
-                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> renderer.render(responseConfig(snap), ResultSelector.select(r).rows()), deadline);
+                    Object[] rendered = new Object[1];
+                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> rendered[0] = renderer.render(responseConfig(snap), ResultSelector.select(r).rows()), deadline);
                     if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw openFault(report);
                     List<Map<String, Object>> rows = ResultSelector.select(report).rows();
-                    Object presented = renderer.render(responseConfig(snap), rows);
+                    Object presented = rendered[0];
                     recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null, requestId);
                     note("endpoint.invoke", hit.endpoint.name, "ok");
                     return new InvocationResponse(snap.successHttpStatus, presented);
@@ -1511,12 +1513,12 @@ public final class Platform implements AutoCloseable {
 
     private static ResponseRenderer.Config responseConfig(Endpoint endpoint) {
         return new ResponseRenderer.Config(endpoint.responseShape, endpoint.responseTemplate, endpoint.successCode,
-                endpoint.successMessage, endpoint.failureCode, endpoint.failureMessage, endpoint.responseEncoding);
+                endpoint.successMessage, endpoint.failureCode, endpoint.failureMessage, endpoint.responseEncoding, endpoint.responseScript);
     }
 
     private static ResponseRenderer.Config responseConfig(PublishedSnapshot snap) {
         return new ResponseRenderer.Config(snap.responseShape, snap.responseTemplate, snap.successCode,
-                snap.successMessage, snap.failureCode, snap.failureMessage, snap.responseEncoding);
+                snap.successMessage, snap.failureCode, snap.failureMessage, snap.responseEncoding, snap.responseScript);
     }
 
     private ResponseRenderer.Config responseConfig(JsonNode body, Endpoint endpoint) {
@@ -1524,7 +1526,7 @@ public final class Platform implements AutoCloseable {
                 resultText(body, "successCode", endpoint.successCode, "0000", 40, "成功码"),
                 resultText(body, "successMessage", endpoint.successMessage, "成功", 80, "成功说明"),
                 resultText(body, "failureCode", endpoint.failureCode, "9999", 40, "失败码"),
-                resultText(body, "failureMessage", endpoint.failureMessage, "失败", 80, "失败说明"), responseEncoding(body, endpoint));
+                resultText(body, "failureMessage", endpoint.failureMessage, "失败", 80, "失败说明"), responseEncoding(body, endpoint), responseScript(body, endpoint));
     }
 
     private static void clearPublished(Endpoint endpoint) {
@@ -1601,6 +1603,7 @@ public final class Platform implements AutoCloseable {
         endpoint.timeoutSec = snap.timeoutSec;
         endpoint.maxReturnRows = snap.maxReturnRows;
         endpoint.maxAffectedRows = snap.maxAffectedRows;
+        endpoint.responseScript = snap.responseScript;
         endpoint.responseEncoding = snap.responseEncoding;
         endpoint.responseShape = snap.responseShape;
         endpoint.responseTemplate = snap.responseTemplate == null ? "" : snap.responseTemplate;
@@ -1762,6 +1765,7 @@ public final class Platform implements AutoCloseable {
                 endpoint.jsonExample == null ? "" : endpoint.jsonExample,
                 endpoint.responseEncoding
         );
+        snapshot.responseScript=endpoint.responseScript;
         snapshot.mode=endpoint.mode; snapshot.workflow=endpoint.workflow; snapshot.responseMapping=endpoint.responseMapping; snapshot.frozenWorkflow=endpoint.frozenWorkflow;
         snapshot.pathMode = endpoint.pathMode == null || endpoint.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : endpoint.pathMode;
         snapshot.successHttpStatus = endpoint.successHttpStatus == 0 ? 200 : endpoint.successHttpStatus;
@@ -1800,13 +1804,14 @@ public final class Platform implements AutoCloseable {
             Map<String, Object> values = ParamBinder.bind(params, payload);
             try (SqlSession session = trackRollback(openSession(source, timeout, deadline), rollbackProbe)) {
                 session.setResponseEncoding(response.responseEncoding());
-                ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> renderer.render(response,ResultSelector.select(r).rows()), deadline);
+                Object[] rendered = new Object[1];
+                ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> rendered[0] = renderer.render(response,ResultSelector.select(r).rows()), deadline);
                 Map<String, Object> result = toTestResponse(prepared, report);
                 Object previewBody;
                 int status;
                 if (report.ok()) {
                     status = successStatus;
-                    previewBody = renderer.render(response, ResultSelector.select(report).rows());
+                    previewBody = rendered[0];
                 } else {
                     RuleException error = openFault(report);
                     status = error.status;
@@ -2003,6 +2008,7 @@ public final class Platform implements AutoCloseable {
         }
         endpoint.pathMode = pathMode;
         endpoint.successHttpStatus = successHttpStatus;
+        endpoint.responseScript = responseScript(body, current);
         endpoint.responseEncoding = responseEncoding(body, current);
         endpoint.responseShape = responseShape(body, current);
         endpoint.responseTemplate = responseTemplate(body, current);
@@ -2072,6 +2078,16 @@ public final class Platform implements AutoCloseable {
             normalized.set(key, value.deepCopy());
         }
         return normalized;
+    }
+
+    private static String responseScript(JsonNode body, Endpoint current) {
+        String value = current == null ? "" : current.responseScript;
+        if(body.has("responseScript")) {
+            if(!body.path("responseScript").isString()) throw RuleException.bad("返回脚本必须是文本", "responseScript");
+            value=body.path("responseScript").asString();
+        }
+        com.lingye.server.transform.GroovyResponseTransform.validate(value);
+        return value==null?"":value;
     }
 
     private static String responseEncoding(JsonNode body, Endpoint current) {
@@ -2361,6 +2377,7 @@ public final class Platform implements AutoCloseable {
         view.put("testCurrent", hasCurrentTest(endpoint));
         view.put("published", endpoint.published);
         view.put("publishedAt", endpoint.publishedAt);
+        view.put("responseScript", endpoint.responseScript);
         view.put("responseEncoding", endpoint.responseEncoding);
         view.put("responseShape", endpoint.responseShape == null || endpoint.responseShape.isBlank() ? "rows" : endpoint.responseShape);
         view.put("hasTemplate", endpoint.responseTemplate != null && !endpoint.responseTemplate.isBlank());
@@ -2386,6 +2403,7 @@ public final class Platform implements AutoCloseable {
         view.put("mode",endpoint.mode); view.put("workflow",endpoint.workflow); view.put("responseMapping",endpoint.responseMapping);
         view.put("params", endpoint.params);
         view.put("sql", endpoint.sql); view.put("timeoutSec", endpoint.timeoutSec); view.put("maxReturnRows", endpoint.maxReturnRows); view.put("maxAffectedRows", endpoint.maxAffectedRows);
+        view.put("responseScript", endpoint.responseScript);
         view.put("responseEncoding", endpoint.responseEncoding);
         view.put("responseShape", endpoint.responseShape == null || endpoint.responseShape.isBlank() ? "rows" : endpoint.responseShape);
         view.put("responseTemplate", endpoint.responseTemplate == null ? "" : endpoint.responseTemplate);
@@ -2431,6 +2449,7 @@ public final class Platform implements AutoCloseable {
         contract.put("contentType", snapshot.contentType);
         contract.put("jsonExample", snapshot.jsonExample);
         contract.put("params", mapper.valueToTree(snapshot.params));
+        contract.put("responseScript", snapshot.responseScript);
         contract.put("responseEncoding", snapshot.responseEncoding);
         contract.put("responseShape", snapshot.responseShape);
         contract.put("responseTemplate", snapshot.responseTemplate);
@@ -2451,6 +2470,7 @@ public final class Platform implements AutoCloseable {
         copy.revisionId=current.revisionId;
         copy.revisionNumber=current.revisionNumber;
         copy.responseShape=current.responseShape; copy.responseTemplate=current.responseTemplate;
+        copy.responseScript=current.responseScript;
         copy.responseEncoding=current.responseEncoding;
         copy.successCode=current.successCode; copy.successMessage=current.successMessage;
         copy.failureCode=current.failureCode; copy.failureMessage=current.failureMessage;
@@ -2517,6 +2537,7 @@ public final class Platform implements AutoCloseable {
                         snap.datasourceId, snap.sql, snap.params, snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows,
                         snap.responseShape, snap.responseTemplate, endpoint.successCode, endpoint.successMessage,
                         endpoint.failureCode, endpoint.failureMessage, snap.jsonExample, snap.responseEncoding);
+                endpoint.publishedSnapshot.responseScript = snap.responseScript;
                 endpoint.publishedSnapshot.revisionNumber = snap.revisionNumber;
                 endpoint.publishedSnapshot.mode = snap.mode;
                 endpoint.publishedSnapshot.workflow = snap.workflow;
@@ -2570,6 +2591,7 @@ public final class Platform implements AutoCloseable {
         endpoint.publishedStamp = publishedStamp.isMissingNode() || publishedStamp.isNull() || publishedStamp.asString().isBlank() ? null : publishedStamp.asString();
         endpoint.publishedRevisionId = node.path("publishedRevisionId").isNull() || node.path("publishedRevisionId").asString().isBlank() ? null : node.path("publishedRevisionId").asString();
         endpoint.publishedRevisionNumber = validRevisionNumber(node.get("publishedRevisionNumber"));
+        endpoint.responseScript = node.path("responseScript").asString("");
         endpoint.responseEncoding = node.path("responseEncoding").asString("legacy");
         endpoint.responseShape = storedShape(node);
         JsonNode template = node.path("responseTemplate");
@@ -2684,6 +2706,7 @@ public final class Platform implements AutoCloseable {
         row.put("timeoutSec", snap.timeoutSec);
         row.put("maxReturnRows", snap.maxReturnRows);
         row.put("maxAffectedRows", snap.maxAffectedRows);
+        row.put("responseScript", snap.responseScript);
         row.put("responseEncoding", snap.responseEncoding);
         row.put("responseShape", snap.responseShape);
         row.put("responseTemplate", snap.responseTemplate);
@@ -2718,6 +2741,7 @@ public final class Platform implements AutoCloseable {
                 node.path("jsonExample").asString(""),
                 node.path("responseEncoding").asString("legacy")
         );
+        snapshot.responseScript=node.path("responseScript").asString("");
         snapshot.mode=node.path("mode").asString("script"); snapshot.workflow=node.get("workflow"); snapshot.responseMapping=node.get("responseMapping"); snapshot.frozenWorkflow=node.get("frozenWorkflow");
         snapshot.pathMode = storedMode(node);
         snapshot.successHttpStatus = storedStatus(node);
@@ -2978,7 +3002,7 @@ public final class Platform implements AutoCloseable {
         public ObjectNode testInput;
         public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
         private ObjectNode extensions;
-        public final String id; public final String appId; public String name; public String path; public String pathMode = EndpointRoutePolicy.PREFIXED; public int successHttpStatus = 200; public String method; public String contentType; public String datasourceId; public String jsonExample; public List<Param> params; public String sql; public int timeoutSec; public int maxReturnRows; public int maxAffectedRows; public String testStatus = "untested"; public String testedStamp; public String testedAt; public Long testedSourceVersion; public String testedRevisionId; public Long testedRevisionNumber; public String revisionId; public Long revisionNumber; public long revisionSeq; public List<String> outputFields = List.of(); public String lastTest; public boolean published; public String publishedAt; public String publishedStamp; public String publishedRevisionId; public Long publishedRevisionNumber; public PublishedSnapshot publishedSnapshot; public String responseEncoding = "legacy"; public String responseShape = "rows"; public String responseTemplate = ""; public String successCode = "0000"; public String successMessage = "成功"; public String failureCode = "9999"; public String failureMessage = "失败"; public String createdAt; public String updatedAt; public long rowVersion = 1L; public List<PublishedSnapshot> revisionHistory = new ArrayList<>();
+        public final String id; public final String appId; public String name; public String path; public String pathMode = EndpointRoutePolicy.PREFIXED; public int successHttpStatus = 200; public String method; public String contentType; public String datasourceId; public String jsonExample; public List<Param> params; public String sql; public int timeoutSec; public int maxReturnRows; public int maxAffectedRows; public String testStatus = "untested"; public String testedStamp; public String testedAt; public Long testedSourceVersion; public String testedRevisionId; public Long testedRevisionNumber; public String revisionId; public Long revisionNumber; public long revisionSeq; public List<String> outputFields = List.of(); public String lastTest; public boolean published; public String publishedAt; public String publishedStamp; public String publishedRevisionId; public Long publishedRevisionNumber; public PublishedSnapshot publishedSnapshot; public String responseScript = ""; public String responseEncoding = "legacy"; public String responseShape = "rows"; public String responseTemplate = ""; public String successCode = "0000"; public String successMessage = "成功"; public String failureCode = "9999"; public String failureMessage = "失败"; public String createdAt; public String updatedAt; public long rowVersion = 1L; public List<PublishedSnapshot> revisionHistory = new ArrayList<>();
         Endpoint(String id, String appId, String name, String path, String method, String contentType, String datasourceId, String jsonExample, List<Param> params, String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, String createdAt) { this.id = id; this.appId = appId; this.name = name; this.path = path; this.method = method; this.contentType = contentType; this.datasourceId = datasourceId; this.jsonExample = jsonExample; this.params = params; this.sql = sql; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.createdAt = createdAt; this.updatedAt = createdAt; this.revisionId = java.util.UUID.randomUUID().toString(); this.rowVersion = 1L; this.revisionHistory = new ArrayList<>(); }
     }
 
@@ -2990,7 +3014,7 @@ public final class Platform implements AutoCloseable {
         public Long revisionNumber;
         public String pathMode = EndpointRoutePolicy.PREFIXED;
         public int successHttpStatus = 200;
-        public final String revisionId; public final String stamp; public final String method; public final String path; public final String contentType; public final String datasourceId; public final String sql; public final List<Param> params; public final int timeoutSec; public final int maxReturnRows; public final int maxAffectedRows; public final String responseEncoding; public final String responseShape; public final String responseTemplate; public final String successCode; public final String successMessage; public final String failureCode; public final String failureMessage; public final String jsonExample;
+        public String responseScript = ""; public final String revisionId; public final String stamp; public final String method; public final String path; public final String contentType; public final String datasourceId; public final String sql; public final List<Param> params; public final int timeoutSec; public final int maxReturnRows; public final int maxAffectedRows; public final String responseEncoding; public final String responseShape; public final String responseTemplate; public final String successCode; public final String successMessage; public final String failureCode; public final String failureMessage; public final String jsonExample;
         public PublishedSnapshot(String revisionId, String stamp, String method, String path, String contentType, String datasourceId, String sql, List<Param> params, int timeoutSec, int maxReturnRows, int maxAffectedRows, String responseShape, String responseTemplate, String successCode, String successMessage, String failureCode, String failureMessage, String jsonExample, String responseEncoding) {
             this.revisionId = revisionId; this.stamp = stamp; this.method = method; this.path = path; this.contentType = contentType; this.datasourceId = datasourceId; this.sql = sql; this.params = params; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.responseShape = responseShape; this.responseTemplate = responseTemplate; this.successCode = successCode; this.successMessage = successMessage; this.failureCode = failureCode; this.failureMessage = failureMessage; this.jsonExample = jsonExample; this.responseEncoding = responseEncoding;
         }
@@ -3018,6 +3042,7 @@ public final class Platform implements AutoCloseable {
         final String responseEncoding;
         final String responseShape;
         final String responseTemplate;
+        final String responseScript;
         final String successCode;
         final String successMessage;
         final String failureCode;
@@ -3036,7 +3061,7 @@ public final class Platform implements AutoCloseable {
 
         RevisionTrial(String revisionId, Long revisionNumber, boolean published, boolean currentDraft, String mode, String method, String path,
                       String pathMode, int successHttpStatus, String requestPath, String contentType, String datasourceId, String datasourceName,
-                      String jsonExample, List<Param> params, String responseEncoding, String responseShape, String responseTemplate,
+                      String jsonExample, List<Param> params, String responseEncoding, String responseShape, String responseTemplate, String responseScript,
                       String successCode, String successMessage, String failureCode, String failureMessage, String createdAt, String publishedAt,
                       String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, JsonNode plan, String planProblem, Source source, String sourceProblem) {
             this.revisionId = revisionId;
@@ -3057,6 +3082,7 @@ public final class Platform implements AutoCloseable {
             this.responseEncoding = responseEncoding;
             this.responseShape = responseShape;
             this.responseTemplate = responseTemplate;
+            this.responseScript = responseScript;
             this.successCode = successCode;
             this.successMessage = successMessage;
             this.failureCode = failureCode;
@@ -3073,7 +3099,7 @@ public final class Platform implements AutoCloseable {
             this.sourceProblem = sourceProblem;
             String shape = responseShape == null || responseShape.isBlank() ? "rows" : responseShape;
             String encoding = responseEncoding == null || responseEncoding.isBlank() ? "legacy" : responseEncoding;
-            this.response = new ResponseRenderer.Config(shape, responseTemplate == null ? "" : responseTemplate, successCode, successMessage, failureCode, failureMessage, encoding);
+            this.response = new ResponseRenderer.Config(shape, responseTemplate == null ? "" : responseTemplate, successCode, successMessage, failureCode, failureMessage, encoding, responseScript);
         }
     }
 

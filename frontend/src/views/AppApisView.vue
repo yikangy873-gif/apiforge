@@ -121,9 +121,6 @@ function openRow(row: EndpointSummary) {
         </div>
 
         <div class="hero-action-buttons">
-          <button class="btn line" @click="router.push(`/apps/${app.id}/sql-assets`)">
-            <Database :size="14" /> SQL 资产库
-          </button>
           <button class="btn btn-primary" @click="router.push(`/apps/${app.id}/endpoints/new`)">
             <Plus :size="15" /> 新建接口
           </button>

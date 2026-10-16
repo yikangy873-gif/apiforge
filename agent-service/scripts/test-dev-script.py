@@ -155,6 +155,19 @@ class DevScriptTest(unittest.TestCase):
         stopped = [line for line in events.read_text().splitlines() if line.startswith('stop:')] if events.exists() else []
         return result, stopped
 
+    def test_local_mode_starts_without_password_or_standalone_console(self):
+        self.env.pop('AGENT_ADMIN_PASSWORD')
+        self.env.pop('AGENT_ADMIN_USERNAME')
+        self.env['AGENT_ADMIN_MODE'] = 'local-single-user'
+        self.env['AGENT_SKIP_CONSOLE'] = '1'
+        self.env['AGENT_PUBLIC_ORIGIN'] = 'http://127.0.0.1:5173'
+        result, stopped = self.run_fake()
+        self.assertEqual(0, result.returncode, result.stderr)
+        events = (self.root / 'events').read_text()
+        self.assertIn('start:service', events)
+        self.assertNotIn('start:console', events)
+        self.assertEqual([], stopped)
+
     def test_missing_admin_password_reports_actionable_error_before_start(self):
         self.env.pop('AGENT_ADMIN_PASSWORD')
         result, stopped = self.run_fake()

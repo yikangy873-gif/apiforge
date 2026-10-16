@@ -304,66 +304,44 @@ function checkRequestNode(node: ASTNode, prefix = ''): string | null {
   return null
 }
 
-function getResponseFields(row: ASTNode): { fields?: Record<string, string>; error?: string } {
-  if (row.type !== 'object') {
-    return { error: '响应示例数组只能包含同结构对象，不能混入标量或数组' }
-  }
-  const fields: Record<string, string> = {}
-  for (const entry of row.objectEntries || []) {
+function validateObjectKeys(node: ASTNode): string | null {
+  for (const entry of node.objectEntries || []) {
     const key = entry.key
     if (!key || key.trim().length === 0 || key.length > 128 || key.includes('.') || FORBIDDEN_KEYS.has(key)) {
-      return { error: '响应示例包含不支持的字段名' }
+      return '响应示例包含不支持的字段名'
     }
     for (let i = 0; i < key.length; i++) {
       const code = key.charCodeAt(i)
       if (code < 32 || code === 127) {
-        return { error: '响应示例包含不支持的字段名' }
+        return '响应示例包含不支持的字段名'
       }
     }
-    const valType = entry.value.type
-    if (valType === 'object' || valType === 'array') {
-      return { error: `响应字段 "${key}" 是嵌套对象或数组；当前仅支持平面标量响应，不支持响应外壳` }
-    }
-    fields[key] = valType
   }
-  return { fields }
+  return null
 }
 
 function checkResponseNode(node: ASTNode): string | null {
   if (node.type === 'object') {
-    const res = getResponseFields(node)
-    return res.error || null
-  }
+    const keyErr = validateObjectKeys(node)
+    if (keyErr) return keyErr
 
-  if (node.type === 'array') {
-    const items = node.arrayItems || []
-    if (items.length === 0) {
-      return '响应示例若为数组，必须是非空的同结构对象数组'
-    }
-    let expectedFields: Record<string, string> | null = null
-    for (const item of items) {
-      const res = getResponseFields(item)
-      if (res.error) return res.error
-      const currentFields = res.fields!
-      if (expectedFields === null) {
-        expectedFields = currentFields
-      } else {
-        const expectedKeys = Object.keys(expectedFields)
-        const currentKeys = Object.keys(currentFields)
-        if (expectedKeys.length !== currentKeys.length) {
-          return '响应示例数组中的对象必须有相同字段和标量类型，不能混合结构'
-        }
-        for (const k of expectedKeys) {
-          if (!(k in currentFields) || currentFields[k] !== expectedFields[k]) {
-            return '响应示例数组中的对象必须有相同字段和标量类型，不能混合结构'
-          }
-        }
-      }
+    for (const entry of node.objectEntries || []) {
+      const childErr = checkResponseNode(entry.value)
+      if (childErr) return childErr
     }
     return null
   }
 
-  return '响应示例必须是对象或非空的同结构对象数组'
+  if (node.type === 'array') {
+    const items = node.arrayItems || []
+    for (const item of items) {
+      const itemErr = checkResponseNode(item)
+      if (itemErr) return itemErr
+    }
+    return null
+  }
+
+  return null
 }
 
 /**
@@ -408,6 +386,35 @@ export function validateResponseJson(rawJson: string): JsonValidationResult {
   try {
     const scanner = new JsonScanner(rawJson)
     const root = scanner.parseRoot()
+    if (root.type !== 'object' && root.type !== 'array') {
+      return { valid: false, error: '响应示例必须是 JSON 对象或对象数组' }
+    }
+    if (root.type === 'array') {
+      const items = root.arrayItems || []
+      if (items.length === 0) {
+        return { valid: false, error: '响应示例若为数组，必须是非空的同结构对象数组' }
+      }
+      let firstRowTypes: Record<string, string> | null = null
+      for (const item of items) {
+        if (item.type !== 'object') {
+          return { valid: false, error: '响应示例数组只能包含同结构对象，不能混入标量或数组' }
+        }
+        const entries = item.objectEntries || []
+        const currentTypes: Record<string, string> = {}
+        for (const e of entries) {
+          currentTypes[e.key] = e.value.type
+        }
+        if (firstRowTypes === null) {
+          firstRowTypes = currentTypes
+        } else {
+          const firstKeys = Object.keys(firstRowTypes)
+          const currentKeys = Object.keys(currentTypes)
+          if (firstKeys.length !== currentKeys.length || !firstKeys.every(k => k in currentTypes && currentTypes[k] === firstRowTypes![k])) {
+            return { valid: false, error: '响应示例数组中的对象必须有相同字段和标量类型，不能混合结构' }
+          }
+        }
+      }
+    }
     const shapeErr = checkResponseNode(root)
     if (shapeErr) {
       return { valid: false, error: shapeErr }

@@ -1,4 +1,14 @@
+> 2026-10-16 扩展：脚本模式新增受限 Groovy 响应转换，见 [完整合同](../../docs/设计/2026-10-16-Groovy响应转换合同.md)。该扩展取代下文一期中“不支持响应外壳/仅五字段”的限制；其余身份、只读 SQL、显式应用边界不变。
+
 # SQL Agent 调用合同 v1
+
+## 讨论与显式生成扩展（2026-10-16）
+
+`context.interactionMode` 可选为 `discuss` 或 `generate`，省略保持原有生成语义。讨论使用独立闭合 Schema，仅返回 `{"status":"discussed","message":"自然语言说明或问题"}`，message 非空且最多 16 KiB UTF-8；无 proposal/questions。公共任务终态为 discussed，validation 为 `{staticChecksPassed:false,runtimeVerified:false,scope:"discussion-only"}`。讨论不能应用，不能作为 previousTaskId 澄清续轮；后续生成由接入系统创建新的 generate 任务。
+
+`context.conversationHistory` 可选，为已认证接入系统构造的 `{role:"user"|"assistant",content:string}` 数组，最多 40 条、整个数组 32 KiB UTF-8，单条非空且最多 16 KiB，允许 LF/CR/Tab、拒绝其他 C0/DEL。历史作为需求数据，不覆盖系统指令、最新需求/示例或真实元数据；助手建议不等于用户确认。保留既有 128 KiB context、144 KiB 请求、三次调用与总时限，超限拒绝且不截断。
+
+每轮 Schema 应从 `AgentCapability.outputSchema(context)` 取得；原无参 Schema 仍表示生成合同。只有 generate 产出的 ready 提案可进入应用校验。讨论失败/取消、幂等与授权核对沿用原任务机制，终态清除公共服务输入快照。工作台续聊字段和服务端历史归属见 workbench-adapter.md；公共顶层不接受 conversationTaskId。
 
 ## 对话扩展（2026-10-15）
 
@@ -96,7 +106,7 @@ context 的总序列化 UTF-8 大小最多 128 KiB。结构必须由接入后端
 
 ## 模型输出和应用边界
 
-模型只允许返回 `status`、`questions`、`requirements`、`assumptions`、`proposal`；所有结构化对象禁止额外属性。每个 Schema 属性都是必填项，允许缺省语义的字段通过 `null` 表达。
+生成阶段模型只允许返回 `status`、`questions`、`requirements`、`assumptions`、`proposal`；所有结构化对象禁止额外属性。每个 Schema 属性都是必填项，允许缺省语义的字段通过 `null` 表达。讨论阶段使用上文独立小型 Schema，不要求生成配置。
 
 - `needs_clarification` 必须有非空问题数组，问题 `id` 唯一且非空，问题文本非空，`proposal` 必须为 `null`。见 [clarification-output.json](./examples/clarification-output.json)。
 - `proposed` 必须没有待回答问题，并包含完整提案。见 [proposed-output.json](./examples/proposed-output.json)。

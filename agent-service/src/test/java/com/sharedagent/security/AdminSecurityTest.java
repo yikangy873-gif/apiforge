@@ -53,6 +53,34 @@ class AdminSecurityTest {
         }
     }
 
+    @Test void localModeIsExplicitLoopbackOnlyAndKeepsOriginAndCsrf() {
+        AdminAuth auth = new AdminAuth(environment(Map.of("agent.admin-mode", "local-single-user",
+                "agent.admin-username", "", "agent.admin-password", "", "agent.public-origin", "http://127.0.0.1:5173")));
+        Exchange request = new Exchange("GET", "/admin/v1/session");
+        request.headers.put("Host", List.of("127.0.0.1:5173"));
+        Map<String, String> session = auth.current(request.request());
+        assertEquals("local-single-user", session.get("mode"));
+        assertTrue(session.get("csrfToken").length() >= 32);
+        assertThrows(ApiException.class, () -> auth.validateCsrf(request.request(), session.get("csrfToken")));
+        request.headers.put("X-CSRF-Token", List.of(session.get("csrfToken")));
+        assertDoesNotThrow(() -> auth.validateCsrf(request.request(), session.get("csrfToken")));
+        request.remote = "192.168.1.20";
+        assertThrows(ApiException.class, () -> auth.current(request.request()));
+        request.remote = "127.0.0.1";
+        request.headers.put("Host", List.of("rebind.example:5173"));
+        assertThrows(ApiException.class, () -> auth.current(request.request()));
+        request.headers.put("Host", List.of("127.0.0.1:5173"));
+        request.headers.put("Origin", List.of("https://evil.example"));
+        assertThrows(ApiException.class, () -> auth.current(request.request()));
+    }
+
+    @Test void localModeRequiresExplicitLoopbackPublicOrigin() {
+        for (String origin : List.of("", "http://0.0.0.0:5173", "https://console.example")) {
+            assertThrows(IllegalStateException.class, () -> new AdminAuth(environment(Map.of(
+                "agent.admin-mode", "local-single-user", "agent.public-origin", origin))));
+        }
+    }
+
     @Test void loginCreatesSecureCookieAndOpaqueCsrfSession() {
         AdminAuth auth = new AdminAuth(environment(Map.of()));
         Exchange exchange = new Exchange("POST", "/admin/v1/session");

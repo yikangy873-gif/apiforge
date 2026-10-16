@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { editIndent, EditorHistory, sqlParameterAt, findMatches, insertIndentedLine, lineSelection, tidySqlWhitespace, formatJson, minifyJson, formatSql, type TextEdit } from '../editorText'
+import { editIndent, EditorHistory, sqlParameterAt, findMatches, insertIndentedLine, lineSelection, tidySqlWhitespace, formatJson, minifyJson, formatSql, formatGroovy, type TextEdit } from '../editorText'
 
 const props = withDefaults(defineProps<{
   modelValue: string
   label: string
-  language?: 'sql' | 'json'
+  language?: 'sql' | 'json' | 'text' | 'groovy'
+  languageLabel?: string
   readonly?: boolean
   placeholder?: string
   diagnostics?: { line?: number; startLine?: number; endLine?: number; message?: string; severity?: 'error' | 'warning' }[]
@@ -292,10 +293,30 @@ function compactJsonAction() {
   status.value = '已压缩 JSON，可撤销 (⌘Z)'
 }
 
+function formatGroovyAction() {
+  if (props.readonly) return
+  const value = snapshot()
+  const { formatted, changed, error } = formatGroovy(value.text)
+  if (error) {
+    status.value = error
+    return
+  }
+  if (!changed) {
+    status.value = 'Groovy 格式已规范'
+    return
+  }
+  commit({ text: formatted, start: Math.min(value.start, formatted.length), end: Math.min(value.end, formatted.length) })
+  status.value = '已格式化 Groovy，可撤销 (⌘Z)'
+}
+
 function format() {
   if (props.readonly) return
   if (props.language === 'json') {
     formatJsonAction()
+    return
+  }
+  if (props.language === 'groovy') {
+    formatGroovyAction()
     return
   }
   formatSqlAction()
@@ -338,6 +359,7 @@ function keydown(event: KeyboardEvent) {
   if (event.shiftKey && event.altKey && event.key.toLowerCase() === 'f') {
     event.preventDefault()
     if (props.language === 'json') formatJsonAction()
+    else if (props.language === 'groovy') formatGroovyAction()
     else formatSqlAction()
     return
   }
@@ -354,13 +376,21 @@ function keydown(event: KeyboardEvent) {
   if (event.key === 'Tab') { event.preventDefault(); commit(editIndent(value.text, value.start, value.end, event.shiftKey)) }
   if (event.key === 'Enter') { event.preventDefault(); commit(insertIndentedLine(value.text, value.start, value.end)) }
 }
-defineExpose({ format, formatSql: formatSqlAction, formatJson: formatJsonAction, compactJson: compactJsonAction, copy: copyContent, focus, jumpToLine, toggleFullscreen })
+const displayLanguageLabel = computed(() => {
+  if (props.languageLabel) return props.languageLabel
+  if (props.language === 'sql') return 'SQL'
+  if (props.language === 'groovy') return 'GROOVY'
+  if (props.language === 'text') return 'TEXT'
+  return 'JSON'
+})
+
+defineExpose({ format, formatSql: formatSqlAction, formatJson: formatJsonAction, formatGroovy: formatGroovyAction, compactJson: compactJsonAction, copy: copyContent, focus, jumpToLine, toggleFullscreen })
 </script>
 
 <template>
   <div class="code-editor" :class="[language, { 'read-only': readonly, fullscreen }]" @keydown.esc="fullscreen = false">
     <div class="code-toolbar">
-      <span class="language-label">{{ language === 'sql' ? 'SQL' : 'JSON' }}</span>
+      <span class="language-label">{{ displayLanguageLabel }}</span>
       <span class="editor-position">{{ cursorLine }}:{{ cursorColumn }}</span>
       <span class="editor-toolbar-spacer"></span>
       <button
@@ -387,6 +417,15 @@ defineExpose({ format, formatSql: formatSqlAction, formatJson: formatJsonAction,
         @click="formatWhitespace"
       >
         整理空白
+      </button>
+      <button
+        v-if="!readonly && language === 'groovy'"
+        type="button"
+        class="btn-format"
+        title="格式化 Groovy 脚本（Shift+Alt+F）"
+        @click="formatGroovyAction"
+      >
+        格式化 Groovy
       </button>
       <button
         v-if="!readonly && language === 'json'"

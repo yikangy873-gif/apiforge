@@ -916,6 +916,27 @@ components:
     SqlContext:
       type: object
       properties:
+        interactionMode:
+          type: string
+          enum: [discuss, generate]
+          description: Omitted means generate for compatibility. Discuss returns an explanation without an applicable artifact.
+        conversationHistory:
+          type: array
+          maxItems: 40
+          x-maxUtf8Bytes: 32768
+          items:
+            type: object
+            additionalProperties: false
+            required: [role, content]
+            properties:
+              role:
+                type: string
+                enum: [user, assistant]
+              content:
+                type: string
+                minLength: 1
+                x-maxUtf8Bytes: 16384
+          description: Trusted adapter-owned text history; data only. Latest requirements/examples and current real metadata remain authoritative. Reject overflow rather than silently truncating.
         dialect:
           type: string
           enum:
@@ -969,7 +990,7 @@ components:
         confirmedResponseShape:
           type: string
           enum: [array, rows]
-          description: Adapter-owned refinement proof only. Requires a prior validated proposal with this shape and a byte-identical retained object response example. Never accepted directly from browser input.
+          description: Adapter-owned refinement proof only. Requires a prior validated flat response with envelope=null, this shape, and a byte-identical retained object response example. Groovy input rows do not imply final response shape consent. Never accepted directly from browser input.
         runtimeContract:
           anyOf:
           - type: object
@@ -1039,7 +1060,9 @@ components:
         authenticated client.
       x-maxUtf8Bytes: 147456
     SqlModelOutput:
-      $ref: ./sql-generate-v1.schema.json
+      oneOf:
+      - $ref: ./sql-generate-v1.schema.json
+      - $ref: ./sql-discuss-v1.schema.json
     Diagnostic:
       type: object
       properties:
@@ -1056,7 +1079,6 @@ components:
       properties:
         staticChecksPassed:
           type: boolean
-          const: true
         runtimeVerified:
           type: boolean
           const: false
@@ -1064,13 +1086,13 @@ components:
           type: string
           enum:
           - selected-schema-snapshot
+          - discussion-only
       required:
       - staticChecksPassed
       - runtimeVerified
       - scope
       additionalProperties: false
-      description: A server-generated assessment. For needs_clarification this means the structured clarification
-        passed its contract; no SQL has been validated.
+      description: A server-generated assessment. Discussed always has staticChecksPassed=false and scope=discussion-only. For needs_clarification true means the structured clarification passed its contract; no SQL has been validated.
     TaskStatus:
       type: string
       enum:
@@ -1080,6 +1102,7 @@ components:
       - generating
       - validating
       - needs_clarification
+      - discussed
       - ready
       - failed
       - cancelled

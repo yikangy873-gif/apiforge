@@ -178,11 +178,11 @@ wait_http() {
 }
 start_all() {
   local admin_password="${AGENT_ADMIN_PASSWORD:-}"
-  [[ -n "${AGENT_ADMIN_USERNAME:-}" && ${#admin_password} -ge 12 ]] || fail 'Supply AGENT_ADMIN_USERNAME and AGENT_ADMIN_PASSWORD (at least 12 characters) through the environment.'
+  [[ "${AGENT_ADMIN_MODE:-session}" == local-single-user || ( -n "${AGENT_ADMIN_USERNAME:-}" && ${#admin_password} -ge 12 ) ]] || fail 'Supply AGENT_ADMIN_USERNAME and AGENT_ADMIN_PASSWORD (at least 12 characters) through the environment.'
   require_command python3; require_command curl; require_command node; require_command npm
   prepare_state
   process_running service || port_available "$AGENT_LOCAL_HTTP_PORT"
-  process_running console || port_available "$AGENT_LOCAL_CONSOLE_PORT"
+  if [[ "${AGENT_SKIP_CONSOLE:-0}" != 1 ]]; then process_running console || port_available "$AGENT_LOCAL_CONSOLE_PORT"; fi
   db_init
   java_tools
   if ! process_running service; then
@@ -192,14 +192,14 @@ start_all() {
     export AGENT_DB_URL="jdbc:postgresql://127.0.0.1:$AGENT_LOCAL_DB_PORT/shared_agent_dev"
     export AGENT_DB_PASSWORD="$(cat "$AGENT_STATE/database.password")"
     export AGENT_MASTER_KEY="$(cat "$AGENT_STATE/master.key")"
-    export AGENT_COOKIE_SECURE=false AGENT_PUBLIC_ORIGIN="http://127.0.0.1:$AGENT_LOCAL_CONSOLE_PORT"
+    export AGENT_COOKIE_SECURE=false AGENT_PUBLIC_ORIGIN="${AGENT_PUBLIC_ORIGIN:-http://127.0.0.1:$AGENT_LOCAL_CONSOLE_PORT}"
     export SERVER_ADDRESS=127.0.0.1
     nohup "$AGENT_JAVA_HOME/bin/java" -jar "$AGENT_STATE/service.jar" > "$AGENT_STATE/service.log" 2>&1 &
     record_process service "$!"
     AGENT_STARTED_SERVICE=1
   fi
   wait_http "http://127.0.0.1:$AGENT_LOCAL_HTTP_PORT/health/ready"
-  if ! process_running console; then
+  if [[ "${AGENT_SKIP_CONSOLE:-0}" != 1 ]] && ! process_running console; then
     if [[ ! -f "$AGENT_REPO_ROOT/agent-console/node_modules/vite/bin/vite.js" ]]; then
       npm --prefix "$AGENT_REPO_ROOT/agent-console" ci > "$AGENT_STATE/npm.log" 2>&1
     fi
@@ -212,6 +212,10 @@ start_all() {
     ) > "$AGENT_STATE/console.log" 2>&1 &
     record_process console "$!"
     AGENT_STARTED_CONSOLE=1
+  fi
+  if [[ "${AGENT_SKIP_CONSOLE:-0}" == 1 ]]; then
+    printf 'Agent API: http://127.0.0.1:%s\n' "$AGENT_LOCAL_HTTP_PORT"
+    return
   fi
   wait_http "http://127.0.0.1:$AGENT_LOCAL_CONSOLE_PORT/"
   printf 'Console: http://127.0.0.1:%s\n' "$AGENT_LOCAL_CONSOLE_PORT"

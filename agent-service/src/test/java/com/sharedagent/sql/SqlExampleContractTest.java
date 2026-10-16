@@ -14,6 +14,19 @@ class SqlExampleContractTest {
         context.putObject("examples").put(field, json);
         return context;
     }
+    @Test void derivedRequestContractUsesLatestScalarTypesWithoutValues() {
+        var c=context("requestJson","{\"data\":{\"id\":17,\"code\":\"private-example\",\"rate\":0.25,\"active\":false,\"optional\":null}}");
+        String guidance=SqlExampleContract.requestTypeGuidance(c);
+        assertTrue(guidance.contains("\"requestPath\":\"data.id\",\"valueType\":\"integer\""));
+        assertTrue(guidance.contains("\"requestPath\":\"data.code\",\"valueType\":\"string\""));
+        assertTrue(guidance.contains("\"requestPath\":\"data.rate\",\"valueType\":\"number\""));
+        assertTrue(guidance.contains("\"requestPath\":\"data.active\",\"valueType\":\"boolean\""));
+        assertTrue(guidance.contains("\"requestPath\":\"data.optional\",\"jsonType\":\"null\",\"requiresNullable\":true"));
+        assertFalse(guidance.contains("private-example"));
+        c.withObject("examples").put("requestJson","{\"data\":{\"id\":\"17\"}}");
+        assertTrue(SqlExampleContract.requestTypeGuidance(c).contains("\"requestPath\":\"data.id\",\"valueType\":\"string\""));
+        assertEquals("",SqlExampleContract.requestTypeGuidance(SqlProposalValidatorTest.context()));
+    }
     @Test void rejectsInvalidRequestExamplesBeforeScheduling() {
         for (String json : List.of("", "[]", "null", "{} {}", "{\"id\":1,\"id\":2}",
                 "{\"items\":[1]}", "{\"data\":{\"constructor\":1}}", "{\"data.id\":1}")) {
@@ -23,11 +36,15 @@ class SqlExampleContractTest {
     }
     @Test void rejectsUnsupportedResponseStructuresBeforeScheduling() {
         for (String json : List.of("[]", "[1]", "[{} ,1]", "[{\"id\":1},{\"name\":\"x\"}]",
-                "[{\"id\":1},{\"id\":\"1\"}]", "{\"data\":{\"id\":1}}", "{\"data\":[1]}",
+                "[{\"id\":1},{\"id\":\"1\"}]",
                 "{\"__proto__\":1}", "{} {}", "{\"id\":1,\"id\":2}")) {
             var c = context("responseJson", json);
             assertThrows(IllegalArgumentException.class, () -> validator.validateContext(c), json);
         }
+    }
+    @Test void acceptsNestedResponseExamples() {
+        for(String raw: List.of("{\"data\":{\"id\":1}}", "{\"data\":[1]}", "{\"data\":{\"orders\":[{\"taches\":[]}]}}"))
+            assertDoesNotThrow(() -> validator.validateContext(context("responseJson",raw)));
     }
     @Test void boundsUtf8BytesAndNestingDepth() {
         assertThrows(IllegalArgumentException.class, () -> validator.validateContext(context("requestJson", "{\"id\":\"" + "中".repeat(5500) + "\"}")));

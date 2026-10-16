@@ -24,7 +24,15 @@ final class AgentProposalMapper {
         JsonNode parameters = proposal.path("parameters"), response = proposal.path("responseContract");
         require(parameters.isArray() && parameters.size() <= 100, "参数数量或结构不受支持");
         fields(response, "shape", "fields", "envelope");
-        require(response.has("envelope") && response.path("envelope").isNull(), "当前版本无法无损映射响应外壳，请重新生成");
+        require(response.has("envelope"), "响应合同缺少 envelope");
+        String responseScript="";
+        if(!response.path("envelope").isNull()) {
+            fields(response.path("envelope"), "json");
+            JsonNode descriptor=parse(multilineText(response.path("envelope"),"json",16384).getBytes(StandardCharsets.UTF_8));
+            fields(descriptor,"version","script");
+            require(descriptor.size()==2 && "groovy-response.v1".equals(descriptor.path("version").asString()) && "array".equals(response.path("shape").asString()), "响应转换描述符不受支持");
+            responseScript=multilineText(descriptor,"script",16384);
+        }
         require(Set.of("rows", "array", "object").contains(response.path("shape").asString()), "响应形态不受支持");
         fields(proposal.path("requestExample"), "json");
         JsonNode exampleText = proposal.path("requestExample").path("json");
@@ -70,10 +78,22 @@ final class AgentProposalMapper {
         require(predicted != null && predicted.equals(ordered), "本地静态分析无法确认提案的输出字段");
         ObjectNode patch = object().put("sql", sql).put("jsonExample", JSON.writerWithDefaultPrettyPrinter().writeValueAsString(example))
                 .put("responseShape", response.path("shape").asString()).put("responseTemplate", "");
+        if(!responseScript.isEmpty()) {
+            com.lingye.server.transform.GroovyResponseTransform.validate(responseScript,outputs);
+            patch.put("responseScript",responseScript).put("responseEncoding","structured");
+        }
+        if(responseScript.isEmpty() && !draft.path("responseScript").asString().isBlank()) patch.put("responseScript","");
         patch.set("params", JSON.valueToTree(mapped));
         ObjectNode out = object().put("canApply", true); out.set("configPatch", patch); out.set("outputFields", fields.deepCopy());
         out.putObject("validation").put("staticChecksPassed", true).put("runtimeVerified", false).put("scope", "current-workbench-draft-and-schema")
                 .put("responseTemplateCleared", !draft.path("responseTemplate").asString().isEmpty());
         return out;
+    }
+    private static String multilineText(JsonNode node, String field, int limit) {
+        JsonNode value=node.path(field);
+        require(value.isString() && !value.asString().isBlank()
+            && value.asString().getBytes(StandardCharsets.UTF_8).length<=limit
+            && value.asString().chars().noneMatch(c -> c==127 || c<32 && c!='\n' && c!='\r' && c!='\t'),field+" 不合法");
+        return value.asString();
     }
 }

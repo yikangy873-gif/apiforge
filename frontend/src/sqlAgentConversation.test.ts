@@ -162,5 +162,88 @@ describe('sqlAgentConversation', () => {
       expect(conv.responseJson.value).toBe('')
       expect(conv.frozenRoundInput.value).toBeNull()
     })
+
+    it('markClarificationAnswered stores answers on exact matching assistant message without affecting other rounds with same questionId', () => {
+      const conv = createSqlAgentConversation()
+      const msg1 = conv.recordAssistantClarification('task-r1', [
+        { id: 'q_same', text: '轮次1问题' }
+      ])
+      const msg2 = conv.recordAssistantClarification('task-r2', [
+        { id: 'q_same', text: '轮次2问题' }
+      ])
+
+      expect(msg1.answeredQuestions).toBeUndefined()
+      expect(msg2.answeredQuestions).toBeUndefined()
+
+      conv.markClarificationAnswered('task-r1', { q_same: '答案 1\n带换行' })
+
+      expect(msg1.answeredQuestions).toEqual({ q_same: '答案 1\n带换行' })
+      expect(msg2.answeredQuestions).toBeUndefined()
+
+      conv.markClarificationAnswered('task-r2', { q_same: '答案 2' })
+
+      expect(msg1.answeredQuestions).toEqual({ q_same: '答案 1\n带换行' })
+      expect(msg2.answeredQuestions).toEqual({ q_same: '答案 2' })
+    })
+
+    describe('Discussion and conversationTaskId lineage', () => {
+      it('recordAssistantDiscussion records message without updating lastReadyTaskId and tracks confirmed task', () => {
+        const conv = createSqlAgentConversation()
+        const msg = conv.recordAssistantDiscussion('task-disc-1', '我已理解需求，建议关联部门表')
+
+        expect(msg.role).toBe('assistant')
+        expect(msg.status).toBe('discussed')
+        expect(msg.content).toBe('我已理解需求，建议关联部门表')
+        expect(conv.lastReadyTaskId.value).toBe('')
+        expect(conv.lastConfirmedTaskId.value).toBe('task-disc-1')
+      })
+
+      it('buildTaskCreateRequest supports interactionMode discuss and conversationTaskId', () => {
+        const conv = createSqlAgentConversation()
+        const payload = conv.buildTaskCreateRequest({
+          idempotencyKey: 'idemp-disc-1',
+          draft: sampleDraft,
+          tables: [{ schema: 'public', name: 'users' }],
+          businessLogic: '按部门统计人数',
+          relations: [],
+          interactionMode: 'discuss',
+          conversationTaskId: 'task-parent-1'
+        })
+
+        expect(payload.interactionMode).toBe('discuss')
+        expect(payload.conversationTaskId).toBe('task-parent-1')
+        expect(payload.previousTaskId).toBeUndefined()
+        expect(payload.refineTaskId).toBeUndefined()
+      })
+
+      it('clarification continuation preserves interactionMode generate and excludes conversationTaskId', () => {
+        const conv = createSqlAgentConversation()
+        conv.freezeInputForRound({
+          draft: sampleDraft,
+          tables: [{ schema: 'public', name: 'users' }],
+          requirements: { businessLogic: '查询员工', inputs: [], outputs: [] },
+          relations: [],
+          baseline: 'base-1'
+        })
+
+        const payload = conv.buildTaskCreateRequest({
+          idempotencyKey: 'idemp-clarify-gen',
+          draft: sampleDraft,
+          tables: [{ schema: 'public', name: 'users' }],
+          businessLogic: 'ignored',
+          relations: [],
+          isClarificationAnswer: true,
+          previousTaskId: 'task-clarify-99',
+          answers: [{ questionId: 'q1', value: '全部' }],
+          interactionMode: 'generate',
+          conversationTaskId: 'task-parent-should-be-omitted'
+        })
+
+        expect(payload.interactionMode).toBe('generate')
+        expect(payload.previousTaskId).toBe('task-clarify-99')
+        expect(payload.conversationTaskId).toBeUndefined()
+        expect(payload.refineTaskId).toBeUndefined()
+      })
+    })
   })
 })
