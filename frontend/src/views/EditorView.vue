@@ -22,6 +22,7 @@ import SqlAgentDrawer from '../components/editor/SqlAgentDrawer.vue'
 import { getSqlAgentStatus, type SqlAgentStatus, type SqlAgentValidateResult } from '../api/sqlAgent'
 import { convertScript, flowErrors, requestInputStamp } from '../flowConfig'
 import ResultPanel from '../components/editor/ResultPanel.vue'
+import { DEFAULT_GROOVY_RESPONSE_SCRIPT } from '../scriptResponse'
 import UiSelect, { type SelectOption } from '../components/UiSelect.vue'
 import { paramNameError, validatePayload, paramTypeLabel, paramContractErrors, queryPayloadErrors } from '../json/params'
 import { readPathValue } from '../json/requestPath'
@@ -653,7 +654,7 @@ function runPrimaryAction() {
 function showPublishedDocs() { docMode.value = 'published'; section.value = 'docs' }
 
 function blank(): EndpointInput {
-  return { mode:'script', name: '', path: '', pathMode: 'prefixed', successHttpStatus: 200, method: 'POST', datasourceId: null, jsonExample: '', params: [], sql: '', timeoutSec: 5, maxReturnRows: 1000, maxAffectedRows: 1, responseEncoding: 'structured', responseShape: 'array', responseTemplate: '', responseScript: '', ...DEFAULT_RESULT_CODES }
+  return { mode:'script', name: '', path: '', pathMode: 'prefixed', successHttpStatus: 200, method: 'POST', datasourceId: null, jsonExample: '', params: [], sql: '', timeoutSec: 5, maxReturnRows: 1000, maxAffectedRows: 1, responseEncoding: 'structured', responseShape: 'array', responseTemplate: '', responseScript: DEFAULT_GROOVY_RESPONSE_SCRIPT, ...DEFAULT_RESULT_CODES }
 }
 
 function snapshot(): EndpointInput { return JSON.parse(JSON.stringify(form.value)) }

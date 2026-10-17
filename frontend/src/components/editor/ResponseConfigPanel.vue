@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { RotateCcw, Code2 } from 'lucide-vue-next'
+import { computed, ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { RotateCcw, Code2, BookOpen, X, Copy, Check, AlertCircle } from 'lucide-vue-next'
 import CodeEditor from '../CodeEditor.vue'
+import { copyText } from '../../open/call'
+import { DEFAULT_GROOVY_RESPONSE_SCRIPT, GROOVY_EXAMPLES } from '../../scriptResponse'
 
 const props = withDefaults(
   defineProps<{
@@ -9,12 +11,14 @@ const props = withDefaults(
     responseShape?: 'rows' | 'array' | 'object'
     responseTemplate?: string
     responseScript?: string
+    initialSpecModalOpen?: boolean
   }>(),
   {
     responseEncoding: 'structured',
     responseShape: 'array',
     responseTemplate: '',
     responseScript: '',
+    initialSpecModalOpen: false,
   }
 )
 
@@ -34,18 +38,119 @@ function updateScript(newScript: string) {
   emit('update:responseScript', newScript)
 }
 
-function handleInsertTemplate() {
-  updateScript('return [data: rows]')
+function handleInsertDefaultScript() {
+  updateScript(DEFAULT_GROOVY_RESPONSE_SCRIPT)
 }
 
 function handleClearScript() {
   updateScript('')
 }
 
+// 规范弹窗状态与交互
+const specModalOpen = ref(props.initialSpecModalOpen ?? false)
+const openerButtonRef = ref<HTMLButtonElement | null>(null)
+const modalContainerRef = ref<HTMLDivElement | null>(null)
+const closeButtonRef = ref<HTMLButtonElement | null>(null)
+const copyStatusMap = ref<Record<string, 'success' | 'error'>>({})
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+function openSpecModal() {
+  specModalOpen.value = true
+  nextTick(() => {
+    closeButtonRef.value?.focus()
+  })
+}
+
+function closeSpecModal() {
+  if (!specModalOpen.value) return
+  specModalOpen.value = false
+  nextTick(() => {
+    openerButtonRef.value?.focus()
+  })
+}
+
+function handleBackdropClick(event: MouseEvent) {
+  if (event.target === event.currentTarget) {
+    closeSpecModal()
+  }
+}
+
+function handleKeydown(event: KeyboardEvent) {
+  if (!specModalOpen.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeSpecModal()
+    return
+  }
+  if (event.key === 'Tab' && modalContainerRef.value) {
+    const focusable = modalContainerRef.value.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+    if (focusable.length > 0) {
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      const active = document.activeElement as HTMLElement | null
+      // 若活动元素不在弹窗容器内，重置回首个可聚焦元素
+      if (!active || !modalContainerRef.value.contains(active)) {
+        event.preventDefault()
+        first.focus()
+        return
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+  }
+}
+
+async function copyExampleCode(code: string, id: string, event?: MouseEvent | Event) {
+  const triggerBtn = (event?.currentTarget as HTMLElement | null) || (typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null)
+  let ok = false
+  try {
+    ok = await copyText(code)
+  } catch {
+    ok = false
+  }
+
+  // 无论成功还是降级 textarea 移除导致失焦，若弹窗仍处于打开状态，将焦点恢复到本次触发按钮（弹窗关闭后不可抢回焦点）
+  if (specModalOpen.value && triggerBtn && typeof triggerBtn.focus === 'function') {
+    triggerBtn.focus()
+  }
+
+  if (copyTimer) clearTimeout(copyTimer)
+  copyStatusMap.value = { [id]: ok ? 'success' : 'error' }
+
+  copyTimer = setTimeout(() => {
+    copyStatusMap.value = {}
+  }, 2000)
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleKeydown)
+  }
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleKeydown)
+  }
+  if (copyTimer) clearTimeout(copyTimer)
+})
+
 defineExpose({
   updateScript,
-  handleInsertTemplate,
-  handleClearScript
+  handleInsertDefaultScript,
+  handleClearScript,
+  openSpecModal,
+  closeSpecModal,
+  specModalOpen,
+  copyExampleCode,
 })
 </script>
 
@@ -61,12 +166,21 @@ defineExpose({
         </div>
         <div class="card-actions">
           <button
+            ref="openerButtonRef"
             type="button"
             class="btn ghost btn-xs"
-            @click="handleInsertTemplate"
-            title="填入初始模板 return [data: rows]"
+            @click="openSpecModal"
+            title="查看 GROOVY 规范与示例"
           >
-            <RotateCcw :size="11" /> 填入初始模板
+            <BookOpen :size="11" /> GROOVY 规范
+          </button>
+          <button
+            type="button"
+            class="btn ghost btn-xs"
+            @click="handleInsertDefaultScript"
+            :title="`填入默认脚本 ${DEFAULT_GROOVY_RESPONSE_SCRIPT}`"
+          >
+            <RotateCcw :size="11" /> 填入默认脚本
           </button>
           <button
             type="button"
@@ -86,7 +200,7 @@ defineExpose({
           :model-value="responseScript"
           label="Groovy 响应转换脚本"
           language="groovy"
-          placeholder="return [data: rows]"
+          :placeholder="DEFAULT_GROOVY_RESPONSE_SCRIPT"
           @update:model-value="updateScript"
         />
       </div>
@@ -99,6 +213,161 @@ defineExpose({
           <span v-else>• 脚本输出：<code>return</code> 的完整对象或数组将直接作为 HTTP 响应体</span>
           <span>• 响应编码：自动使用 <code>structured</code> 结构化模式</span>
           <span>• 实际结果：静态配置不执行脚本，真实响应请在「测试工作台」执行验证</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- GROOVY 规范弹窗 -->
+    <div
+      v-if="specModalOpen"
+      class="groovy-spec-backdrop"
+      @click="handleBackdropClick"
+    >
+      <div
+        ref="modalContainerRef"
+        class="groovy-spec-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="groovy-spec-title"
+        tabindex="-1"
+      >
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <BookOpen :size="16" class="modal-title-ico" />
+            <h3 id="groovy-spec-title" class="modal-title">GROOVY 响应转换规范</h3>
+            <span class="badge-tag pass">受限执行环境</span>
+          </div>
+          <button
+            ref="closeButtonRef"
+            type="button"
+            class="modal-close-btn"
+            @click="closeSpecModal"
+            title="关闭 (Escape)"
+            aria-label="关闭规范弹窗"
+          >
+            <X :size="16" />
+          </button>
+        </div>
+
+        <div class="modal-body">
+          <!-- 编辑与输出指南 -->
+          <section class="spec-section">
+            <h4 class="spec-section-title">编辑与输出说明</h4>
+            <div class="spec-info-card">
+              <ul class="spec-bullet-list">
+                <li>
+                  <strong>输入变量：</strong>仅 <code>rows</code>（SQL 最后一次查询的结果集对象数组）。键名严格来自 SQL 输出列别名且区分大小写；PostgreSQL 驼峰别名必须用双引号包裹，如 <code>AS "staffName"</code>。
+                </li>
+                <li>
+                  <strong>返回内容：</strong>脚本 <code>return</code> 为完整 HTTP JSON 响应（对象、数组或 <code>null</code>），平台不会自动包裹 <code>code</code>/<code>data</code>/<code>info</code>；根对象默认 0 条返回 <code>null</code>，1 条返回对象，多条直接报错（需收紧 WHERE 条件或改用数组）。
+                </li>
+                <li>
+                  <strong>字段来源：</strong>字段必须在 SQL 中显式查询，不能凭空生成机构或业务字段。
+                </li>
+                <li>
+                  <strong>保存与发布：</strong>手工修改仅改变当前界面草稿，修改脚本会使原测试证明失效，须在「测试工作台」显式测试验证通过后，再按原有流程保存和发布。
+                </li>
+              </ul>
+            </div>
+          </section>
+
+          <!-- 5 个常用示例 -->
+          <section class="spec-section">
+            <div class="section-title-row">
+              <h4 class="spec-section-title">常用脚本示例</h4>
+              <span class="spec-subtitle-hint">示例字段需改成 SQL 实际输出别名；复制仅写入剪贴板，不修改当前草稿</span>
+            </div>
+            <div class="examples-list">
+              <div
+                v-for="item in GROOVY_EXAMPLES"
+                :key="item.id"
+                class="example-card"
+              >
+                <div class="example-header">
+                  <div class="example-meta">
+                    <span class="example-title">{{ item.title }}</span>
+                    <span class="example-desc">{{ item.description }}</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-xs copy-btn"
+                    :class="{
+                      'copied': copyStatusMap[item.id] === 'success',
+                      'copy-failed': copyStatusMap[item.id] === 'error'
+                    }"
+                    @click="copyExampleCode(item.code, item.id, $event)"
+                    :title="`复制 ${item.title} 示例代码`"
+                    :aria-label="copyStatusMap[item.id] === 'error' ? '复制失败，请手动复制' : `复制 ${item.title} 示例代码`"
+                  >
+                    <Check v-if="copyStatusMap[item.id] === 'success'" :size="12" class="text-success" />
+                    <AlertCircle v-else-if="copyStatusMap[item.id] === 'error'" :size="12" class="text-danger" />
+                    <Copy v-else :size="12" />
+                    <span role="status" aria-live="polite">
+                      {{ copyStatusMap[item.id] === 'success' ? '已复制' : (copyStatusMap[item.id] === 'error' ? '复制失败，请手动复制' : '复制') }}
+                    </span>
+                  </button>
+                </div>
+                <pre class="example-code-block"><code>{{ item.code }}</code></pre>
+              </div>
+            </div>
+          </section>
+
+          <!-- 支持语法与安全限制 -->
+          <section class="spec-section">
+            <h4 class="spec-section-title">语法支持与安全限制</h4>
+            <div class="syntax-grid">
+              <div class="syntax-card allowed">
+                <div class="syntax-card-title text-success">✓ 明确支持语法</div>
+                <ul class="syntax-list">
+                  <li><strong>基础语法：</strong><code>def</code>、<code>return</code>、<code>if</code> 分支</li>
+                  <li><strong>数据结构：</strong>Map / List 字面量、固定字段访问、下标 <code>[]</code>、安全导航 <code>?.</code></li>
+                  <li><strong>表达式：</strong>三元运算符 <code>? :</code>、Elvis 操作符 <code>?:</code>、标量比较、布尔运算、<code>null</code> 判空</li>
+                  <li><strong>List 方法：</strong><code>groupBy</code>、<code>collect</code>、<code>findAll</code>、<code>unique</code></li>
+                  <li><strong>Map 方法：</strong><code>collect</code>（双参数）、<code>values</code>、<code>get</code></li>
+                  <li><strong>集合通用：</strong><code>size()</code>、<code>isEmpty()</code></li>
+                  <li><strong>行对象转换：</strong>保留 SQL 行类型的列表 <code>singleOrNull()</code>（无参数）</li>
+                </ul>
+              </div>
+
+              <div class="syntax-card forbidden">
+                <div class="syntax-card-title text-danger">✕ 不支持与禁用特性</div>
+                <ul class="syntax-list">
+                  <li>不支持导入（<code>import</code>）、注解（<code>@</code>）、类/方法定义、构造器</li>
+                  <li>不支持循环（<code>for</code>、<code>while</code>）</li>
+                  <li>不支持任意 API、字符串方法、字符串插值、算术运算</li>
+                  <li>不支持 <code>request</code> / <code>params</code> 变量（入参必须在 SQL 中处理）</li>
+                  <li>不支持文件系统、网络请求、系统执行与反射</li>
+                  <li>脚本中任何 <code>@</code> 和反斜杠 <code>\</code> 均直接拒绝</li>
+                </ul>
+              </div>
+            </div>
+
+            <!-- 执行限制与配额 -->
+            <div class="limits-card">
+              <div class="limits-title">配额与运行预算</div>
+              <div class="limits-items">
+                <span class="limit-chip">脚本大小 ≤ 16 KiB</span>
+                <span class="limit-chip">静态节点 ≤ 4000</span>
+                <span class="limit-chip">执行操作 ≤ 200,000 步</span>
+                <span class="limit-chip">超时限制 ≤ 500 ms</span>
+                <span class="limit-chip">输入行数 ≤ 10,000 行</span>
+                <span class="limit-chip">JSON 层级 ≤ 16 层</span>
+                <span class="limit-chip">输入与输出各≤256KiB</span>
+                <span class="limit-chip">受 SQL 最大返回行限制</span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="modal-footer">
+          <span class="footer-hint">提示：在测试工作台执行验证，确认预期后再保存发布</span>
+          <button
+            type="button"
+            class="btn secondary btn-sm"
+            @click="closeSpecModal"
+          >
+            关闭
+          </button>
         </div>
       </div>
     </div>
@@ -130,6 +399,7 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .title-with-badge {
@@ -153,6 +423,7 @@ defineExpose({
   font-size: 10.5px;
   padding: 1px 6px;
   border-radius: 4px;
+  font-weight: 500;
 }
 
 .badge-tag.pass {
@@ -177,6 +448,10 @@ defineExpose({
 
 .text-danger {
   color: #dc2626 !important;
+}
+
+.text-success {
+  color: #16a34a !important;
 }
 
 .field-hint-desc {
@@ -227,5 +502,322 @@ defineExpose({
   color: #0f172a;
   padding: 1px 4px;
   border-radius: 3px;
+}
+
+/* 规范弹窗样式 */
+.groovy-spec-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(2px);
+  z-index: 1050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.groovy-spec-modal {
+  width: 100%;
+  max-width: 680px;
+  max-height: 88vh;
+  background: #ffffff;
+  border-radius: 8px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  display: flex;
+  flex-direction: column;
+  outline: none;
+  border: 1px solid #cbd5e1;
+  box-sizing: border-box;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+}
+
+.modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-title-ico {
+  color: #0052d9;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.modal-close-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: #64748b;
+  padding: 4px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-close-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.modal-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.spec-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.spec-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.spec-subtitle-hint {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.spec-info-card {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 6px;
+  padding: 10px 14px;
+}
+
+.spec-bullet-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.spec-bullet-list code {
+  font-family: ui-monospace, 'SF Mono', Monaco, monospace;
+  background: #e2e8f0;
+  color: #0f172a;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.examples-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.example-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.example-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+  gap: 8px;
+}
+
+.example-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.example-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.example-desc {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.copy-btn {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: all 0.15s ease;
+}
+
+.copy-btn:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.copy-btn.copied {
+  background: #ecfdf5;
+  border-color: #86efac;
+  color: #15803d;
+}
+
+.copy-btn.copy-failed {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #dc2626;
+}
+
+.example-code-block {
+  margin: 0;
+  padding: 8px 10px;
+  background: #0f172a;
+  color: #f1f5f9;
+  font-family: ui-monospace, 'SF Mono', Monaco, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.syntax-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .syntax-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.syntax-card {
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.syntax-card.allowed {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+}
+
+.syntax-card.forbidden {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.syntax-card-title {
+  font-size: 12px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.syntax-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #334155;
+  line-height: 1.45;
+}
+
+.syntax-list code {
+  font-family: ui-monospace, 'SF Mono', Monaco, monospace;
+  background: rgba(0, 0, 0, 0.06);
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+
+.limits-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.limits-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.limits-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.limit-chip {
+  font-size: 11px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.footer-hint {
+  font-size: 11.5px;
+  color: #64748b;
 }
 </style>

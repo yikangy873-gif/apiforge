@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { transformSync } from 'esbuild'
 import ResponseConfigPanel from './ResponseConfigPanel.vue'
+import { DEFAULT_GROOVY_RESPONSE_SCRIPT, GROOVY_EXAMPLES } from '../../scriptResponse'
 
 async function render(props = {}) {
   return renderToString(createSSRApp(ResponseConfigPanel, props))
@@ -16,13 +17,17 @@ const script = compileScript(descriptor, { id: 'response-config-panel-test', gen
 const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
 const makeComponent = new Function(
   'context',
-  `const { defineComponent, computed, ref, watch } = context;
+  `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, nextTick } = context;
    const _defineComponent = defineComponent;
-   const RotateCcw={}, Code2={}, CodeEditor={};
+   const RotateCcw={}, Code2={}, BookOpen={}, X={}, Copy={}, Check={}, AlertCircle={}, CodeEditor={};
+   const DEFAULT_GROOVY_RESPONSE_SCRIPT = ${JSON.stringify(DEFAULT_GROOVY_RESPONSE_SCRIPT)};
+   const GROOVY_EXAMPLES = ${JSON.stringify(GROOVY_EXAMPLES)};
+   let mockCopyResult = true;
+   const copyText = async (text) => mockCopyResult;
    ${code};
-   return component;`
+   return { component, setMockCopyResult: (val) => { mockCopyResult = val; } };`
 )
-const component = makeComponent({ ...Vue })
+const { component, setMockCopyResult } = makeComponent({ ...Vue })
 
 describe('ResponseConfigPanel UI & Contract (SSR)', () => {
   it('renders Groovy script editor directly and removes old envelope / strategy UI', async () => {
@@ -30,7 +35,8 @@ describe('ResponseConfigPanel UI & Contract (SSR)', () => {
     // Should show Groovy editor elements
     expect(html).toContain('Groovy 转换脚本')
     expect(html).toContain('受限子集')
-    expect(html).toContain('填入初始模板')
+    expect(html).toContain('GROOVY 规范')
+    expect(html).toContain('填入默认脚本')
     expect(html).toContain('清空脚本')
     expect(html).toContain('rows 是 SQL 查询结果数组')
 
@@ -79,7 +85,8 @@ describe('ResponseConfigPanel Lifecycle & Event Emits', () => {
       responseShape: 'array' as const,
       responseEncoding: 'structured' as const,
       responseTemplate: '',
-      responseScript: ''
+      responseScript: '',
+      initialSpecModalOpen: false
     })
 
     component.setup(props, { emit, expose: () => {}, slots: {}, attrs: {} })
@@ -100,7 +107,8 @@ describe('ResponseConfigPanel Lifecycle & Event Emits', () => {
       responseShape: 'array' as const,
       responseEncoding: 'structured' as const,
       responseTemplate: '',
-      responseScript: 'return [count: rows.size()]'
+      responseScript: 'return [count: rows.size()]',
+      initialSpecModalOpen: false
     })
 
     component.setup(props, { emit, expose: () => {}, slots: {}, attrs: {} })
@@ -116,7 +124,8 @@ describe('ResponseConfigPanel Lifecycle & Event Emits', () => {
       responseShape: 'array' as const,
       responseEncoding: 'structured' as const,
       responseTemplate: '',
-      responseScript: ''
+      responseScript: '',
+      initialSpecModalOpen: false
     })
 
     let exposedState: any = {}
@@ -128,13 +137,13 @@ describe('ResponseConfigPanel Lifecycle & Event Emits', () => {
     })
     const methods = { ...instance, ...exposedState }
 
-    // 1. Initial template insert action
-    methods.handleInsertTemplate()
+    // 1. Initial template insert action -> 直接调用真实 handleInsertDefaultScript
+    methods.handleInsertDefaultScript()
     expect(emitted).toEqual([
       { event: 'update:responseTemplate', payload: '' },
       { event: 'update:responseShape', payload: 'array' },
       { event: 'update:responseEncoding', payload: 'structured' },
-      { event: 'update:responseScript', payload: 'return [data: rows]' }
+      { event: 'update:responseScript', payload: 'return rows.singleOrNull()' }
     ])
 
     // 2. Clear script action - must NOT revive shell, emits empty script and structured array defaults
@@ -156,5 +165,103 @@ describe('ResponseConfigPanel Lifecycle & Event Emits', () => {
       { event: 'update:responseEncoding', payload: 'structured' },
       { event: 'update:responseScript', payload: 'def r = rows; return r' }
     ])
+  })
+})
+
+describe('ResponseConfigPanel GROOVY Specification Dialog Interaction & Immutability', () => {
+  it('opens and closes modal, and copies examples without modifying the draft (0 emits)', async () => {
+    const emitted: { event: string; payload?: any }[] = []
+    const emit = (event: string, payload?: any) => emitted.push({ event, payload })
+
+    const props = Vue.reactive({
+      responseShape: 'array' as const,
+      responseEncoding: 'structured' as const,
+      responseTemplate: '',
+      responseScript: 'return rows.singleOrNull()',
+      initialSpecModalOpen: false
+    })
+
+    let exposedState: any = {}
+    const instance = component.setup(props, {
+      emit,
+      expose: (exp: any) => { exposedState = exp },
+      slots: {},
+      attrs: {}
+    })
+    const methods = { ...instance, ...exposedState }
+
+    expect(methods.specModalOpen.value).toBe(false)
+
+    // Open modal
+    methods.openSpecModal()
+    expect(methods.specModalOpen.value).toBe(true)
+
+    // Copy example 1 successfully
+    setMockCopyResult(true)
+    await methods.copyExampleCode('return rows.singleOrNull()', 'single-or-null')
+
+    // Copy example 5 with copy failure simulation
+    setMockCopyResult(false)
+    await methods.copyExampleCode('return [code: 200, data: rows]', 'custom-envelope')
+
+    // Close modal
+    methods.closeSpecModal()
+    expect(methods.specModalOpen.value).toBe(false)
+
+    // Critical assertion: none of opening, closing, or copying should emit any draft updates!
+    expect(emitted).toHaveLength(0)
+  })
+
+  it('renders modal content when open, checking required instructions, 5 examples, syntax, and quota', async () => {
+    const html = await render({
+      responseScript: 'return rows.singleOrNull()',
+      initialSpecModalOpen: true
+    })
+
+    // 1. Chinese editing instruction verification (需求 3)
+    expect(html).toContain('输入变量：')
+    expect(html).toContain('rows')
+    expect(html).toContain('PostgreSQL 驼峰别名必须用双引号包裹')
+    expect(html).toContain('AS &quot;staffName&quot;')
+    expect(html).toContain('平台不会自动包裹')
+    expect(html).toContain('0 条返回')
+    expect(html).toContain('1 条返回对象，多条直接报错（需收紧 WHERE 条件或改用数组）')
+    expect(html).toContain('字段必须在 SQL 中显式查询')
+    expect(html).toContain('手工修改仅改变当前界面草稿，修改脚本会使原测试证明失效')
+    expect(html).toContain('测试工作台')
+
+    // 2. 5 examples verification (需求 4)
+    expect(html).toContain('return rows.singleOrNull()')
+    expect(html).toContain('return rows')
+    expect(html).toContain('无数据为 []')
+    expect(html).toContain("def row = rows.singleOrNull(); return row == null ? null : [staffName: row[&#39;staffName&#39;], staffId: row[&#39;staffId&#39;]]")
+    expect(html).toContain("return rows.collect { [staffName: it[&#39;staffName&#39;], staffId: it[&#39;staffId&#39;]] }")
+    expect(html).toContain('return [code: 200, data: rows]')
+    expect(html).toContain('复制')
+
+    // 3. Supported and Unsupported Syntax verification (需求 5)
+    expect(html).toContain('明确支持语法')
+    expect(html).toContain('def')
+    expect(html).toContain('return')
+    expect(html).toContain('if')
+    expect(html).toContain('Map / List 字面量')
+    expect(html).toContain('groupBy')
+    expect(html).toContain('collect')
+    expect(html).toContain('findAll')
+    expect(html).toContain('unique')
+    expect(html).toContain('singleOrNull()')
+    expect(html).toContain('不支持导入')
+    expect(html).toContain('循环')
+    expect(html).toContain('request')
+    expect(html).toContain('反斜杠')
+
+    // 4. Resource quota & limitations verification (需求 5)
+    expect(html).toContain('16 KiB')
+    expect(html).toContain('4000')
+    expect(html).toContain('200,000 步')
+    expect(html).toContain('500 ms')
+    expect(html).toContain('10,000 行')
+    expect(html).toContain('16 层')
+    expect(html).toContain('输入与输出各≤256KiB')
   })
 })
