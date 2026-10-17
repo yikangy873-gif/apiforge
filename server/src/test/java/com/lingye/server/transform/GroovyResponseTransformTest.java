@@ -4,6 +4,23 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.*;
 import java.math.BigInteger;
 class GroovyResponseTransformTest {
+ @Test void singleOrNullPreservesZeroAndOneRowWithoutSelectingFromMany(){
+  String script="def row=rows.singleOrNull(); return row == null ? null : [id:row.id]";
+  GroovyResponseTransform.validate(script,Set.of("id"));
+  assertNull(GroovyResponseTransform.evaluate(script,List.of()));
+  assertEquals(Map.of("id",1),GroovyResponseTransform.evaluate(script,List.of(Map.of("id",1))));
+  var error=assertThrows(com.lingye.server.RuleException.class,()->GroovyResponseTransform.evaluate(script,List.of(Map.of("id","private-first"),Map.of("id","private-second"))));
+  assertEquals("Groovy 转换：单对象响应查询返回多行，请收紧查询条件或改用数组响应",error.getMessage());
+ }
+ @Test void singleOrNullKeepsSqlRowLineageForEveryFieldAccess(){
+  for(String access:List.of("row.missing","row['missing']","row.get('missing')"))
+   assertThrows(com.lingye.server.RuleException.class,()->GroovyResponseTransform.validate("def row=rows.singleOrNull(); return [id:"+access+"]",Set.of("id")));
+  assertDoesNotThrow(()->GroovyResponseTransform.validate("def row=rows.findAll { it.id != null }.singleOrNull(); return row == null ? null : [id:row.id]",Set.of("id")));
+ }
+ @Test void singleOrNullRejectsArgumentsAndNonRowCollections(){
+  for(String script:List.of("return rows.singleOrNull(0)","return rows.singleOrNull { it }","return [id:1].singleOrNull()","return 'x'.singleOrNull()","return [1].singleOrNull()"))
+   assertThrows(com.lingye.server.RuleException.class,()->GroovyResponseTransform.validate(script),script);
+ }
  static final String SCRIPT="""
  def orders = rows.groupBy { it.order_id }.collect { orderId, group ->
    def first = group[0]

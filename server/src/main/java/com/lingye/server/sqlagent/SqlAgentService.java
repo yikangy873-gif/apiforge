@@ -210,12 +210,17 @@ public final class SqlAgentService implements AutoCloseable {
         Source source = access.source(sourceId);
         LinkedHashMap<String, JsonNode> tables = new LinkedHashMap<>();
         for (JsonNode table : body.path("tables")) addTable(tables, table.path("schema").asString(""), text(table, "name", 128), source.schema());
-        var discovered = SqlTableReferences.analyze(draft.path("sql").asString());
-        if ("valid".equals(discovered.status())) for (var table : discovered.tables()) addTable(tables, table.schema(), table.name(), source.schema());
+        // An explicit selection is authoritative; an old draft must not restore removed tables.
+        if (tables.isEmpty()) {
+            var discovered = SqlTableReferences.analyze(draft.path("sql").asString());
+            if ("valid".equals(discovered.status())) for (var table : discovered.tables()) addTable(tables, table.schema(), table.name(), source.schema());
+        }
         require(!tables.isEmpty() && tables.size() <= 20, "最终必须选择 1 至 20 张表");
         ObjectNode context = object().put("dialect", "postgresql").put("currentSql", draft.path("sql").asString()).put("datasourceRevision", source.revision());
         context.put("requestMethod", draft.path("method").asString()).put("requestPathStyle", "GET".equals(draft.path("method").asString()) ? "flat" : "dotted");
         context.put("supportsGroovyResponse", true);
+        context.put("supportsSingleObjectResponse", true);
+        context.put("generationMode", "query-plan.v1");
         if(body.has("interactionMode")) context.set("interactionMode", body.path("interactionMode"));
         context.set("requestParameterTypes", JSON.valueToTree(List.of("string", "integer", "number", "boolean")));
         context.set("requirements", body.path("requirements").deepCopy()); context.set("relations", body.path("relations").deepCopy());
@@ -389,10 +394,22 @@ public final class SqlAgentService implements AutoCloseable {
         return result;
     }
     private static String safeTaskFailure(ObjectNode remote) {
+        switch (remote.path("errorCode").asString()) {
+            case "MODEL_TIMEOUT": return "模型响应超时，你的输入已保留，请稍后重新生成。";
+            case "MODEL_INCOMPLETE": return "模型输出未完成或被截断，你的输入已保留，请重新生成。";
+            case "MODEL_TRANSPORT_ERROR": return "模型连接中断，你的输入已保留，请稍后重试。";
+            case "QUERY_PLAN_INVALID": return "生成的查询计划未通过校验，请核对所选表、请求和返回 JSON 后重新生成。你的输入已保留。";
+            case "QUERY_PLAN_UNSUPPORTED": return "当前查询计划暂不支持这类需求，请简化为受支持的查询，或在工作台手动配置。你的输入已保留。";
+            default: break;
+        }
+        if ("MODEL_OUTPUT_INVALID".equals(remote.path("errorCode").asString()))
+            return "模型返回格式不符合要求，自动修复后仍未成功。你的输入已保留，请重新生成。";
         if ("VALIDATION_FAILED".equals(remote.path("errorCode").asString())) {
             // Only fixed local messages cross this boundary; upstream messages may contain private context.
             for (JsonNode diagnostic : remote.path("diagnostics")) {
                 switch (diagnostic.path("code").asString()) {
+                    case "QUERY_PLAN_INVALID": return "生成的查询计划未通过校验，请核对所选表、请求和返回 JSON 后重新生成。你的输入已保留。";
+                    case "QUERY_PLAN_UNSUPPORTED": return "当前查询计划暂不支持这类需求，请简化为受支持的查询，或在工作台手动配置。你的输入已保留。";
                     case "GROOVY_SYNTAX": return "生成的 Groovy 返回脚本语法无效，请重新生成完整脚本，检查括号和引号是否闭合。";
                     case "GROOVY_UNSUPPORTED": return "生成的 Groovy 返回脚本含不支持的语法，请按受限数据转换规则重新生成。";
                     case "EXAMPLE_PARAMETER_TYPE": return "生成的参数类型与最新请求 JSON 示例不一致，请重新生成；参数定义、请求示例和 SQL 应同步调整。";

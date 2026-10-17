@@ -260,9 +260,6 @@ const isPostApplyExpired = computed(() => {
   )
 })
 const canGenerate = computed(() => controller.canGenerate(props.statusData))
-const canDiscuss = computed(() => controller.canDiscuss(props.statusData))
-const canConfirmAndGenerate = computed(() => controller.canConfirmAndGenerate(props.statusData))
-const hasConfirmedDiscussion = computed(() => controller.canUseConversationLineage() || (controller.conversation.messages.value.length > 0 && !controller.isBusy.value))
 
 const canRetryPending = computed(() => !!controller.pendingCreate.value)
 const canRetryPolling = computed(() => {
@@ -295,6 +292,35 @@ const canApplyProposal = computed(() => {
     !controller.isBusy.value &&
     !controller.cancelling.value
   )
+})
+
+const isNewProposal = computed(() => {
+  return (
+    !!controller.activeProposal.value &&
+    !controller.conversation.isApplied.value &&
+    !isProposalExpired.value &&
+    !isPostApplyExpired.value
+  )
+})
+
+const activeClarificationQuestions = computed(() => {
+  if (controller.isClarificationExpired?.()) {
+    return []
+  }
+  return controller.activeTask.value?.result?.questions || []
+})
+
+const activeTaskIdForChat = computed(() => {
+  if (controller.activeTask.value?.status === 'needs_clarification') {
+    if (controller.isClarificationExpired?.()) {
+      return ''
+    }
+    return controller.currentTaskId.value
+  }
+  if (isProposalExpired.value || isPostApplyExpired.value) {
+    return ''
+  }
+  return controller.currentTaskId.value
 })
 
 const hasUnappliedProposal = computed(() => {
@@ -399,16 +425,16 @@ const proposalStatusText = computed(() => {
   if (controller.conversation.isApplied.value) {
     return '已应用到草稿'
   }
+  if (!controller.activeProposal.value) {
+    if (controller.isBusy.value) {
+      return '生成中...'
+    }
+    return '当前草稿/尚未生成新提案'
+  }
   if (isProposalExpired.value) {
-    return '⚠️ 提案已过期（需求或配置已改，请重新生成）'
+    return '⚠️ 提案已过期（选表或需求已改，请以当前选表重新生成）'
   }
-  if (controller.activeProposal.value) {
-    return '新生成提案（静态校验通过）'
-  }
-  if (controller.isBusy.value) {
-    return '生成中...'
-  }
-  return '当前草稿/尚未生成新提案'
+  return '新生成提案（静态校验通过）'
 })
 
 async function handleCopySql() {
@@ -449,18 +475,12 @@ function handleGoToTest() {
   emit('close')
 }
 
-const canRefine = computed(() => controller.canRefine())
-
-function handleSendMessage(text: string) {
-  controller.discussTask(text, props.statusData)
+function handleGenerate(text?: string) {
+  controller.generateTask(props.statusData, { text })
 }
 
-function handleRefineMessage(text: string) {
-  controller.discussTask(text, props.statusData)
-}
-
-function handleConfirmAndGenerate() {
-  controller.confirmAndGenerateTask(props.statusData)
+function handleConfirmAndGenerate(text?: string) {
+  handleGenerate(text)
 }
 
 function handleSubmitClarification() {
@@ -641,21 +661,16 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
             :task-error="controller.taskError.value"
             :task-error-code="controller.taskErrorCode.value"
             :task-request-id="controller.taskRequestId.value"
-            :clarification-questions="controller.activeTask.value?.result?.questions"
+            :clarification-questions="activeClarificationQuestions"
             :clarification-answers="controller.clarificationAnswers.value"
-            :can-send="canDiscuss"
-            :can-generate-proposal="canConfirmAndGenerate"
-            :has-confirmed-discussion="hasConfirmedDiscussion"
+            :can-generate="canGenerate"
             :active-task-status="controller.activeTask.value?.status"
             :last-ready-task-id="controller.conversation.lastReadyTaskId.value"
-            :can-refine="canRefine"
             :composer-text="controller.conversation.composerText.value"
-            :current-task-id="controller.currentTaskId.value"
+            :current-task-id="activeTaskIdForChat"
             :can-retry-pending="canRetryPending"
             :can-retry-polling="canRetryPolling"
-            @send="handleSendMessage"
-            @refine="handleRefineMessage"
-            @generate="handleConfirmAndGenerate"
+            @generate="handleGenerate"
             @submit-clarification="handleSubmitClarification"
             @retry-pending="controller.retryPendingCreate(statusData)"
             @retry-polling="controller.retryPolling(statusData)"
@@ -739,7 +754,8 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
                     <span class="code-lang">POSTGRESQL</span>
                   </span>
                   <span v-if="!controller.activeProposal.value && props.form.sql" class="draft-tag">当前草稿</span>
-                  <span v-else-if="controller.activeProposal.value" class="proposal-tag">新生成提案</span>
+                  <span v-else-if="isNewProposal" class="proposal-tag">新生成提案</span>
+                  <span v-else-if="controller.activeProposal.value" class="expired-tag">提案已过期</span>
                 </div>
                 <div class="code-toolbar-right">
                   <span v-if="sqlLineCount > 0" class="code-lines-count">{{ sqlLineCount }} 行</span>
@@ -796,7 +812,8 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
                     <span class="code-lang">{{ displayScript.trim().startsWith('{') ? 'JSON' : 'GROOVY' }}</span>
                   </span>
                   <span v-if="!controller.activeProposal.value && displayScript" class="draft-tag">当前草稿</span>
-                  <span v-else-if="controller.activeProposal.value" class="proposal-tag">新生成提案</span>
+                  <span v-else-if="isNewProposal" class="proposal-tag">新生成提案</span>
+                  <span v-else-if="controller.activeProposal.value" class="expired-tag">提案已过期</span>
                 </div>
                 <div class="code-toolbar-right">
                   <span v-if="scriptLineCount > 0" class="code-lines-count">{{ scriptLineCount }} 行</span>
@@ -1504,6 +1521,16 @@ function handleUpdateSelectedTables(tables: TableSelection[]) {
   color: #34d399;
   background: rgba(16, 185, 129, 0.12);
   border: 1px solid rgba(16, 185, 129, 0.3);
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-weight: 500;
+}
+
+.expired-tag {
+  font-size: 11px;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.3);
   padding: 1px 7px;
   border-radius: 4px;
   font-weight: 500;

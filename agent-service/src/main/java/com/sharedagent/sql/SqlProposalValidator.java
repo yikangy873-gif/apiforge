@@ -81,6 +81,11 @@ public final class SqlProposalValidator {
         try {
             if(context != null && context.has("supportsGroovyResponse")) require(context.path("supportsGroovyResponse").isBoolean(),"CONTEXT_INVALID","supportsGroovyResponse 必须为布尔值");
             require(context != null && context.isObject(), "CONTEXT_INVALID", "context 必须为对象");
+            if(context.has("supportsSingleObjectResponse")) {
+                require(context.path("supportsSingleObjectResponse").isBoolean(), "CONTEXT_INVALID", "supportsSingleObjectResponse 必须为布尔值");
+                require(!context.path("supportsSingleObjectResponse").asBoolean() || context.path("supportsGroovyResponse").asBoolean(false),
+                    "CONTEXT_INVALID", "单对象返回能力需要 Groovy 响应转换能力");
+            }
             SqlDiscussion.validateContext(context);
             require(bytes(context) <= 131_072, "CONTEXT_LIMIT", "上下文不能超过 128 KiB");
             require("postgresql".equals(context.path("dialect").asString()), "CONTEXT_INVALID", "仅支持 postgresql");
@@ -220,14 +225,14 @@ public final class SqlProposalValidator {
             parameters 所有字段必填；未用 itemType/defaultValue 填 null。requestPath 为点分对象路径。requestExample 固定为 {"json":"JSON对象字符串"}，示例值必须符合类型和必填/空值规则。
             context.requestParameterTypes 若存在，只使用其中的参数类型。requestMethod=GET 或 requestPathStyle=flat 时，requestPath 必须等于参数名，requestExample 使用同名顶层字段；POST/dotted 才允许 data.id 等嵌套路径。不要静默改变用户指定的路径，发生冲突时追问。
             responseContract.fields/outputFields 始终按 SQL 真实输出列顺序完全一致，不能填转换后的 JSON 字段。没有转换时 envelope=null，缺乏最多一行证明使用 array/rows；不得擅自 LIMIT 1 隐藏多行业务歧义。
-            当 context.supportsGroovyResponse=true 且需要响应封装或嵌套对象/数组时，使用 SQL 查询平面行 + 受限 Groovy 数据转换。responseContract.shape=array，envelope={"json":"编码后的描述符对象字符串"}；描述符严格包含 version="groovy-response.v1" 和 script="完整Groovy脚本文本"。不要生成 SQL JSONB 根节点或 {{row.response}}，不要生成流程配置。脚本 return 用户要求的完整对象/数组/null；shape=array 只描述 SQL 输入行，不允许因此改变最终 JSON 的形状。
-            转换脚本的唯一输入是 rows（SQL 查询结果的对象数组），仅支持 def 局部变量、return、if，Map/List 字面量、固定字段或下标、三元/Elvis、比较及布尔表达式。允许 List 的 groupBy/collect/findAll/unique，Map 的 collect（两个参数 key, values）/values/get，集合 size/isEmpty。禁止 import、注解、构造器、类/方法定义、循环、任意系统/文件/网络/反射调用，禁止调用 Groovy JSON 编码器，直接 return Map/List。每个字段读取必须对应 SQL 输出别名；缺失字段报错，null 使用 ?. 或 Elvis 处理。Groovy 源码内不使用反斜杠转义；此限制不适用于外层 JSON 编码，外层 JSON 和 envelope.json 的双重 JSON 字符串必须正确转义双引号与换行。
-            脚本必须完整且语法有效：每个 [ 都以 ] 结束、每个 { 都以 } 结束；最外层 return Map 也必须有结尾 ]，不能用 } 替代。生成前检查完整脚本，不只检查外层 JSON。收到 GROOVY_SYNTAX 诊断时修复 envelope.json 内 script 的完整内容，保留原业务需求、SQL、参数和字段映射，重新输出完整提案，不输出零散补丁。
+            当 context.supportsGroovyResponse=true 且需要响应封装或嵌套对象/数组时，使用 SQL 查询平面行 + 受限 Groovy 数据转换。responseContract.shape=array，envelope 为原生对象 {"version":"groovy-response.v1","script":"完整Groovy脚本文本"}，不再嵌套 json 字符串字段。不要生成 SQL JSONB 根节点或 {{row.response}}，不要生成流程配置。脚本 return 用户要求的完整对象/数组/null；shape=array 只描述 SQL 输入行，不允许因此改变最终 JSON 的形状。
+            转换脚本的唯一输入是 rows（SQL 查询结果的对象数组），仅支持 def 局部变量、return、if，Map/List 字面量、固定字段或下标、三元/Elvis、比较及布尔表达式。允许 List 的 groupBy/collect/findAll/unique，Map 的 collect（两个参数 key, values）/values/get，集合 size/isEmpty。禁止 import、注解、构造器、类/方法定义、循环、任意系统/文件/网络/反射调用，禁止调用 Groovy JSON 编码器，直接 return Map/List。每个字段读取必须对应 SQL 输出别名；缺失字段报错，null 使用 ?. 或 Elvis 处理。Groovy 源码内不使用反斜杠转义；此限制不适用于外层 JSON 编码，只需对 envelope.script 进行一层 JSON 字符串转义，双引号与换行由这一层表达。
+            脚本必须完整且语法有效：每个 [ 都以 ] 结束、每个 { 都以 } 结束；最外层 return Map 也必须有结尾 ]，不能用 } 替代。生成前检查完整脚本，不只检查外层 JSON。收到 GROOVY_SYNTAX 诊断时修复 envelope.script 的完整内容，保留原业务需求、SQL、参数和字段映射，重新输出完整提案，不输出零散补丁。
             例如：def orders = rows.groupBy { it.order_id }.collect { id, group -> def first = group[0]; [orderCode:first.order_code, taches:group.findAll { it.tache_id != null }.unique { it.tache_id }.collect { [name:it.tache_name] }] }; return [code:200,success:true,data:[orders:orders],msg:'操作成功']。此示例仅示范语法，字段和关系必须改为本轮真实快照。若无订单 rows=[] 则 orders=[]。单对象业务查询应先确定唯一规则，不能随意取第一行。
             对一对多数组必须使用明确主键分组和子项主键去重；不可仅靠姓名、地址或文本相同就认为同一条记录。多个子集合 JOIN 可能造成行数乘积，需说明或澄清关联与基数；分页先限定主记录再连接明细，不能对最终展开行截断导致半个数组。嵌套字符串、大整数、null、空数组语义保持；业务示例值不写死，仅已确定的协议 code/success/msg 可作为常量。静态校验不能证明转换结果，测试由用户显式触发。
             usedTables 只列实际引用的已选基础表（不包含 CTE 名）。不要声称静态校验能够证明数据库当前权限、实际类型、性能或业务结果。
-            """ + "\n合法 envelope 编码示例（直接作为 responseContract.envelope 的对象值）："
-                + JSON.createObjectNode().put("json", JSON.createObjectNode().put("version", "groovy-response.v1").put("script", "return [code:200,data:rows]").toString()).toString()
-                + "\nscript 使用 Groovy 单引号字符串可减少转义，但 envelope.json 仍然是 JSON 字符串，不是对象。";
+            """ + "\n合法 envelope 原生对象示例（直接作为 responseContract.envelope 的对象值）："
+                + JSON.createObjectNode().put("version", "groovy-response.v1").put("script", "return [code:200,data:rows]").toString()
+                + "\nscript 使用 Groovy 单引号字符串可减少转义。envelope 是包含 version/script 的对象；公共接口所需的描述符编码由服务端完成。";
     }
 }

@@ -26,22 +26,17 @@ const props = defineProps<{
   taskRequestId: string | null
   clarificationQuestions?: SqlAgentClarificationQuestion[]
   clarificationAnswers: Record<string, string>
-  canSend: boolean
+  canGenerate: boolean
   activeTaskStatus?: string
   lastReadyTaskId?: string
-  canRefine?: boolean
   composerText: string
   currentTaskId?: string
   canRetryPending?: boolean
   canRetryPolling?: boolean
-  canGenerateProposal?: boolean
-  hasConfirmedDiscussion?: boolean
 }>()
 
 const emit = defineEmits<{
-  (e: 'send', text: string): void
-  (e: 'refine', text: string): void
-  (e: 'generate'): void
+  (e: 'generate', text?: string): void
   (e: 'submitClarification'): void
   (e: 'retryPending'): void
   (e: 'retryPolling'): void
@@ -77,28 +72,16 @@ function handleKeyDown(e: KeyboardEvent) {
 
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
     e.preventDefault()
-    handleSend()
+    handleGenerate()
   }
 }
 
-function handleSend() {
+function handleGenerate() {
+  if (!props.canGenerate || props.isBusy || props.cancelling) {
+    return
+  }
   const text = props.composerText.trim()
-  if (!text || !props.canSend || props.isBusy || props.cancelling) {
-    return
-  }
-
-  if (props.canRefine) {
-    emit('refine', text)
-  } else {
-    emit('send', text)
-  }
-}
-
-function handleConfirmAndGenerate() {
-  if (!props.canGenerateProposal || props.isBusy || props.cancelling) {
-    return
-  }
-  emit('generate')
+  emit('generate', text)
 }
 
 function handleApplySuggestion(action: string) {
@@ -120,15 +103,33 @@ const statusText = computed(() => {
     case 'preparing_context':
       return '正在读取真实表结构与配置…'
     case 'understanding':
-      return '正在理解业务逻辑与关联规则…'
+      return '正在理解需求…'
     case 'generating':
-      return '正在生成 SQL 提案…'
+      return '正在生成配置…'
     case 'validating':
-      return '正在静态校验生成结果…'
+      return '正在校验配置…'
     default:
       return '处理中…'
   }
 })
+
+function getDisplayChangeSummary(msg: ChatMessageAssistant): string[] {
+  const summary = msg.proposal?.changeSummary
+  if (!summary || !summary.length) return []
+  const content = msg.content || ''
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of summary) {
+    const item = typeof raw === 'string' ? raw.trim() : ''
+    if (!item) continue
+    if (seen.has(item)) continue
+    seen.add(item)
+    if (!content.includes(item)) {
+      result.push(item)
+    }
+  }
+  return result
+}
 </script>
 
 <template>
@@ -185,7 +186,7 @@ const statusText = computed(() => {
         </div>
         <h3 class="empty-title">选好数据表，用对话生成 SQL</h3>
         <p class="empty-desc">
-          在下方直接输入你的业务逻辑、关联规则，或粘贴请求/返回 JSON 示例。可先讨论再确认生成，SQL Agent 将基于真实表结构为你生成配置。
+          在下方描述查询需求，或粘贴请求/返回 JSON 示例。SQL Agent 将基于真实表结构为你生成配置。支持单表或 2–3 表 INNER 等值关联查询，返回示例支持平面单对象（0 条为 null、1 条为对象、多条报错）或单行数组，兼容保留原根数组。缺少机构字段所需表会由后端明确追问补选，不支持的查询会明确提示。生成后请预览并手动应用到草稿进行测试。
         </p>
       </div>
 
@@ -222,6 +223,23 @@ const statusText = computed(() => {
           <div class="message-content assistant-bubble">
             <div class="message-text">{{ (msg as ChatMessageAssistant).content }}</div>
 
+            <!-- Result Change Summary -->
+            <div
+              v-if="getDisplayChangeSummary(msg as ChatMessageAssistant).length"
+              class="proposal-summary-card"
+            >
+              <div class="summary-card-title">结果摘要</div>
+              <ul class="summary-card-list">
+                <li
+                  v-for="(item, idx) in getDisplayChangeSummary(msg as ChatMessageAssistant)"
+                  :key="idx"
+                  class="summary-card-item"
+                >
+                  {{ item }}
+                </li>
+              </ul>
+            </div>
+
             <!-- Clarification Questions in message -->
             <div
               v-if="(msg as ChatMessageAssistant).status === 'needs_clarification' && (msg as ChatMessageAssistant).questions?.length"
@@ -230,7 +248,7 @@ const statusText = computed(() => {
             >
               <div class="clarification-header">
                 <AlertCircle :size="14" />
-                <span>{{ (msg as ChatMessageAssistant).taskId === currentTaskId && !(msg as ChatMessageAssistant).answeredQuestions ? '规则澄清' : '历史规则澄清（只读）' }}</span>
+                <span>{{ (msg as ChatMessageAssistant).taskId === currentTaskId && !(msg as ChatMessageAssistant).answeredQuestions ? '需求追问与规则澄清' : '历史规则澄清（只读）' }}</span>
               </div>
               <div
                 v-for="q in (msg as ChatMessageAssistant).questions"
@@ -244,7 +262,7 @@ const statusText = computed(() => {
                   :value="clarificationAnswers[q.id] || ''"
                   type="text"
                   class="clarification-input"
-                  placeholder="填写你的确认说明…"
+                  placeholder="填写说明以明确需求…"
                   :disabled="isBusy || cancelling"
                   @input="emit('update:clarificationAnswer', { id: q.id, val: ($event.target as HTMLInputElement).value })"
                 />
@@ -389,7 +407,7 @@ const statusText = computed(() => {
           :value="composerText"
           class="composer-textarea"
           rows="3"
-          placeholder="继续描述业务逻辑、关联关系，或粘贴 JSON…"
+          placeholder="描述单表或 2–3 表 INNER 等值关联查询，或粘贴请求/返回 JSON 示例（平面单对象或单行数组）"
           :disabled="isBusy || cancelling"
           @compositionstart="isComposing = true"
           @compositionend="isComposing = false"
@@ -400,27 +418,17 @@ const statusText = computed(() => {
         <div class="composer-actions">
           <span class="shortcut-tip">
             <CornerDownLeft :size="11" />
-            <span>Ctrl/Cmd+Enter 发送</span>
+            <span>Ctrl/Cmd+Enter 生成 SQL</span>
           </span>
           <button
             type="button"
-            class="btn-send"
-            :disabled="!composerText.trim() || !canSend || isBusy || cancelling"
-            title="发送讨论需求"
-            @click="handleSend"
-          >
-            <Send :size="14" />
-            <span>发送</span>
-          </button>
-          <button
-            type="button"
-            class="btn-confirm-generate"
-            :disabled="!canGenerateProposal || isBusy || cancelling"
-            title="确认需求并开始生成 SQL 及配置"
-            @click="handleConfirmAndGenerate"
+            class="btn-generate-sql"
+            :disabled="!canGenerate || isBusy || cancelling"
+            title="生成 SQL 及配置"
+            @click="handleGenerate"
           >
             <Sparkles :size="14" />
-            <span>确认并生成</span>
+            <span>生成 SQL</span>
           </button>
         </div>
       </div>
@@ -631,6 +639,34 @@ const statusText = computed(() => {
   word-break: break-word;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* Proposal result change summary card */
+.proposal-summary-card {
+  margin-top: 8px;
+  padding: 8px 12px;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-left: 3px solid #3b82f6;
+  border-radius: 6px;
+}
+
+.summary-card-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 4px;
+}
+
+.summary-card-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.summary-card-item {
+  line-height: 1.5;
 }
 
 .message-attachments {
@@ -974,37 +1010,12 @@ const statusText = computed(() => {
   color: #94a3b8;
 }
 
-.btn-send {
-  background-color: #2563eb;
+.btn-generate-sql {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
   color: #ffffff;
   border: none;
   border-radius: 6px;
-  padding: 4px 12px;
-  font-size: 12px;
-  font-weight: 500;
-  font-family: inherit;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.btn-send:hover:not(:disabled) {
-  background-color: #1d4ed8;
-}
-
-.btn-send:disabled {
-  background-color: #cbd5e1;
-  cursor: not-allowed;
-}
-
-.btn-confirm-generate {
-  background: linear-gradient(135deg, #10b981, #059669);
-  color: #ffffff;
-  border: none;
-  border-radius: 6px;
-  padding: 4px 12px;
+  padding: 4px 14px;
   font-size: 12px;
   font-weight: 500;
   font-family: inherit;
@@ -1015,11 +1026,11 @@ const statusText = computed(() => {
   transition: opacity 0.15s ease, background 0.15s ease;
 }
 
-.btn-confirm-generate:hover:not(:disabled) {
-  opacity: 0.92;
+.btn-generate-sql:hover:not(:disabled) {
+  background: linear-gradient(135deg, #1d4ed8, #1e40af);
 }
 
-.btn-confirm-generate:disabled {
+.btn-generate-sql:disabled {
   background: #cbd5e1;
   color: #ffffff;
   cursor: not-allowed;

@@ -1,6 +1,18 @@
+> 2026-10-16 最新：工作台固定由服务端写入 `context.generationMode=query-plan.v1`，模型返回封闭查询计划，程序编译现有公共 proposal；无自由 SQL/Groovy 回退。详见 [查询计划合同](../../docs/设计/2026-10-16-SQL查询计划合同.md)。单入口生成/手动应用边界不变，discuss 与旧公共调用方保留兼容。
+
+同日新增受限 2–3 表 INNER JOIN 计划；顶层平面对象示例可保留最终单对象。调用方可声明布尔 `context.supportsSingleObjectResponse`，true 时必须同时支持 Groovy 转换。编译器才会使用 `rows.singleOrNull()`：0条null、1条对象、多条固定错误。公共 `responseContract.shape=array` 仅表示脚本输入，不表示最终响应一定为数组。缺字段/不支持形状等可确定问题通过同一授权、校验、截止时间与终结路径返回 `needs_clarification`，无须调用模型。
+
 > 2026-10-16 扩展：脚本模式新增受限 Groovy 响应转换，见 [完整合同](../../docs/设计/2026-10-16-Groovy响应转换合同.md)。该扩展取代下文一期中“不支持响应外壳/仅五字段”的限制；其余身份、只读 SQL、显式应用边界不变。
 
 # SQL Agent 调用合同 v1
+
+## 单入口生成与模型编码（2026-10-16 后续调整）
+
+工作台统一使用生成入口，有歧义才通过 needs_clarification 追问。discuss/discussed 仍为兼容合同，不再要求用户先讨论再确认生成。
+
+模型专属 Schema 由 `SqlModelOutput.schema()` 派生：仅将 `responseContract.envelope` 改为原生 `{version:"groovy-response.v1",script:"..."}` 或 null，避免模型生成双重 JSON 字符串。服务端先严格检查模型结构，再用 JSON 序列化器无损编码回公共 `envelope.json`，然后执行原有 SQL/参数/示例/Groovy 校验。公共 Schema、工作台补丁和应用门禁不变；未知字段不通过转换丢弃。
+
+只兼容剥离完整单层 JSON 代码围栏，不截取混合文本或修补 JSON 内容；剥离后仍执行严格解析。格式失败仅记录固定类别和数字行列位置，不记录模型原文或解析异常 cause；有限修复在局部内存中携带有界失败正文与安全原因，正文不写任务存储/日志，解析成功即从修复提示中移除。保持最多三次总调用、一次格式修复及原有总时限。网络/拒绝/截断不当作 JSON 格式错误重试。
 
 ## 讨论与显式生成扩展（2026-10-16）
 
@@ -24,7 +36,7 @@
 
 本合同对应当前公共服务实现：Agent 为 `sql-interface`，能力版本为 `sql.generate.v1`，产物类型为 `sql-interface-proposal`。第一阶段只注册 SQL Agent，Vue Agent 尚不可调用。公共服务生成草稿并做静态校验，不连接业务数据库，也不执行、保存或发布 SQL 接口。
 
-机器可读入口为 [openapi.yaml](./openapi.yaml)。[sql-generate-v1.schema.json](./sql-generate-v1.schema.json) 由 Java 的 `SqlProposalValidator.outputSchema()` 直接导出，是模型输出的唯一结构合同；它不包含服务器附加的任务状态、验证结论或身份信息。管理接口另见 [admin-api.md](./admin-api.md)。
+机器可读入口为 [openapi.yaml](./openapi.yaml)。[sql-generate-v1.schema.json](./sql-generate-v1.schema.json) 由 Java 的 `SqlProposalValidator.outputSchema()` 直接导出，是公共提案结果的结构合同；它不包含服务器附加的任务状态、验证结论或身份信息。管理接口另见 [admin-api.md](./admin-api.md)。
 
 ## 身份和调用范围
 

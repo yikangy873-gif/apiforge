@@ -201,6 +201,17 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     return captureSourceSnapshot() === readySourceSnapshot.value
   }
 
+  function hasSelectedTablesChangedSinceLaunch(): boolean {
+    if (!activeTaskSourceSnapshot.value) return false
+    try {
+      const snap = JSON.parse(activeTaskSourceSnapshot.value)
+      const currentTables = (getForm().selectedTables || []).map(t => ({ schema: t.schema, name: t.name }))
+      return JSON.stringify(snap.tables || []) !== JSON.stringify(currentTables)
+    } catch {
+      return false
+    }
+  }
+
 
   function stopPolling() {
     if (pollTimeoutTimer) {
@@ -460,8 +471,14 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     }
   }
 
+  function isClarificationExpired(): boolean {
+    if (activeTask.value?.status !== 'needs_clarification') return false
+    if (!activeTaskBaseline.value) return false
+    return captureInputsBaseline() !== activeTaskBaseline.value
+  }
+
   function isProposalExpired(): boolean {
-    if (!activeProposal.value) return false
+    if (!activeProposal.value) return true
     if (hasNewerRoundStarted.value) return true
     if (activeTask.value?.status === 'needs_clarification') return true
     if (conversation.composerText.value.trim().length > 0) return true
@@ -491,6 +508,10 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
   }
 
   function canConfirmAndGenerate(statusData: SqlAgentStatus | null, text?: string): boolean {
+    return canGenerate(statusData, text)
+  }
+
+  function canGenerate(statusData: SqlAgentStatus | null, text?: string): boolean {
     if (!isOpen.value) return false
     if (isBusy.value || cancelling.value || applying.value || isCreating.value) return false
     if (!statusData || statusData.enabled !== true) return false
@@ -506,16 +527,19 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
 
       const effectiveText = (text !== undefined && text !== '' ? text : conversation.composerText.value).trim() || businessLogic.value.trim()
       const hasText = !!effectiveText
-      const hasLineage = canUseConversationLineage()
-      if (!hasText && !hasLineage) return false
+      const hasExamples = !!(
+        (conversation.requestJson.value && conversation.requestJson.value.trim()) ||
+        (conversation.responseJson.value && conversation.responseJson.value.trim())
+      ) && conversation.areExamplesValid.value
+      const hasLineage = canUseConversationLineage() || canRefine()
+
+      if (!hasText && !hasExamples && !hasLineage) {
+        return false
+      }
     } catch {
       return false
     }
     return true
-  }
-
-  function canGenerate(statusData: SqlAgentStatus | null, text?: string): boolean {
-    return canConfirmAndGenerate(statusData, text) || canDiscuss(statusData, text)
   }
 
 
@@ -552,6 +576,18 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
           return
         }
 
+        if (hasSelectedTablesChangedSinceLaunch()) {
+          stopPolling()
+          isBusy.value = false
+          activeTask.value = null
+          currentTaskId.value = ''
+          conversation.recordSystemMessage(
+            '数据表选择已在处理过程中变更，旧结果已被忽略。请以当前选表重新发起。',
+            'warning'
+          )
+          return
+        }
+
         activeTask.value = polled
 
         if (polled.status === 'discussed') {
@@ -567,7 +603,11 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
           // Use activeTaskBaseline bound when task was created (Defect 1 & 8)
           proposalBaselineSnapshot.value = activeTaskBaseline.value
           readySourceSnapshot.value = activeTaskSourceSnapshot.value
-          conversation.recordAssistantProposal(polled.id, polled.result.proposal)
+          conversation.recordAssistantProposal(
+            polled.id,
+            polled.result.proposal,
+            polled.result?.message || '配置已生成。确认后可应用到草稿，再前往测试工作台。'
+          )
           confirmedSourceSnapshot.value = activeTaskSourceSnapshot.value
           isBusy.value = false
         } else if (polled.status === 'needs_clarification') {
@@ -745,6 +785,18 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       // Result confirmed from server
       isCreating.value = false
       pendingCreate.value = null
+
+      if (hasSelectedTablesChangedSinceLaunch()) {
+        isBusy.value = false
+        activeTask.value = null
+        currentTaskId.value = ''
+        conversation.recordSystemMessage(
+          '数据表选择已在处理过程中变更，旧结果已被忽略。请以当前选表重新发起。',
+          'warning'
+        )
+        return
+      }
+
       currentTaskId.value = task.id
       activeTask.value = task
       // Bind this task to its immutable generation baseline (Defect 8)
@@ -767,7 +819,11 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
         proposalBaselineSnapshot.value = taskBaseline
         readySourceSnapshot.value = taskSourceSnapshot
         confirmedSourceSnapshot.value = taskSourceSnapshot
-        conversation.recordAssistantProposal(task.id, task.result.proposal)
+        conversation.recordAssistantProposal(
+          task.id,
+          task.result.proposal,
+          task.result?.message || '配置已生成。确认后可应用到草稿，再前往测试工作台。'
+        )
         isBusy.value = false
       } else if (task.status === 'needs_clarification') {
         confirmedSourceSnapshot.value = taskSourceSnapshot
@@ -827,7 +883,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
 
   async function generateTask(
     arg1?: EndpointInput | SqlAgentStatus | null,
-    arg2?: Endpoint | boolean | { isContinue?: boolean; isRefine?: boolean } | null,
+    arg2?: Endpoint | boolean | { isContinue?: boolean; isRefine?: boolean; text?: string } | null,
     arg3?: SqlAgentStatus | boolean | null,
     arg4?: boolean,
     arg5?: boolean
@@ -837,6 +893,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     let statusData: SqlAgentStatus | null
     let isContinue = false
     let isRefine = false
+    let explicitText: string | undefined
 
     // Signature disambiguation
     if (arg1 && typeof arg1 === 'object' && ('datasourceId' in arg1 || 'method' in arg1)) {
@@ -852,10 +909,11 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       if (typeof arg2 === 'boolean') {
         isContinue = arg2
         isRefine = typeof arg3 === 'boolean' ? arg3 : false
-      } else if (arg2 && typeof arg2 === 'object' && ('isContinue' in arg2 || 'isRefine' in arg2)) {
-        const flags = arg2 as { isContinue?: boolean; isRefine?: boolean }
+      } else if (arg2 && typeof arg2 === 'object' && ('isContinue' in arg2 || 'isRefine' in arg2 || 'text' in arg2)) {
+        const flags = arg2 as { isContinue?: boolean; isRefine?: boolean; text?: string }
         isContinue = !!flags.isContinue
         isRefine = !!flags.isRefine
+        explicitText = flags.text
       } else {
         isContinue = false
         isRefine = false
@@ -864,7 +922,27 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       ep = getEndpoint()
     }
 
-    if (!canGenerate(statusData)) return
+    const effectiveText = (explicitText !== undefined && explicitText !== '' ? explicitText : conversation.composerText.value).trim() || businessLogic.value.trim()
+    const hasLineage = canUseConversationLineage() || canRefine()
+    const hasExamples = !!(
+      (conversation.requestJson.value && conversation.requestJson.value.trim()) ||
+      (conversation.responseJson.value && conversation.responseJson.value.trim())
+    ) && conversation.areExamplesValid.value
+
+    let logicToSend = effectiveText
+    if (!logicToSend) {
+      if (hasLineage) {
+        logicToSend = '根据以上讨论生成 SQL 和返回配置'
+      } else if (hasExamples) {
+        logicToSend = '根据 JSON 示例生成 SQL 和返回配置'
+      } else if (isContinue) {
+        logicToSend = businessLogic.value.trim()
+      } else {
+        return
+      }
+    }
+
+    if (!canGenerate(statusData, logicToSend)) return
     const effectiveEndpointId = currentScope.value.endpointId || ep?.id
     if (!effectiveEndpointId || !currentScope.value.appId) return
 
@@ -872,10 +950,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       currentScope.value.endpointId = ep.id
     }
 
-    // If composerText is set and businessLogic is empty, sync from composerText
-    if (!businessLogic.value.trim() && conversation.composerText.value.trim()) {
-      businessLogic.value = conversation.composerText.value.trim()
-    }
+    businessLogic.value = logicToSend
 
     const currentBaseline = captureInputsBaseline()
 
@@ -933,20 +1008,31 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       }
     } else {
       // Fresh generation or refine
-      const currentExamples = formatExamplesPayload(conversation.requestJson.value, conversation.responseJson.value)
-      // Check if we can reuse exact payload from indeterminate failure (Defect 2 & 8)
-      if (
+      const isReusingPending = !!(
         pendingCreate.value &&
         !pendingCreate.value.isContinue &&
         pendingCreate.value.payload.interactionMode !== 'discuss' &&
         pendingCreate.value.inputsBaseline === currentBaseline
-      ) {
+      )
+
+      if (!isReusingPending && logicToSend) {
+        conversation.recordUserTurn(logicToSend, {
+          requestJson: conversation.requestJson.value,
+          responseJson: conversation.responseJson.value
+        })
+      }
+
+      hasNewerRoundStarted.value = true
+
+      const currentExamples = formatExamplesPayload(conversation.requestJson.value, conversation.responseJson.value)
+      // Check if we can reuse exact payload from indeterminate failure (Defect 2 & 8)
+      if (isReusingPending && pendingCreate.value) {
         payload = deepClone(pendingCreate.value.payload)
       } else {
         const draft = extractDraftSubset(form, ep)
         const tables = (form.selectedTables || []).map(t => ({ schema: t.schema, name: t.name }))
         const requirements = {
-          businessLogic: businessLogic.value.trim(),
+          businessLogic: logicToSend,
           inputs: [...inputsList.value],
           outputs: [...outputsList.value]
         }
@@ -1097,103 +1183,7 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
       text = conversation.composerText.value
     }
 
-    const hasLineage = canUseConversationLineage()
-    let logicToSend = (text !== undefined && text !== '' ? text : conversation.composerText.value).trim()
-
-    if (!logicToSend) {
-      if (hasLineage) {
-        logicToSend = '根据以上讨论生成 SQL 和返回配置'
-      } else if (businessLogic.value.trim()) {
-        logicToSend = businessLogic.value.trim()
-      } else {
-        return
-      }
-    }
-
-    if (!canConfirmAndGenerate(statusData, logicToSend)) return
-
-    const ep = getEndpoint()
-    const form = getForm()
-    const effectiveEndpointId = currentScope.value.endpointId || ep?.id
-    if (!effectiveEndpointId || !currentScope.value.appId) return
-
-    if (!currentScope.value.endpointId && ep?.id) {
-      currentScope.value.endpointId = ep.id
-    }
-
-    businessLogic.value = logicToSend
-
-    const currentBaseline = captureInputsBaseline()
-    const isReusingPending = !!(
-      pendingCreate.value &&
-      !pendingCreate.value.isContinue &&
-      pendingCreate.value.payload.interactionMode === 'generate' &&
-      pendingCreate.value.inputsBaseline === currentBaseline
-    )
-
-    if (!isReusingPending) {
-      conversation.recordUserTurn(logicToSend, {
-        requestJson: conversation.requestJson.value,
-        responseJson: conversation.responseJson.value
-      })
-    }
-
-    hasNewerRoundStarted.value = true
-
-    let payload: PendingCreateRequest['payload']
-    if (isReusingPending && pendingCreate.value) {
-      payload = deepClone(pendingCreate.value.payload)
-    } else {
-      const currentExamples = formatExamplesPayload(conversation.requestJson.value, conversation.responseJson.value)
-      const draft = extractDraftSubset(form, ep)
-      const tables = (form.selectedTables || []).map(t => ({ schema: t.schema, name: t.name }))
-      const requirements = {
-        businessLogic: logicToSend,
-        inputs: [...inputsList.value],
-        outputs: [...outputsList.value]
-      }
-      const relations = [...relationsList.value]
-
-      firstRoundSnapshot.value = {
-        draft: deepClone(draft),
-        tables: deepClone(tables),
-        requirements: deepClone(requirements),
-        relations: deepClone(relations),
-        examples: currentExamples ? deepClone(currentExamples) : undefined,
-        baseline: currentBaseline
-      }
-
-      payload = {
-        idempotencyKey: generateIdempotencyKey(),
-        interactionMode: 'generate',
-        draft,
-        tables,
-        requirements,
-        relations
-      }
-
-      if (hasLineage) {
-        payload.conversationTaskId = conversation.lastConfirmedTaskId.value
-      } else {
-        conversation.lastConfirmedTaskId.value = ''
-        confirmedSourceSnapshot.value = ''
-      }
-
-      if (currentExamples) {
-        payload.examples = currentExamples
-      }
-    }
-
-    conversation.freezeInputForRound({
-      draft: deepClone(payload.draft),
-      tables: deepClone(payload.tables),
-      requirements: deepClone(payload.requirements),
-      relations: deepClone(payload.relations),
-      examples: payload.examples ? deepClone(payload.examples) : undefined,
-      baseline: currentBaseline
-    })
-
-    await executeCreateWithPayload(payload, currentBaseline, false)
+    return generateTask(statusData, { text })
   }
 
   async function refineTask(statusData?: SqlAgentStatus | null) {
@@ -1471,11 +1461,13 @@ export function createSqlAgentController(options?: Partial<SqlAgentControllerOpt
     syncExternalAgentContext,
     setOpen,
     isProposalExpired,
+    isClarificationExpired,
     canGenerate,
     canDiscuss,
     canConfirmAndGenerate,
     canUseConversationLineage,
     canRefine,
+    hasSelectedTablesChangedSinceLaunch,
     newConversation,
     discussTask,
     confirmAndGenerateTask,

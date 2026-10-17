@@ -149,7 +149,7 @@ export function createSqlAgentConversation() {
   function recordAssistantClarification(
     taskId: string,
     questions: SqlAgentClarificationQuestion[],
-    message = '请确认以下规则以继续生成：'
+    message = '请确认以下需求细节以继续生成：'
   ): ChatMessageAssistant {
     lastConfirmedTaskId.value = taskId
     const msg: ChatMessageAssistant = {
@@ -168,7 +168,7 @@ export function createSqlAgentConversation() {
   function recordAssistantProposal(
     taskId: string,
     proposal: SqlAgentProposal,
-    message = 'SQL 已生成。确认后可应用到草稿，再前往测试工作台。',
+    message = '配置已生成。确认后可应用到草稿，再前往测试工作台。',
     suggestedActions?: string[]
   ): ChatMessageAssistant {
     lastConfirmedTaskId.value = taskId
@@ -182,7 +182,7 @@ export function createSqlAgentConversation() {
       status: 'ready',
       taskId,
       proposal,
-      suggestedActions: suggestedActions ? [...suggestedActions] : ['改成模糊查询']
+      suggestedActions: suggestedActions ? [...suggestedActions] : ['调整返回字段']
     }
     messages.value.push(msg)
     return msg

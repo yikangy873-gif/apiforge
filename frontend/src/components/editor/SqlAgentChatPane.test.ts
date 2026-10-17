@@ -36,10 +36,9 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
       taskRequestId: null,
       clarificationQuestions: [],
       clarificationAnswers: {},
-      canSend: true,
+      canGenerate: true,
       activeTaskStatus: undefined,
       lastReadyTaskId: undefined,
-      canRefine: false,
       composerText: '',
       currentTaskId: undefined,
       canRetryPending: false,
@@ -79,7 +78,7 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
     return { state, props, emitted, unmount: () => app.unmount() }
   }
 
-  it('Enter key alone does NOT trigger send (allows multiline newline)', () => {
+  it('Enter key alone does NOT trigger generate (allows multiline newline)', () => {
     const { state, props, emitted } = mountPane({ composerText: 'line 1' })
 
     const enterEvent = {
@@ -92,11 +91,11 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
 
     state.handleKeyDown(enterEvent)
     expect(enterEvent.preventDefault).not.toHaveBeenCalled()
-    expect(emitted.filter(e => e.event === 'send')).toHaveLength(0)
+    expect(emitted.filter(e => e.event === 'generate')).toHaveLength(0)
     expect(props.composerText).toBe('line 1')
   })
 
-  it('Ctrl+Enter or Cmd+Enter triggers send with controlled composerText and retains input on client', () => {
+  it('Ctrl+Enter or Cmd+Enter triggers generate with controlled composerText and retains input on client', () => {
     const { state, props, emitted } = mountPane({ composerText: '按员工编号查询' })
 
     const ctrlEnterEvent = {
@@ -109,14 +108,14 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
 
     state.handleKeyDown(ctrlEnterEvent)
     expect(ctrlEnterEvent.preventDefault).toHaveBeenCalled()
-    const sendEvents = emitted.filter(e => e.event === 'send')
-    expect(sendEvents).toHaveLength(1)
-    expect(sendEvents[0].payload).toBe('按员工编号查询')
+    const genEvents = emitted.filter(e => e.event === 'generate')
+    expect(genEvents).toHaveLength(1)
+    expect(genEvents[0].payload).toBe('按员工编号查询')
     // Composer text is retained on client (only cleared upon server creation confirmation)
     expect(props.composerText).toBe('按员工编号查询')
   })
 
-  it('does NOT trigger send during IME composition even with Ctrl/Cmd+Enter', () => {
+  it('does NOT trigger generate during IME composition even with Ctrl/Cmd+Enter', () => {
     const { state, props, emitted } = mountPane({ composerText: '输入法组字中' })
     state.isComposing.value = true
 
@@ -130,11 +129,11 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
 
     state.handleKeyDown(cmdEnterEvent)
     expect(cmdEnterEvent.preventDefault).not.toHaveBeenCalled()
-    expect(emitted.filter(e => e.event === 'send')).toHaveLength(0)
+    expect(emitted.filter(e => e.event === 'generate')).toHaveLength(0)
     expect(props.composerText).toBe('输入法组字中')
   })
 
-  it('emits refine when canRefine is true, and send when canRefine is false', () => {
+  it('emits generate for both initial demand and continuing modification', () => {
     const { state: state1, emitted: emitted1 } = mountPane({
       lastReadyTaskId: 'ready-task-42',
       canRefine: true,
@@ -150,11 +149,10 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
     } as unknown as KeyboardEvent
 
     state1.handleKeyDown(ctrlEnterEvent)
-    expect(emitted1.filter(e => e.event === 'refine')).toHaveLength(1)
-    expect(emitted1.filter(e => e.event === 'refine')[0].payload).toBe('改成模糊查询')
-    expect(emitted1.filter(e => e.event === 'send')).toHaveLength(0)
+    expect(emitted1.filter(e => e.event === 'generate')).toHaveLength(1)
+    expect(emitted1.filter(e => e.event === 'generate')[0].payload).toBe('改成模糊查询')
 
-    // When canRefine is false (e.g. tables changed or proposal applied)
+    // Continuing modification also emits generate
     const { state: state2, emitted: emitted2 } = mountPane({
       lastReadyTaskId: 'ready-task-42',
       canRefine: false,
@@ -162,9 +160,8 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
     })
 
     state2.handleKeyDown(ctrlEnterEvent)
-    expect(emitted2.filter(e => e.event === 'send')).toHaveLength(1)
-    expect(emitted2.filter(e => e.event === 'send')[0].payload).toBe('加上部门表')
-    expect(emitted2.filter(e => e.event === 'refine')).toHaveLength(0)
+    expect(emitted2.filter(e => e.event === 'generate')).toHaveLength(1)
+    expect(emitted2.filter(e => e.event === 'generate')[0].payload).toBe('加上部门表')
   })
 
   it('clicking a suggestion chip emits update:composerText', () => {
@@ -250,7 +247,7 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
         taskErrorCode: null,
         taskRequestId: null,
         clarificationAnswers: {},
-        canSend: true,
+        canGenerate: true,
         composerText: ''
       })
     )
@@ -316,7 +313,7 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
         taskErrorCode: null,
         taskRequestId: null,
         clarificationAnswers: {},
-        canSend: true,
+        canGenerate: true,
         composerText: '',
         currentTaskId: 'task-h2' // different from task-h1 -> historical
       })
@@ -363,7 +360,7 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
         taskErrorCode: null,
         taskRequestId: null,
         clarificationAnswers: {},
-        canSend: true,
+        canGenerate: true,
         composerText: '',
         currentTaskId: 'task-active-now' // historical
       })
@@ -404,7 +401,7 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
         taskErrorCode: null,
         taskRequestId: null,
         clarificationAnswers: { q_live: '元（精确到分）' },
-        canSend: true,
+        canGenerate: true,
         composerText: '',
         currentTaskId: 'task-current-round' // active task
       })
@@ -421,18 +418,18 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
     expect(html).not.toContain('（已回答或已过期）')
   })
 
-  it('renders "确认并生成" button and emits generate on click', async () => {
+  it('renders "生成 SQL" button and emits generate on click', async () => {
     const { state, emitted } = mountPane({
-      composerText: '',
-      canGenerateProposal: true,
-      hasConfirmedDiscussion: true
+      composerText: '按部门统计',
+      canGenerate: true
     })
 
-    expect(state.handleConfirmAndGenerate).toBeDefined()
-    state.handleConfirmAndGenerate()
+    expect(state.handleGenerate).toBeDefined()
+    state.handleGenerate()
 
     const genEvents = emitted.filter(e => e.event === 'generate')
     expect(genEvents).toHaveLength(1)
+    expect(genEvents[0].payload).toBe('按部门统计')
   })
 
   it('renders discussed assistant message with textContent, preserving newlines and without v-html', async () => {
@@ -465,7 +462,7 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
         taskErrorCode: null,
         taskRequestId: null,
         clarificationAnswers: {},
-        canSend: true,
+        canGenerate: true,
         composerText: ''
       })
     )
@@ -476,7 +473,7 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
     expect(html).toContain('说明第一行\n说明第二行')
   })
 
-  it('empty state explains discussing first before confirming generation', async () => {
+  it('empty state explains direct generation without default discuss', async () => {
     const { renderToString } = await import('@vue/server-renderer')
     const { default: SqlAgentChatPane } = await import('./SqlAgentChatPane.vue')
 
@@ -496,11 +493,153 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
         taskErrorCode: null,
         taskRequestId: null,
         clarificationAnswers: {},
-        canSend: true,
+        canGenerate: true,
         composerText: ''
       })
     )
 
-    expect(html).toContain('先讨论再确认生成')
+    expect(html).toContain('基于真实表结构为你生成配置')
+    expect(html).not.toContain('先讨论再确认生成')
+  })
+
+  it('accurately displays status texts for understanding requirements, generating config, and validating', () => {
+    const { state: stateUnderstanding } = mountPane({ isBusy: true, activeTaskStatus: 'understanding' })
+    expect(stateUnderstanding.statusText.value).toBe('正在理解需求…')
+
+    const { state: stateGenerating } = mountPane({ isBusy: true, activeTaskStatus: 'generating' })
+    expect(stateGenerating.statusText.value).toBe('正在生成配置…')
+
+    const { state: stateValidating } = mountPane({ isBusy: true, activeTaskStatus: 'validating' })
+    expect(stateValidating.statusText.value).toBe('正在校验配置…')
+  })
+
+  it('renders scope hint for single table and 2-3 table inner join queries with flat single object and array returns in empty state', async () => {
+    const { renderToString } = await import('@vue/server-renderer')
+    const { default: SqlAgentChatPane } = await import('./SqlAgentChatPane.vue')
+
+    const html = await renderToString(
+      Vue.createSSRApp(SqlAgentChatPane, {
+        messages: [],
+        businessLogic: '',
+        inputsList: [],
+        outputsList: [],
+        relationsList: [],
+        requestJson: '',
+        responseJson: '',
+        isBusy: false,
+        isCreating: false,
+        cancelling: false,
+        taskError: null,
+        taskErrorCode: null,
+        taskRequestId: null,
+        clarificationAnswers: {},
+        canGenerate: true,
+        composerText: ''
+      })
+    )
+
+    expect(html).toContain('单表或 2–3 表 INNER 等值关联查询')
+    expect(html).toContain('平面单对象（0 条为 null、1 条为对象、多条报错）或单行数组')
+    expect(html).toContain('缺少机构字段所需表会由后端明确追问补选')
+    expect(html).toContain('不支持的查询会明确提示')
+  })
+
+  it('renders changeSummary as result summary in assistant ready message without repeating already displayed items', async () => {
+    const { renderToString } = await import('@vue/server-renderer')
+    const { default: SqlAgentChatPane } = await import('./SqlAgentChatPane.vue')
+
+    const html = await renderToString(
+      Vue.createSSRApp(SqlAgentChatPane, {
+        messages: [
+          {
+            id: 'asst-ready-1',
+            role: 'assistant',
+            content: '配置已生成。确认后可应用到草稿，再前往测试工作台。',
+            timestamp: 2000,
+            status: 'ready',
+            taskId: 'task-ready-1',
+            proposal: {
+              sql: 'SELECT "staff_name" AS "staffName" FROM "ids_busi"."bfm_staff" WHERE "phone" = :phone',
+              parameters: [{ name: 'phone', valueType: 'string', required: true, nullable: false }],
+              requestExample: { json: '{"phone":"13800000000"}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: ['staffName'],
+              usedTables: [{ schema: 'ids_busi', name: 'bfm_staff' }],
+              changeSummary: [
+                '生成单表员工手机号等值条件查询',
+                '映射嵌套响应输出 staffName'
+              ]
+            }
+          }
+        ],
+        businessLogic: '按手机号查员工',
+        inputsList: [],
+        outputsList: [],
+        relationsList: [],
+        requestJson: '',
+        responseJson: '',
+        isBusy: false,
+        isCreating: false,
+        cancelling: false,
+        taskError: null,
+        taskErrorCode: null,
+        taskRequestId: null,
+        clarificationAnswers: {},
+        canGenerate: true,
+        composerText: ''
+      })
+    )
+
+    expect(html).toContain('结果摘要')
+    expect(html).toContain('生成单表员工手机号等值条件查询')
+    expect(html).toContain('映射嵌套响应输出 staffName')
+
+    // Test non-repetition when content already contains an item
+    const htmlWithDuplicate = await renderToString(
+      Vue.createSSRApp(SqlAgentChatPane, {
+        messages: [
+          {
+            id: 'asst-ready-2',
+            role: 'assistant',
+            content: '已生成：生成单表员工手机号等值条件查询',
+            timestamp: 2100,
+            status: 'ready',
+            taskId: 'task-ready-2',
+            proposal: {
+              sql: 'SELECT 1',
+              parameters: [],
+              requestExample: { json: '{}' },
+              responseContract: { shape: 'rows', fields: [], envelope: null },
+              outputFields: [],
+              usedTables: [],
+              changeSummary: [
+                '生成单表员工手机号等值条件查询',
+                '补充新返回字段'
+              ]
+            }
+          }
+        ],
+        businessLogic: '',
+        inputsList: [],
+        outputsList: [],
+        relationsList: [],
+        requestJson: '',
+        responseJson: '',
+        isBusy: false,
+        isCreating: false,
+        cancelling: false,
+        taskError: null,
+        taskErrorCode: null,
+        taskRequestId: null,
+        clarificationAnswers: {},
+        canGenerate: true,
+        composerText: ''
+      })
+    )
+
+    // The repeated item should not be duplicated in the summary list
+    const summaryCardMatches = htmlWithDuplicate.match(/<li[^>]*class="[^"]*summary-[^"]*"[^>]*>([\s\S]*?)<\/li>/g) || []
+    expect(summaryCardMatches.some(m => m.includes('补充新返回字段'))).toBe(true)
+    expect(summaryCardMatches.some(m => m.includes('生成单表员工手机号等值条件查询'))).toBe(false)
   })
 })

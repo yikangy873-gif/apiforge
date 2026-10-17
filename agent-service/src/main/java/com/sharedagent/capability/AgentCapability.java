@@ -11,6 +11,10 @@ public interface AgentCapability {
     String artifactType();
     JsonNode outputSchema();
     default JsonNode outputSchema(JsonNode context) { return outputSchema(); }
+    default JsonNode decodeModelOutput(JsonNode context, JsonNode output) { return output; }
+    /** Optional deterministic clarification before any model call; still follows normal validation and authorization. */
+    default JsonNode preflight(JsonNode context) { return null; }
+    default JsonNode preflight(JsonNode context, JsonNode clarifications) { return preflight(context); }
     String systemPrompt();
     /** Capability-owned guidance derived from the current frozen input, repeated on continuations and repairs. */
     default String systemPrompt(JsonNode context) { return systemPrompt(); }

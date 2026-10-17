@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -199,11 +200,36 @@ class ModelClientTest {
         assertThrows(ModelException.class, () -> generate("responses", "text", ""));
     }
 
-    @ParameterizedTest @ValueSource(strings = {"[]", "null", "42", "{} {}", "```json\n{}\n```", "{\"x\":1,\"x\":2}", "private malformed text"})
+    @ParameterizedTest @ValueSource(strings = {"[]", "null", "42", "{} {}", "{\"x\":1,\"x\":2}", "private malformed text"})
     void requiresExactlyOneValidJsonObject(String content) {
         reply = chat(content, "stop");
         ModelException failure = assertThrows(ModelException.class, () -> generate("chat_completions", "text", ""));
         assertFalse(failure.toString().contains("private malformed"));
+        assertNull(failure.getCause());
+    }
+
+    @Test void acceptsOnlyACompleteStandaloneJsonFence() throws Exception {
+        reply=chat("```json\n{\"ok\":true}\n```", "stop");
+        assertTrue(generate("chat_completions","text","").path("ok").asBoolean());
+        for(String content:List.of("explanation\n```json\n{}\n```", "```json\n{} {}\n```", "```json\n{\"x\":1,\"x\":2}\n```", "```json\n{}\n```\nextra")) {
+            reply=chat(content,"stop");
+            assertThrows(ModelException.class,()->generate("chat_completions","text",""));
+        }
+    }
+
+    @Test void classifiesTrailingContentAndDuplicateKeysWithoutLeakingNames() {
+        reply=chat("{\"private\":1,\"private\":2}","stop");
+        assertTrue(assertThrows(ModelException.class,()->generate("chat_completions","text","")).getMessage().contains("DUPLICATE_KEY"));
+        reply=chat("{} {}","stop");
+        assertTrue(assertThrows(ModelException.class,()->generate("chat_completions","text","")).getMessage().contains("TRAILING_CONTENT"));
+    }
+
+    @Test void malformedOutputReportsSafeLocationWithoutContent() {
+        reply = chat("{\n\"private-key\": \"private-value\",\n}", "stop");
+        ModelException failure = assertThrows(ModelException.class, () -> generate("chat_completions", "text", ""));
+        assertTrue(failure.getMessage().contains("JSON_SYNTAX"));
+        assertTrue(failure.getMessage().contains("line=3"));
+        assertFalse(failure.toString().contains("private"));
         assertNull(failure.getCause());
     }
 

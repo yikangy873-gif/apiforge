@@ -133,7 +133,7 @@ function handleCloseResponse() {
           :value="responseJson"
           class="json-textarea"
           rows="4"
-          placeholder="粘贴或输入目标返回字段示例（支持嵌套对象、数组及标量）"
+          placeholder="粘贴或输入目标返回字段示例（支持平面单对象或单行数组；缺少机构所需表将明确追问补选）"
           :disabled="disabled"
           @input="emit('update:responseJson', ($event.target as HTMLTextAreaElement).value)"
         />

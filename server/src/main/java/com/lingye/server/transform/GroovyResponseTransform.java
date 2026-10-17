@@ -12,7 +12,7 @@ import org.codehaus.groovy.control.SourceUnit;
 /** A bounded interpreter for a data-only Groovy subset. Never compiles or runs Groovy bytecode. */
 public final class GroovyResponseTransform {
     private static final Set<String> FORBIDDEN = Set.of("class", "metaClass", "classLoader", "binding", "this", "super", "owner", "delegate", "thisObject", "__proto__", "prototype", "constructor");
-    private static final Set<String> METHODS = Set.of("groupBy", "collect", "findAll", "unique", "values", "get", "size", "isEmpty");
+    private static final Set<String> METHODS = Set.of("groupBy", "collect", "findAll", "unique", "values", "get", "size", "isEmpty", "singleOrNull");
     private static final Set<String> OPS = Set.of("[", "==", "!=", "&&", "||", "<", ">", "<=", ">=");
     private enum Kind { ANY, ROW, ROWS, GROUPS, ROW_GROUPS, LIST, MAP }
     private GroovyResponseTransform() {}
@@ -86,6 +86,10 @@ public final class GroovyResponseTransform {
             if(e instanceof MethodCallExpression call) {
                 String method=call.getMethodAsString();if(call.isImplicitThis()||call.isSpreadSafe()||!METHODS.contains(method==null?"":method))throw bad("方法不在数据转换白名单内");
                 Kind target=expr(call.getObjectExpression(),scope,depth+1);List<Expression> args=args(call);
+                if(method.equals("singleOrNull")) {
+                    if(!args.isEmpty() || target!=Kind.ROWS)throw bad("singleOrNull 只接受查询行列表且不接受参数");
+                    return Kind.ROW;
+                }
                 if(Set.of("groupBy","collect","findAll","unique").contains(method)) {
                     if(args.size()!=1 || !(args.getFirst() instanceof ClosureExpression closure))throw bad("集合操作需要一个闭包");
                     Map<String,Kind> inner=new HashMap<>(scope);Parameter[] params=closure.getParameters();
@@ -130,6 +134,11 @@ public final class GroovyResponseTransform {
         if(e instanceof TernaryExpression t)return eval(truth(eval(t.getBooleanExpression(),scope,b,depth+1))?t.getTrueExpression():t.getFalseExpression(),scope,b,depth+1);
         if(e instanceof BinaryExpression x){String op=x.getOperation().getText();Object left=eval(x.getLeftExpression(),scope,b,depth+1);if(op.equals("&&")&&!truth(left))return false;if(op.equals("||")&&truth(left))return true;Object right=eval(x.getRightExpression(),scope,b,depth+1);return switch(op){case "["->get(left,right,false);case "=="->equal(left,right);case "!="->!equal(left,right);case "&&","||"->truth(right);case "<"->compare(left,right)<0;case ">"->compare(left,right)>0;case "<="->compare(left,right)<=0;case ">="->compare(left,right)>=0;default->throw bad("不支持运算");};}
         if(e instanceof MethodCallExpression call){Object target=eval(call.getObjectExpression(),scope,b,depth+1);if(target==null&&call.isSafe())return null;String method=call.getMethodAsString();List<Expression> args=args(call);
+            if(method.equals("singleOrNull")) {
+                if(!(target instanceof List<?> list))throw bad("singleOrNull 要求 List");
+                if(list.size()>1)throw bad("单对象响应查询返回多行，请收紧查询条件或改用数组响应");
+                return list.isEmpty()?null:list.getFirst();
+            }
             if(method.equals("get"))return get(target,((ConstantExpression)args.getFirst()).getValue(),false);
             if(method.equals("size")||method.equals("isEmpty")){int size=target instanceof Collection<?> c?c.size():target instanceof Map<?,?> m?m.size():target instanceof String s?s.length():-1;if(size<0)throw bad("size/isEmpty 要求集合或字符串");return method.equals("size")?size:size==0;}
             if(method.equals("values")){if(!(target instanceof Map<?,?> m))throw bad("values 要求 Map");return new ArrayList<>(m.values());}

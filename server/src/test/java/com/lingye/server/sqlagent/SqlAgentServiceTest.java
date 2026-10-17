@@ -22,6 +22,70 @@ class SqlAgentServiceTest {
     static final String ORIGIN = "http://localhost:15173";
     static final String ACTOR = "local-developer";
 
+    @Test void workbenchContextAlwaysSelectsTheServerOwnedQueryPlanMode() throws Exception {
+        try (Fixture f = new Fixture()) {
+            for (String mode : List.of("", "generate", "discuss")) {
+                ObjectNode body = draft().put("idempotencyKey", "query-plan-mode-" + (mode.isEmpty() ? "default" : mode));
+                if (!mode.isEmpty()) body.put("interactionMode", mode);
+                f.create(body);
+                JsonNode submitted = f.requests.getLast();
+                assertEquals("query-plan.v1", submitted.path("context").path("generationMode").asString());
+                assertTrue(submitted.path("context").path("supportsSingleObjectResponse").asBoolean());
+                assertEquals(mode, submitted.path("context").path("interactionMode").asString());
+                assertEquals(AgentJson.hash(submitted.path("context")), submitted.path("contextDigest").asString());
+            }
+        }
+    }
+
+    @Test void browserCannotOverrideTheServerOwnedQueryPlanMode() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode topLevel = draft().put("generationMode", "free-sql");
+            assertStatus(400, () -> f.create(topLevel));
+            ObjectNode context = draft(); context.putObject("context").put("generationMode", "free-sql");
+            assertStatus(400, () -> f.create(context));
+            ObjectNode nestedDraft = draft(); ((ObjectNode) nestedDraft.path("draft")).put("generationMode", "free-sql");
+            assertStatus(400, () -> f.create(nestedDraft));
+            assertEquals(0, f.creates.get(), "untrusted mode overrides must never reach the public service");
+        }
+    }
+
+    @Test void browserCannotOverrideSingleObjectRuntimeCapability() throws Exception {
+        try (Fixture f = new Fixture()) {
+            assertStatus(400, () -> f.create(draft().put("supportsSingleObjectResponse", false)));
+            var context=draft();context.putObject("context").put("supportsSingleObjectResponse",false);
+            assertStatus(400, () -> f.create(context));
+            var nested=draft();((ObjectNode)nested.path("draft")).put("supportsSingleObjectResponse",false);
+            assertStatus(400, () -> f.create(nested));
+            assertEquals(0,f.creates.get());
+        }
+    }
+
+    @Test void queryPlanFailuresUseOnlyRecognizedRemoteCodesAndFixedLocalMessages() throws Exception {
+        try (Fixture f = new Fixture()) {
+            String taskId = f.create(draft()).path("id").asString();
+            Map<String, String> expected = Map.of(
+                "QUERY_PLAN_INVALID", "生成的查询计划未通过校验，请核对所选表、请求和返回 JSON 后重新生成。你的输入已保留。",
+                "QUERY_PLAN_UNSUPPORTED", "当前查询计划暂不支持这类需求，请简化为受支持的查询，或在工作台手动配置。你的输入已保留。");
+            f.task.put("status", "failed").put("errorMessage", "fixture-private-credential");
+            for (var entry : expected.entrySet()) {
+                f.task.put("errorCode", entry.getKey());
+                JsonNode visible = f.service.get(f.request(null), "app", "endpoint", taskId);
+                assertEquals(entry.getValue(), visible.path("errorMessage").asString());
+                assertFalse(visible.toString().contains("fixture-private-credential"));
+                f.task.put("errorCode", "VALIDATION_FAILED").putArray("diagnostics").addObject()
+                    .put("code", entry.getKey()).put("message", "fixture-private-credential");
+                assertEquals(entry.getValue(), f.service.get(f.request(null), "app", "endpoint", taskId).path("errorMessage").asString());
+            }
+            f.task.put("errorCode", "MODEL_AUTH_FAILED");
+            assertFalse(f.service.get(f.request(null), "app", "endpoint", taskId).path("errorMessage").asString().contains("查询计划"));
+            f.task.put("errorCode", "VALIDATION_FAILED").putArray("diagnostics").addObject()
+                .put("code", "UNKNOWN").put("message", "QUERY_PLAN_INVALID fixture-private-credential");
+            JsonNode unknown = f.service.get(f.request(null), "app", "endpoint", taskId);
+            assertFalse(unknown.path("errorMessage").asString().contains("查询计划"));
+            assertFalse(unknown.toString().contains("fixture-private-credential"));
+        }
+    }
+
     @Test void discussionAndExplicitGenerationCarryOwnedFrozenHistory() throws Exception {
         try (Fixture f = new Fixture()) {
             ObjectNode first = draft().put("interactionMode", "discuss");
@@ -164,6 +228,17 @@ class SqlAgentServiceTest {
             assertTrue(scriptFailure.path("errorMessage").asString().contains("Groovy"));
             assertTrue(scriptFailure.path("errorMessage").asString().contains("括号"));
             assertFalse(scriptFailure.toString().contains("fixture-private-credential"));
+            f.task.put("errorCode", "MODEL_OUTPUT_INVALID");
+            var malformed=f.service.get(f.request(null),"app","endpoint",task.path("id").asString());
+            assertTrue(malformed.path("errorMessage").asString().contains("格式"));
+            assertFalse(malformed.path("errorMessage").asString().contains("配置"));
+            assertFalse(malformed.toString().contains("fixture-private-credential"));
+            for (String code:java.util.List.of("MODEL_TIMEOUT","MODEL_INCOMPLETE","MODEL_TRANSPORT_ERROR")) {
+                f.task.put("errorCode",code);
+                var message=f.service.get(f.request(null),"app","endpoint",task.path("id").asString()).path("errorMessage").asString();
+                assertFalse(message.contains("配置"));
+                assertTrue(message.contains("输入已保留"));
+            }
             f.task.put("errorCode","MODEL_AUTH_FAILED");
             assertFalse(f.service.get(f.request(null),"app","endpoint",task.path("id").asString()).toString().contains("fixture-private-credential"));
         }
@@ -250,6 +325,30 @@ class SqlAgentServiceTest {
             assertTrue(f.access.refreshes.contains(true));
             assertEquals("fixture-private-credential", f.authorization.replace("Bearer ", ""));
             assertEquals(submitted.path("resourceRef").asString(), f.resourceHeader);
+        }
+    }
+
+    @Test void explicitSelectionDoesNotRestoreTablesFromThePreviousDraftSql() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode body=draft();
+            ((ObjectNode)body.path("draft")).put("sql", "SELECT o.id FROM public.orders o JOIN public.order_items i ON o.id=i.id JOIN public.organizations g ON i.id=g.id");
+            var task=f.create(body);
+            var selected=f.requests.getLast().path("context").path("tables");
+            assertEquals(1,selected.size(),"explicit selected tables are authoritative even when an old JOIN remains in the draft");
+            assertEquals("orders",selected.get(0).path("name").asString());
+            assertEquals(body.path("draft").path("sql"),f.requests.getLast().path("context").path("currentSql"),"old draft stays visible as reference, not metadata scope");
+            assertTrue(f.service.validate(f.auth(),"app","endpoint",task.path("id").asString(),validationBody(body)).path("canApply").asBoolean());
+        }
+    }
+
+    @Test void emptySelectionStillDiscoversTablesFromTheDraftSql() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ObjectNode body=draft();body.putArray("tables");
+            ((ObjectNode)body.path("draft")).put("sql","SELECT o.id FROM public.orders o JOIN public.order_items i ON o.id=i.id");
+            f.create(body);
+            var tables=f.requests.getLast().path("context").path("tables");
+            assertEquals(2,tables.size());
+            assertEquals(Set.of("orders","order_items"),Set.of(tables.get(0).path("name").asString(),tables.get(1).path("name").asString()));
         }
     }
 

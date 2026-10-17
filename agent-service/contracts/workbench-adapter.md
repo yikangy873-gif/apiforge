@@ -1,3 +1,9 @@
+> 2026-10-16 最新：工作台固定由服务端写入 `context.generationMode=query-plan.v1`，模型返回封闭查询计划，程序编译现有公共 proposal；无自由 SQL/Groovy 回退。详见 [查询计划合同](../../docs/设计/2026-10-16-SQL查询计划合同.md)。单入口生成/手动应用边界不变，discuss 与旧公共调用方保留兼容。
+
+同日关联扩展：支持 2–3 张已选表的受限 INNER 等值关联。服务端固定写入 `supportsSingleObjectResponse=true` 并参与 context 冻结摘要；浏览器不得覆盖。顶层平面对象示例保持最终对象：0条null、1条对象、多条明确报错；`shape=array` 仍仅描述 SQL 输入。缺少响应字段对应表时直接澄清补选，不生成部分字段提案。
+
+> 2026-10-16 后续调整：工作台改为单一「生成 SQL」入口，默认直接 generate；必要时澄清，后续修改仍通过同一入口生成。移除先 discuss 再确认生成的 UI 要求，后端 discuss 合同保留兼容。提案仍需用户手动应用，测试/保存/发布保持独立。模型 Groovy 描述符的编码在公共服务内完成，对本适配器仍返回原 envelope.json 合同。
+
 > 2026-10-16 扩展：脚本模式新增受限 Groovy 响应转换，见 [完整合同](../../docs/设计/2026-10-16-Groovy响应转换合同.md)。该扩展取代下文一期中“不支持响应外壳/仅五字段”的限制；其余身份、只读 SQL、显式应用边界不变。
 
 # SQL 工作台本机适配器（第一阶段）
@@ -39,7 +45,7 @@ confirmedResponseShape 只能从 envelope=null 的已验证平面列表提案继
 }
 ```
 
-续轮可带 previousTaskId 和 answers:[{questionId,value}]；保留原始 draft/tables/requirements/relations/examples，回答不改 businessLogic，以免 contextDigest 改变。修改需求须新任务。前端提交手选表，后端合并成功识别的SQL表；最终1至20表。已保存接口核对 endpointId/rowVersion；新接口可用上述临时草稿路由，无须先保存。保存为真实接口或切换应用后必须切换任务作用域并丢弃旧结果。
+续轮可带 previousTaskId 和 answers:[{questionId,value}]；保留原始 draft/tables/requirements/relations/examples，回答不改 businessLogic，以免 contextDigest 改变。修改需求须新任务。前端提交手选表；非空显式选表是唯一表范围，后端不得从旧草稿 SQL 恢复已移除的表。仅在未显式选表时从 SQL 自动识别；最终1至20表。切换选表必须使旧提案及续轮引用失效，保留用户需求和 JSON 示例；示例字段超出当前表范围时澄清补表或修改字段，不偷偷扩大范围。已保存接口核对 endpointId/rowVersion；新接口可用上述临时草稿路由，无须先保存。保存为真实接口或切换应用后必须切换任务作用域并丢弃旧结果。
 
 ## 对话输入扩展（2026-10-15）
 

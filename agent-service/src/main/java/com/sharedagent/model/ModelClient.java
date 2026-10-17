@@ -139,7 +139,19 @@ public final class ModelClient {
             if (output.length > MAX_OUTPUT_BYTES) {
                 throw new ModelException("MODEL_OUTPUT_TOO_LARGE", "Model output exceeded the allowed size.");
             }
-            JsonNode result = parseObject(output, "MODEL_OUTPUT_INVALID", "Model output must be exactly one valid JSON object.");
+            String json = content.strip();
+            int firstNewline = json.indexOf('\n');
+            if (firstNewline >= 0 && json.endsWith("\n```")) {
+                String opening = json.substring(0, firstNewline).stripTrailing();
+                if (opening.equals("```json") || opening.equals("```"))
+                    json = json.substring(firstNewline + 1, json.length() - 4);
+            }
+            JsonNode result;
+            try {
+                result = parseObject(json.getBytes(StandardCharsets.UTF_8), "MODEL_OUTPUT_INVALID", "Model output must be exactly one valid JSON object.");
+            } catch (ModelException invalid) {
+                throw new ModelException(invalid.code(), invalid.getMessage(), json);
+            }
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Model call interrupted.");
             remainingNanos(stopAt);
             return result;
@@ -254,10 +266,21 @@ public final class ModelClient {
     private static JsonNode parseObject(byte[] value, String code, String message) {
         try {
             JsonNode result = JSON.readTree(value);
-            if (result == null || !result.isObject()) throw new ModelException(code, message);
+            if (result == null || !result.isObject()) throw new ModelException(code, message + " JSON_OBJECT_REQUIRED");
             return result;
         } catch (ModelException failure) {
             throw failure;
+        } catch (tools.jackson.core.JacksonException failure) {
+            // Only numeric coordinates survive; never retain exception text, field paths, source or cause.
+            var location = failure.getLocation();
+            String coordinates = location == null ? "" : " line=" + location.getLineNr() + " column=" + location.getColumnNr();
+            String original = failure.getOriginalMessage();
+            String kind = original != null && (original.startsWith("Duplicate field") || original.startsWith("Duplicate Object property")) ? "DUPLICATE_KEY"
+                    : original != null && original.startsWith("Trailing token") ? "TRAILING_CONTENT"
+                    : original != null && original.startsWith("Unexpected character ('`'") ? "MARKDOWN_FENCE"
+                    : original != null && original.contains("end-of-input") ? "UNEXPECTED_END"
+                    : "INVALID_JSON";
+            throw new ModelException(code, message + " JSON_SYNTAX reason=" + kind + coordinates);
         } catch (RuntimeException failure) {
             // Jackson exceptions can contain model-generated text. Never retain or expose them as a cause.
             throw new ModelException(code, message);

@@ -53,16 +53,35 @@ class ServiceIntegrationTest {
                     capturedPrompt=JSON.readTree(request.path("messages").get(1).path("content").asString());
                     generations.incrementAndGet();String currentMode=mode;entered.countDown();release.await(8,TimeUnit.SECONDS);
                     output=PROPOSAL;
+                    if(currentMode.startsWith("join_plan_")) {
+                        var plan=joinPlan();
+                        if(currentMode.equals("join_plan_alias"))plan.putArray("fields").addObject().put("source","ids_busi.bfm_staff.staff_name").put("outputField","employeeName");
+                        if(currentMode.equals("join_plan_invalid") || currentMode.equals("join_plan_repair") && !capturedPrompt.has("validationErrors"))
+                            ((ObjectNode)plan.path("joins").get(0)).put("right","ids_busi.bfm_staff_org.org_id");
+                        if(currentMode.equals("join_plan_clarify")) {
+                            plan.put("status","needs_clarification");plan.putArray("joins");plan.putArray("fields");plan.putArray("filters");
+                            plan.withArray("questions").addObject().put("id","join_confirm").put("text","是否通过员工机构关系表关联员工和机构？");
+                        }
+                        output=plan.toString();
+                    }
+                    if(currentMode.equals("plan_valid") || currentMode.equals("plan_repair") || currentMode.equals("plan_invalid") || currentMode.equals("plan_clarify")) {
+                        var plan=JSON.createObjectNode().put("status","planned").put("table","public.orders");
+                        plan.putArray("questions");plan.putArray("fields").addObject().put("column","id").put("outputField","id");
+                        var filters=plan.putArray("filters");
+                        if(currentMode.equals("plan_valid") || currentMode.equals("plan_repair") && capturedPrompt.has("validationErrors"))filters.addObject().put("column","id").put("requestPath","id");
+                        if(currentMode.equals("plan_clarify")){plan.put("status","needs_clarification");plan.putArray("fields");plan.withArray("questions").addObject().put("id","id_match").put("text","是否按 id 精确匹配？");}
+                        output=plan.toString();
+                    }
                     if(currentMode.equals("discussion")) output="{\"status\":\"discussed\",\"message\":\"先按编号查询，返回列表。\"}";
                     if(currentMode.equals("groovy_syntax_once") || currentMode.equals("groovy_syntax_always")){
                         var n=(ObjectNode)JSON.readTree(PROPOSAL);
                         boolean valid=currentMode.equals("groovy_syntax_once") && capturedPrompt.has("validationErrors");
                         var descriptor=JSON.createObjectNode().put("version","groovy-response.v1").put("script",valid?"return [code:200,data:rows]":"return [code:200,data:rows");
-                        n.withObject("proposal").withObject("responseContract").putObject("envelope").put("json",descriptor.toString());
+                        n.withObject("proposal").withObject("responseContract").set("envelope",descriptor);
                         output=n.toString();
                     }
-                    if(currentMode.equals("malformed_always") || (currentMode.equals("malformed_once") && !capturedPrompt.has("formatRepairInstruction")))output="```json\n"+PROPOSAL+"\n```";
-                    if(currentMode.equals("malformed_then_unsafe"))output=capturedPrompt.has("formatRepairInstruction") ? PROPOSAL.replace("SELECT id FROM public.orders LIMIT 10","DELETE FROM public.orders") : "not-json";
+                    if(currentMode.equals("malformed_always") || (currentMode.equals("malformed_once") && !capturedPrompt.has("formatRepairInstruction")))output="{\"broken\":true,}";
+                    if(currentMode.equals("malformed_then_unsafe"))output=(capturedPrompt.has("formatRepairInstruction") || capturedPrompt.has("validationErrors")) ? PROPOSAL.replace("SELECT id FROM public.orders LIMIT 10","DELETE FROM public.orders") : "not-json";
                     if(currentMode.equals("invalid"))output=PROPOSAL.replace("SELECT id FROM public.orders LIMIT 10","DELETE FROM public.orders");
                     if(currentMode.equals("clarify")){var n=(ObjectNode)JSON.readTree(PROPOSAL);n.put("status","needs_clarification").putNull("proposal");n.withArray("questions").addObject().put("id","limit").put("text","返回多少条？");output=n.toString();}
                     if(currentMode.equals("clarify_large")||currentMode.equals("clarify_larger")){
@@ -240,6 +259,8 @@ class ServiceIntegrationTest {
         String id=submit(f,UUID.randomUUID().toString(),taskBody());await(f,id,"ready");
         assertEquals(before+2,generations.get());
         assertTrue(capturedPrompt.has("formatRepairInstruction"));
+        assertTrue(capturedPrompt.path("formatError").asString().contains("JSON_SYNTAX"));
+        assertEquals("{\"broken\":true,}",capturedPrompt.path("previousInvalidText").asString());
         assertEquals(JSON.readTree(CONTEXT),capturedPrompt.path("context"));
         assertTrue(capturedSystem.contains("JSON Schema"));
         assertTrue(capturedSystem.contains("additionalProperties"));
@@ -306,6 +327,140 @@ class ServiceIntegrationTest {
         var store=app.getBean(DocumentStore.class);store.locked(()->{var p=store.need("profiles",f.profile());p.put("enabled",false);store.put("profiles",f.profile(),p);return null;});
         await(f,id,"cancelled");release.countDown();
     }
+    static ObjectNode planTaskBody() {
+        var body=taskBody();var context=body.withObject("context");context.put("generationMode","query-plan.v1");
+        context.putObject("examples").put("requestJson","{\"id\":1}");return body;
+    }
+    static ObjectNode joinTaskBody() {
+        var body=planTaskBody();var c=body.withObject("context");c.put("supportsGroovyResponse",true);
+        var tables=c.putArray("tables");
+        String[][] definitions={{"bfm_staff","staff_id:bigint","staff_name:text","staff_code:text","phone:text"},
+            {"bfm_staff_org","staff_id:bigint","org_id:bigint"},{"bfm_org","org_id:bigint","org_name:text"}};
+        for(var definition:definitions) {
+            var table=tables.addObject().put("schema","ids_busi").put("name",definition[0]);table.putArray("foreignKeys");
+            var columns=table.putArray("columns");
+            for(int i=1;i<definition.length;i++) {
+                var parts=definition[i].split(":");boolean key=i==1&&!definition[0].equals("bfm_staff_org");
+                columns.addObject().put("name",parts[0]).put("type",parts[1]).put("nullable",false).put("primaryKey",key).put("unique",key);
+            }
+        }
+        c.withObject("requirements").put("businessLogic","根据 phone 精确查询员工，通过 staff_id 关联员工机构关系表，再通过 org_id 关联机构，返回所有匹配行。");
+        c.putObject("examples").put("requestJson","{\"phone\":\"13800000000\"}")
+            .put("responseJson","{\"code\":200,\"success\":true,\"data\":{\"info\":[{\"staffName\":\"员工\",\"staffCode\":\"E1\",\"orgName\":\"机构\",\"staffId\":1,\"orgId\":2}]},\"msg\":\"成功\"}");
+        return body;
+    }
+    static ObjectNode joinPlan() {
+        var plan=JSON.createObjectNode().put("status","planned").put("table","ids_busi.bfm_staff");plan.putArray("questions");
+        var joins=plan.putArray("joins");
+        joins.addObject().put("left","ids_busi.bfm_staff.staff_id").put("right","ids_busi.bfm_staff_org.staff_id");
+        joins.addObject().put("left","ids_busi.bfm_staff_org.org_id").put("right","ids_busi.bfm_org.org_id");
+        var fields=plan.putArray("fields");
+        for(var mapping:List.of(new String[]{"bfm_staff.staff_name","staffName"},new String[]{"bfm_staff.staff_code","staffCode"},
+                new String[]{"bfm_org.org_name","orgName"},new String[]{"bfm_staff.staff_id","staffId"},new String[]{"bfm_org.org_id","orgId"}))
+            fields.addObject().put("source","ids_busi."+mapping[0]).put("outputField",mapping[1]);
+        plan.putArray("filters").addObject().put("source","ids_busi.bfm_staff.phone").put("requestPath","phone");
+        return plan;
+    }
+    @Test void joinPlanMissingOrganizationTableClarifiesWithoutCallingModel() throws Exception {
+        var f=configured();mode="join_plan_valid";int count=generations.get();var body=joinTaskBody();
+        var c=body.withObject("context");c.put("supportsSingleObjectResponse",true);
+        var staff=c.path("tables").get(0).deepCopy();c.putArray("tables").add(staff);
+        var examples=c.withObject("examples");
+        examples.put("responseJson",JSON.readTree(examples.path("responseJson").asString()).path("data").path("info").get(0).toString());
+        var result=await(f,submit(f,UUID.randomUUID().toString(),body),"needs_clarification");
+        assertEquals(count,generations.get(),"missing selected metadata is handled locally before model generation");
+        assertTrue(result.path("result").path("proposal").isNull());
+        assertFalse(result.path("result").path("questions").isEmpty());
+        assertTrue(result.path("errorCode").isNull());
+    }
+    @Test void joinPlanFlatObjectUsesRuntimeSingleRowGuard() throws Exception {
+        var f=configured();mode="join_plan_valid";int count=generations.get();var body=joinTaskBody();
+        var c=body.withObject("context");c.put("supportsSingleObjectResponse",true);
+        var examples=c.withObject("examples");
+        examples.put("responseJson",JSON.readTree(examples.path("responseJson").asString()).path("data").path("info").get(0).toString());
+        var result=await(f,submit(f,UUID.randomUUID().toString(),body),"ready");
+        assertEquals(count+1,generations.get());
+        var proposal=result.path("result").path("proposal");
+        var script=JSON.readTree(proposal.path("responseContract").path("envelope").path("json").asString()).path("script").asString();
+        assertTrue(script.contains("rows.singleOrNull()"));
+        assertFalse(proposal.path("sql").asString().toUpperCase(Locale.ROOT).contains("LIMIT"));
+        assertTrue(new com.sharedagent.sql.SqlProposalValidator().validate(c,result.path("result")).isEmpty());
+    }
+
+    @Test void joinPlanFlatAliasClarificationCanContinueToAValidatedProposal() throws Exception {
+        var f=configured();mode="join_plan_alias";int count=generations.get();var body=joinTaskBody();
+        var c=body.withObject("context");c.put("supportsSingleObjectResponse",true);
+        c.withObject("examples").put("responseJson","{\"employeeName\":\"示例\"}");
+        String first=submit(f,UUID.randomUUID().toString(),body);
+        var question=await(f,first,"needs_clarification");assertEquals(count,generations.get());
+        var next=body.deepCopy().put("previousTaskId",first);
+        next.putArray("answers").addObject().put("questionId",question.path("result").path("questions").get(0).path("id").asString())
+            .put("value","employeeName 对应 bfm_staff.staff_name，保持单对象返回");
+        var ready=await(f,submit(f,UUID.randomUUID().toString(),next),"ready");
+        assertEquals(count+1,generations.get());assertFalse(capturedPrompt.path("clarifications").isEmpty());
+        assertTrue(ready.path("result").path("proposal").path("sql").asString().contains("AS \"employeeName\""));
+    }
+    @Test void joinPlanThreeTablesUsesSourceSchemaAndPassesExistingValidator() throws Exception {
+        var f=configured();mode="join_plan_valid";int count=generations.get();var body=joinTaskBody();
+        var ready=await(f,submit(f,UUID.randomUUID().toString(),body),"ready");
+        assertEquals(count+1,generations.get());
+        var properties=capturedSchema.path("properties");assertTrue(properties.has("joins"));
+        assertTrue(properties.path("fields").path("items").path("properties").has("source"));
+        assertFalse(properties.path("fields").path("items").path("properties").has("column"));
+        assertFalse(properties.has("sql"));assertFalse(properties.has("script"));assertFalse(properties.has("proposal"));
+        var proposal=ready.path("result").path("proposal");
+        assertEquals(3,proposal.path("usedTables").size());
+        assertEquals(JSON.readTree("[\"staffName\",\"staffCode\",\"orgName\",\"staffId\",\"orgId\"]"),proposal.path("outputFields"));
+        assertEquals("phone",proposal.path("parameters").get(0).path("requestPath").asString());
+        assertTrue(proposal.path("sql").asString().contains(":phone"));
+        assertTrue(new com.sharedagent.sql.SqlProposalValidator().validate(body.path("context"),ready.path("result")).isEmpty());
+        assertTrue(ready.path("validation").path("staticChecksPassed").asBoolean());
+        assertFalse(ready.path("validation").path("runtimeVerified").asBoolean());
+        assertTrue(JSON.readTree(proposal.path("responseContract").path("envelope").path("json").asString()).path("script").asString().contains("'info'"));
+    }
+    @Test void joinPlanWrongAssociationRepairsWithinExistingBudget() throws Exception {
+        var f=configured();mode="join_plan_repair";int count=generations.get();
+        var ready=await(f,submit(f,UUID.randomUUID().toString(),joinTaskBody()),"ready");
+        assertEquals(count+2,generations.get());assertTrue(capturedPrompt.has("validationErrors"));
+        assertEquals("ids_busi.bfm_staff_org.org_id",capturedPrompt.path("previousInvalidOutput").path("joins").get(0).path("right").asString());
+        assertEquals(3,ready.path("result").path("proposal").path("usedTables").size());
+    }
+    @Test void joinPlanWrongAssociationStopsAfterThreeCalls() throws Exception {
+        var f=configured();mode="join_plan_invalid";int count=generations.get();
+        var failed=await(f,submit(f,UUID.randomUUID().toString(),joinTaskBody()),"failed");
+        assertEquals(count+3,generations.get());assertEquals("QUERY_PLAN_INVALID",failed.path("errorCode").asString());
+        assertFalse(failed.has("result"));
+    }
+    @Test void joinPlanClarificationContinuationKeepsSourcesAndAnswers() throws Exception {
+        var f=configured();mode="join_plan_clarify";var body=joinTaskBody();
+        String first=submit(f,UUID.randomUUID().toString(),body);var clarification=await(f,first,"needs_clarification");
+        assertTrue(clarification.path("result").path("proposal").isNull());
+        var continuation=body.deepCopy().put("previousTaskId",first);
+        continuation.putArray("answers").addObject().put("questionId","join_confirm").put("value","是，通过 staff_id 和 org_id 关联");
+        mode="join_plan_valid";var ready=await(f,submit(f,UUID.randomUUID().toString(),continuation),"ready");
+        assertEquals(continuation.path("answers"),capturedPrompt.path("answers"));
+        assertFalse(capturedPrompt.path("clarifications").isEmpty());
+        assertTrue(capturedSchema.path("properties").has("joins"));
+        assertEquals(3,ready.path("result").path("proposal").path("usedTables").size());
+    }
+    @Test void queryPlanCompilesAndSemanticRepairUsesExistingBudget() throws Exception {
+        var f=configured();mode="plan_repair";int count=generations.get();String id=submit(f,UUID.randomUUID().toString(),planTaskBody());
+        var ready=await(f,id,"ready");assertEquals(count+2,generations.get());
+        assertEquals("SELECT \"id\" AS \"id\" FROM \"public\".\"orders\" WHERE \"id\" = :id",ready.path("result").path("proposal").path("sql").asString());
+        assertFalse(ready.path("validation").path("runtimeVerified").asBoolean());assertTrue(capturedSchema.path("properties").has("filters"));assertFalse(capturedSchema.path("properties").has("proposal"));
+    }
+    @Test void queryPlanClarificationContinuationKeepsPlanSchemaAndCompiles() throws Exception {
+        var f=configured();mode="plan_clarify";String id=submit(f,UUID.randomUUID().toString(),planTaskBody());await(f,id,"needs_clarification");
+        var continuation=planTaskBody().put("previousTaskId",id);continuation.putArray("answers").addObject().put("questionId","id_match").put("value","按 id 精确匹配");
+        mode="plan_valid";String next=submit(f,UUID.randomUUID().toString(),continuation);var ready=await(f,next,"ready");
+        assertTrue(ready.path("result").path("proposal").path("sql").asString().contains(":id"));
+        assertTrue(capturedSchema.path("properties").has("filters"));assertTrue(capturedPrompt.has("answers"));
+    }
+    @Test void unrepairableQueryPlanNeverBecomesReadyOrExceedsThreeCalls() throws Exception {
+        var f=configured();mode="plan_invalid";int count=generations.get();String id=submit(f,UUID.randomUUID().toString(),planTaskBody());
+        var failed=await(f,id,"failed");assertEquals(count+3,generations.get());assertEquals("QUERY_PLAN_INVALID",failed.path("errorCode").asString());assertFalse(failed.has("result"));
+    }
+
     @Test void invalidSqlGetsAtMostTwoRepairsAndClarificationCanResume()throws Exception{
         var f=configured();mode="invalid";int count=generations.get();String id=submit(f,UUID.randomUUID().toString(),taskBody());var failed=await(f,id,"failed");assertEquals("VALIDATION_FAILED",failed.path("errorCode").asString());assertEquals(count+3,generations.get());assertFalse(failed.has("result"));
         mode="clarify";id=submit(f,UUID.randomUUID().toString(),taskBody());await(f,id,"needs_clarification");

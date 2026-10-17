@@ -12,8 +12,11 @@ final class SqlOutputContract {
     private SqlOutputContract() {}
     static JsonNode schema() { return SCHEMA.deepCopy(); }
     static void check(JsonNode output) {
+        check(output, SCHEMA);
+    }
+    static void check(JsonNode output, JsonNode schema) {
         require(output != null && bytes(output) <= 65_536, "OUTPUT_LIMIT", "模型输出不得超过 64 KiB");
-        checkNode(output, SCHEMA, "$", 0);
+        checkNode(output, schema, "$", 0);
     }
     private static JsonNode build() {
         var parameter = object(

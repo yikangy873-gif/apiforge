@@ -145,7 +145,9 @@ beforeEach(() => {
     set activeElement(el: any) {
       currentActiveElement = el
     },
-    body: mockBody
+    body: mockBody,
+    querySelector: vi.fn(() => null),
+    querySelectorAll: vi.fn(() => [])
   })
 })
 
@@ -515,35 +517,24 @@ describe('SqlAgentDrawer keyboard interactions and focus management', () => {
     })
   })
 
-  it('Drawer发送/继续修改只discuss，独立确认生成才generate', async () => {
+  it('Drawer生成SQL与继续修改均直接走生成路径，不再默认discuss', async () => {
     const { state } = mount({
       open: true,
       statusData: { enabled: true, models: [{ id: 'm1', name: 'Model 1' }] }
     })
     await tick()
 
-    const discussSpy = vi.spyOn(state.controller, 'discussTask').mockImplementation(vi.fn() as any)
-    const confirmGenSpy = vi.spyOn(state.controller, 'confirmAndGenerateTask').mockImplementation(vi.fn() as any)
     const genSpy = vi.spyOn(state.controller, 'generateTask').mockImplementation(vi.fn() as any)
 
-    // 1. 发送消息 -> 只调用 discussTask，不直接 generate
-    state.handleSendMessage('按名字查询员工')
-    expect(discussSpy).toHaveBeenCalledTimes(1)
-    expect(discussSpy).toHaveBeenCalledWith('按名字查询员工', expect.anything())
-    expect(confirmGenSpy).not.toHaveBeenCalled()
-    expect(genSpy).not.toHaveBeenCalled()
+    // 1. 生成 SQL -> 直接调用 generateTask
+    state.handleGenerate('按名字查询员工')
+    expect(genSpy).toHaveBeenCalledTimes(1)
+    expect(genSpy).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ text: '按名字查询员工' }))
 
-    // 2. 继续修改/追问 -> 只调用 discussTask，不直接 generate
-    state.handleRefineMessage('加上分页与排序')
-    expect(discussSpy).toHaveBeenCalledTimes(2)
-    expect(discussSpy).toHaveBeenCalledWith('加上分页与排序', expect.anything())
-    expect(confirmGenSpy).not.toHaveBeenCalled()
-    expect(genSpy).not.toHaveBeenCalled()
-
-    // 3. 独立确认生成 -> 调用 confirmAndGenerateTask
-    state.handleConfirmAndGenerate()
-    expect(confirmGenSpy).toHaveBeenCalledTimes(1)
-    expect(confirmGenSpy).toHaveBeenCalledWith(expect.anything())
+    // 2. 继续修改 -> 走相同单入口 generateTask
+    state.handleGenerate('加上分页与排序')
+    expect(genSpy).toHaveBeenCalledTimes(2)
+    expect(genSpy).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ text: '加上分页与排序' }))
   })
 
   it('无新提案时回显真实草稿SQL、Groovy和参数，标识当前草稿且不能apply；只有responseTemplate无脚本时displayScript必须为空，不把JSON当Groovy；复制不能拿旧模板', async () => {
@@ -694,5 +685,152 @@ describe('SqlAgentDrawer keyboard interactions and focus management', () => {
     expect(state.isProposalExpired.value).toBe(true)
     expect(state.canApplyProposal.value).toBe(false)
     expect(state.proposalStatusText.value).toContain('提案已过期')
+  })
+
+  it('needs_clarification state: activeClarificationQuestions and activeTaskIdForChat are active, tables change empties questions and taskId, and old proposal is not applicable', async () => {
+    const { state, props } = mount({
+      open: true,
+      form: {
+        datasourceId: 'ds-1',
+        sql: 'SELECT * FROM users',
+        params: [],
+        selectedTables: [{ schema: 'public', name: 'users' }],
+        agentContext: null
+      }
+    })
+    await tick()
+
+    // 1. Simulate an existing ready proposal from round 1
+    state.controller.activeProposal.value = {
+      sql: 'SELECT id, name FROM users',
+      parameters: [],
+      requestExample: { json: '{}' },
+      responseContract: { shape: 'rows', fields: [], envelope: null },
+      outputFields: [],
+      usedTables: [{ schema: 'public', name: 'users' }],
+      changeSummary: []
+    }
+    state.controller.proposalBaselineSnapshot.value = state.controller.captureInputsBaseline()
+    expect(state.canApplyProposal.value).toBe(true)
+
+    // 2. A newer round produces needs_clarification
+    state.controller.activeTask.value = {
+      id: 'task-clarify-round-2',
+      status: 'needs_clarification',
+      result: {
+        status: 'need_clarification',
+        questions: [{ id: 'q1', text: '请指定筛选部门字段' }]
+      }
+    }
+    state.controller.currentTaskId.value = 'task-clarify-round-2'
+    state.controller.activeTaskBaseline.value = state.controller.captureInputsBaseline()
+    await tick()
+
+    // Under normal needs_clarification:
+    // Old proposal must be expired and cannot apply
+    expect(state.isProposalExpired.value).toBe(true)
+    expect(state.canApplyProposal.value).toBe(false)
+    // Clarification questions are non-empty and taskId matches currentTaskId
+    expect(state.activeClarificationQuestions.value).toHaveLength(1)
+    expect(state.activeClarificationQuestions.value[0].id).toBe('q1')
+    expect(state.activeTaskIdForChat.value).toBe('task-clarify-round-2')
+
+    // 3. User modifies selectedTables in form
+    props.form.selectedTables = [{ schema: 'public', name: 'departments' }]
+    await tick()
+
+    // Clarification is expired due to table change:
+    // activeClarificationQuestions becomes empty
+    expect(state.controller.isClarificationExpired()).toBe(true)
+    expect(state.activeClarificationQuestions.value).toEqual([])
+    // activeTaskIdForChat becomes empty string (so child ChatPane renders read-only card)
+    expect(state.activeTaskIdForChat.value).toBe('')
+    // Old proposal remains unapplicable
+    expect(state.canApplyProposal.value).toBe(false)
+  })
+
+  describe('Real component mount & template connection regression', () => {
+    it('reliably mounts and renders SqlAgentDrawer with child SqlAgentChatPane and connected props', async () => {
+      const { renderToString } = await import('@vue/server-renderer')
+      const { default: SqlAgentDrawer } = await import('./SqlAgentDrawer.vue')
+
+      const sampleEndpoint = {
+        id: 'ep-regression-1',
+        appId: 'app-reg-1',
+        method: 'POST' as const,
+        path: '/staff/query',
+        name: '按手机号查员工',
+        datasourceId: 'ds-reg-1',
+        sql: 'SELECT * FROM bfm_staff',
+        params: [{ name: 'phone', type: 'string', required: true, testValue: '13800000000' }],
+        jsonExample: '{"phone":"13800000000"}',
+        responseShape: 'array' as const,
+        responseTemplate: '[]',
+        responseEncoding: 'structured' as const,
+        responseScript: '',
+        rowVersion: 1,
+        status: 'draft' as const,
+        createdAt: '2026-10-16',
+        updatedAt: '2026-10-16'
+      }
+
+      const sampleForm = {
+        mode: 'script' as const,
+        method: 'POST' as const,
+        path: '/staff/query',
+        name: '按手机号查员工',
+        datasourceId: 'ds-reg-1',
+        sql: 'SELECT * FROM bfm_staff',
+        params: [{ name: 'phone', type: 'string', required: true, testValue: '13800000000' }],
+        jsonExample: '{"phone":"13800000000"}',
+        responseShape: 'array' as const,
+        responseTemplate: '[]',
+        responseEncoding: 'structured' as const,
+        responseScript: '',
+        selectedTables: [{ schema: 'ids_busi', name: 'bfm_staff' }],
+        agentContext: undefined
+      }
+
+      const { createRouter, createMemoryHistory } = await import('vue-router')
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: '/', component: { template: '<div></div>' } }, { path: '/model-services', component: { template: '<div></div>' } }]
+      })
+
+      const app = Vue.createSSRApp(SqlAgentDrawer, {
+        open: true,
+        appId: 'app-reg-1',
+        endpoint: sampleEndpoint,
+        form: sampleForm,
+        datasourceName: '主业务库',
+        datasourceSchema: 'ids_busi',
+        statusData: {
+          enabled: true,
+          models: [{ id: 'glm-4', name: 'GLM-4' }]
+        }
+      })
+      app.use(router)
+
+      const html = await renderToString(app)
+
+      // Verifies SqlAgentDrawer modal shell
+      expect(html).toContain('sql-agent-modal')
+      expect(html).toContain('SQL Agent')
+
+      // Verifies child SqlAgentChatPane is actually mounted and rendered inside
+      expect(html).toContain('chat-pane-root')
+      expect(html).toContain('composer-container')
+      expect(html).toContain('btn-generate-sql')
+      expect(html).toContain('生成 SQL')
+      expect(html).toContain('Ctrl/Cmd+Enter 生成 SQL')
+
+      // Verifies empty state scope hint rendered
+      expect(html).toContain('单表或 2–3 表 INNER 等值关联查询')
+      expect(html).toContain('平面单对象')
+
+      // Verifies right side SQL Preview column
+      expect(html).toContain('col-sql-preview')
+      expect(html).toContain('POSTGRESQL')
+    })
   })
 })

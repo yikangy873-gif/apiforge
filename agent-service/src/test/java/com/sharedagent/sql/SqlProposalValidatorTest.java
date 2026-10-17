@@ -48,6 +48,18 @@ class SqlProposalValidatorTest {
         assertValid(proposal("SELECT o.order_code AS order_code, i.id AS item_id FROM public.orders o JOIN public.order_items i ON o.id = i.order_id", "order_code", "item_id"));
     }
 
+    @Test void singleObjectCapabilityRequiresBooleanAndGroovyCapability() {
+        var c = (ObjectNode) context();
+        c.put("supportsSingleObjectResponse", "true");
+        assertThrows(IllegalArgumentException.class, () -> validator.validateContext(c));
+        c.put("supportsSingleObjectResponse", true);
+        assertThrows(IllegalArgumentException.class, () -> validator.validateContext(c));
+        c.put("supportsGroovyResponse", true);
+        assertDoesNotThrow(() -> validator.validateContext(c));
+        c.put("supportsSingleObjectResponse", false).put("supportsGroovyResponse", false);
+        assertDoesNotThrow(() -> validator.validateContext(c));
+    }
+
     @Test void rejectsSearchPathDependentTablesAndFunctionOverloads() {
         for (String sql : List.of("SELECT id FROM orders", "SELECT lower(id) AS id FROM public.orders", "SELECT round(order_code) AS id FROM public.orders", "SELECT \"coalesce\"(id, 0) AS id FROM public.orders", "SELECT pg_catalog.coalesce(id, 0) AS id FROM public.orders"))
             assertRejected(proposal(sql, "id"));
