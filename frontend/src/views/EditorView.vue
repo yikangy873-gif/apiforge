@@ -1289,6 +1289,7 @@ onBeforeUnmount(() => {
             v-model="form.name"
             class="endpoint-name-input"
             :class="{ 'has-error': hasError('接口名称') }"
+            :style="{ width: Math.min(180, Math.max(96, ((form.name || '').length * 14 + 20))) + 'px' }"
             maxlength="50"
             placeholder="未命名接口"
             title="接口名称（点击直接修改）"
@@ -2441,29 +2442,47 @@ onBeforeUnmount(() => {
 .endpoint-ident {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   flex-shrink: 0;
 }
 
+.workbench-top-toolbar input.endpoint-name-input,
 .endpoint-name-input {
-  border: 1px solid transparent;
-  background: transparent;
-  font-size: 13.5px;
-  font-weight: 650;
-  color: #1e3a5f;
-  padding: 2px 6px;
-  border-radius: 4px;
-  width: 120px;
-  transition: all 0.15s;
+  width: 104px;
+  height: 26px;
+  line-height: 20px;
+  padding: 2px 8px !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: #1e3a5f !important;
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 6px !important;
+  box-sizing: border-box !important;
+  box-shadow: none !important;
+  outline: none !important;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, width 0.15s ease;
   flex-shrink: 0;
 }
 
-.endpoint-name-input:hover,
+.workbench-top-toolbar input.endpoint-name-input:hover,
+.endpoint-name-input:hover {
+  border-color: #94a3b8 !important;
+  background: #ffffff !important;
+}
+
+.workbench-top-toolbar input.endpoint-name-input:focus,
 .endpoint-name-input:focus {
-  border-color: #cbd5e1;
-  background: #ffffff;
-  width: 150px;
+  border-color: #0052d9 !important;
+  background: #ffffff !important;
+  box-shadow: 0 0 0 2px rgba(0, 82, 217, 0.12) !important;
+}
+
+.workbench-top-toolbar input.endpoint-name-input.has-error,
+.endpoint-name-input.has-error {
+  border-color: #e53e3e !important;
+  background-color: #fffaf0 !important;
 }
 
 .method-tag {
@@ -2472,7 +2491,9 @@ onBeforeUnmount(() => {
   justify-content: center;
   font-size: 10px;
   font-weight: 700;
-  padding: 2px 6px;
+  height: 20px;
+  line-height: 1;
+  padding: 0 6px;
   border-radius: 4px;
   letter-spacing: 0.5px;
   text-transform: uppercase;
@@ -2491,19 +2512,22 @@ onBeforeUnmount(() => {
 }
 
 .endpoint-path-badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   color: #475569;
   background: #f1f5fa;
   border: 1px solid #e2e8f0;
-  padding: 2px 6px;
+  height: 20px;
+  line-height: 1;
+  padding: 0 6px;
   border-radius: 4px;
-  max-width: 150px;
+  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex-shrink: 1;
+  flex-shrink: 0;
 }
 
 .status-chip {
@@ -2512,7 +2536,8 @@ onBeforeUnmount(() => {
   justify-content: center;
   font-size: 10.5px;
   line-height: 1;
-  padding: 2.5px 7px;
+  height: 18px;
+  padding: 0 7px;
   border-radius: 999px;
   font-weight: 500;
   white-space: nowrap;

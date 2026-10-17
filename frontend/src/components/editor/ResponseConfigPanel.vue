@@ -205,8 +205,12 @@ defineExpose({
         />
       </div>
 
-      <div class="groovy-preview-box">
-        <div class="preview-mini-title">转换执行说明</div>
+      <details class="groovy-preview-box">
+        <summary class="preview-mini-title">
+          <span class="preview-arrow" aria-hidden="true">▶</span>
+          <span>转换执行说明</span>
+          <span class="preview-hint-text">（点击展开）</span>
+        </summary>
         <div class="preview-mini-content">
           <span>• 输入变量：<code>rows</code>（SQL 查询所得的对象数组）</span>
           <span v-if="!hasScript">• 未配置脚本时：直接返回查询结果；配置后以脚本 <code>return</code> 为完整响应</span>
@@ -214,7 +218,7 @@ defineExpose({
           <span>• 响应编码：自动使用 <code>structured</code> 结构化模式</span>
           <span>• 实际结果：静态配置不执行脚本，真实响应请在「测试工作台」执行验证</span>
         </div>
-      </div>
+      </details>
     </div>
 
     <!-- GROOVY 规范弹窗 -->
@@ -462,7 +466,8 @@ defineExpose({
 }
 
 .template-editor-container {
-  height: 240px;
+  min-height: 280px;
+  height: 320px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   overflow: hidden;
@@ -476,24 +481,67 @@ defineExpose({
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 6px;
+  overflow: hidden;
+  transition: all 0.2s ease;
+}
+
+.groovy-preview-box summary.preview-mini-title {
+  padding: 6px 10px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.groovy-preview-box summary.preview-mini-title::-webkit-details-marker {
+  display: none;
+}
+
+.groovy-preview-box summary.preview-mini-title:hover {
+  background: #f1f5f9;
+  color: #1e3a5f;
+}
+
+.groovy-preview-box[open] summary.preview-mini-title {
+  border-bottom: 1px solid #e2e8f0;
+  background: #f1f5fa;
+  color: #0052d9;
+}
+
+.preview-arrow {
+  display: inline-block;
+  font-size: 8.5px;
+  color: #94a3b8;
+  transition: transform 0.2s ease;
+  transform-origin: center;
+}
+
+.groovy-preview-box[open] .preview-arrow {
+  transform: rotate(90deg);
+  color: #0052d9;
+}
+
+.preview-hint-text {
+  font-size: 11px;
+  font-weight: 400;
+  color: #94a3b8;
+  margin-left: auto;
+}
+
+.groovy-preview-box .preview-mini-content {
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-
-.preview-mini-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: #334155;
-}
-
-.preview-mini-content {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   font-size: 11px;
   color: #64748b;
+  background: #ffffff;
 }
 
 .preview-mini-content code {
