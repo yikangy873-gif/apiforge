@@ -43,3 +43,201 @@ it('keeps a missing-record warning when pending records recover but some records
   expect(state.persistenceWarning?.value).toContain('3 条未保留')
   expect(state.persistenceWarning.value).toContain('请勿因日志缺失重复提交')
 })
+
+it('resolvedResponseBody preserves real null, false, 0, empty string and does not fake error or history message when missing', async () => {
+  const { state } = mount(persistence({ durable: true, pendingCount: 0 })); await tick()
+
+  // 1. null response body preserved
+  const nullLog = { id: 'l1', failed: false, responseBody: null } as any
+  expect(state.resolvedResponseBody(nullLog)).toBeNull()
+  expect(state.formatResponseBodyText ? state.formatResponseBodyText(state.resolvedResponseBody(nullLog)) : state.formatJson(state.resolvedResponseBody(nullLog))).toBe('null')
+
+  // 2. false response body preserved
+  const falseLog = { id: 'l2', failed: false, responseBody: false } as any
+  expect(state.resolvedResponseBody(falseLog)).toBe(false)
+  expect(state.formatResponseBodyText ? state.formatResponseBodyText(state.resolvedResponseBody(falseLog)) : state.formatJson(state.resolvedResponseBody(falseLog))).toBe('false')
+
+  // 3. 0 response body preserved
+  const zeroLog = { id: 'l3', failed: false, responseBody: 0 } as any
+  expect(state.resolvedResponseBody(zeroLog)).toBe(0)
+  expect(state.formatResponseBodyText ? state.formatResponseBodyText(state.resolvedResponseBody(zeroLog)) : state.formatJson(state.resolvedResponseBody(zeroLog))).toBe('0')
+
+  // 4. empty string response body preserved
+  const emptyStrLog = { id: 'l4', failed: false, responseBody: '' } as any
+  expect(state.resolvedResponseBody(emptyStrLog)).toBe('')
+
+  // 5. Missing responseBody on failed call - MUST NOT fake error JSON or infer history
+  const failedMissingLog = {
+    id: 'l5',
+    failed: true,
+    code: '500',
+    httpStatus: 500,
+    failureReason: 'DB connection error',
+    responseBody: undefined,
+  } as any
+  const failedResolved = state.resolvedResponseBody(failedMissingLog)
+  expect(failedResolved).toBeUndefined()
+  const failedFormatted = state.formatResponseBodyText ? state.formatResponseBodyText(failedResolved) : state.formatJson(failedResolved)
+  expect(failedFormatted).toBe('该调用未采集返回报文')
+  expect(failedFormatted).not.toContain('DB connection error')
+  expect(failedFormatted).not.toContain('历史调用快照')
+
+  // 6. Missing responseBody on success call - MUST NOT fake history message
+  const successMissingLog = {
+    id: 'l6',
+    failed: false,
+    responseBody: undefined,
+  } as any
+  const successResolved = state.resolvedResponseBody(successMissingLog)
+  expect(successResolved).toBeUndefined()
+  const successFormatted = state.formatResponseBodyText ? state.formatResponseBodyText(successResolved) : state.formatJson(successResolved)
+  expect(successFormatted).toBe('该调用未采集返回报文')
+  expect(successFormatted).not.toContain('历史调用快照')
+})
+
+it('isStructuredAvailable only allows non-empty arrays where every item is a non-null, non-array object with properties', async () => {
+  const { state } = mount(persistence({ durable: true, pendingCount: 0 })); await tick()
+
+  // Plain/primitive arrays must be disabled (JSON code view only)
+  expect(state.isStructuredAvailable([1, 2])).toBe(false)
+  expect(state.isStructuredAvailable(['a', 'b'])).toBe(false)
+  expect(state.isStructuredAvailable([true, false])).toBe(false)
+
+  // Mixed arrays must be disabled (avoid blank or row[col] crash)
+  expect(state.isStructuredAvailable([{ id: 1 }, null])).toBe(false)
+  expect(state.isStructuredAvailable([null, { id: 1 }])).toBe(false)
+  expect(state.isStructuredAvailable([{ id: 1 }, 'string'])).toBe(false)
+  expect(state.isStructuredAvailable([{ id: 1 }, 123])).toBe(false)
+
+  // Nested arrays must be disabled
+  expect(state.isStructuredAvailable([[1, 2], [3, 4]])).toBe(false)
+  expect(state.isStructuredAvailable([{ id: 1 }, [2, 3]])).toBe(false)
+
+  // Empty array and empty objects must be disabled
+  expect(state.isStructuredAvailable([])).toBe(false)
+  expect(state.isStructuredAvailable([{}])).toBe(false)
+  expect(state.isStructuredAvailable({})).toBe(false)
+
+  // Primitives, null, undefined must be disabled
+  expect(state.isStructuredAvailable(null)).toBe(false)
+  expect(state.isStructuredAvailable(undefined)).toBe(false)
+  expect(state.isStructuredAvailable('')).toBe(false)
+  expect(state.isStructuredAvailable(0)).toBe(false)
+  expect(state.isStructuredAvailable(false)).toBe(false)
+
+  // Valid non-empty array of objects with keys allows structured table
+  expect(state.isStructuredAvailable([{ id: 1 }, { id: 2, name: 'item' }])).toBe(true)
+
+  // Valid non-empty plain object allows structured object view
+  expect(state.isStructuredAvailable({ id: 1, name: 'item' })).toBe(true)
+})
+
+it('extractStructuredData classifies non-uniform or non-object arrays as list and uniform object arrays as table', async () => {
+  const { state } = mount(persistence({ durable: true, pendingCount: 0 })); await tick()
+
+  // Plain array -> list (not table, avoiding column generation or table rendering)
+  expect(state.extractStructuredData([1, 2])).toEqual({ type: 'list', items: [1, 2] })
+
+  // Nested array -> list (must NOT be treated as table with numeric columns)
+  expect(state.extractStructuredData([[1, 2]])).toEqual({ type: 'list', items: [[1, 2]] })
+
+  // Mixed array -> list (must NOT enter table where row[col] could hit null/primitive)
+  expect(state.extractStructuredData([{ id: 1 }, null])).toEqual({ type: 'list', items: [{ id: 1 }, null] })
+
+  // Valid uniform object array -> table with extracted columns and rows
+  const tableData = state.extractStructuredData([{ id: 1, name: 'first' }, { id: 2, age: 20 }])
+  expect(tableData.type).toBe('table')
+  expect(tableData.columns).toEqual(['id', 'name', 'age'])
+  expect(tableData.rows).toHaveLength(2)
+})
+
+it('formatTableCell safely handles null rows and preserves real null, false, 0, empty string vs missing field', async () => {
+  const { state } = mount(persistence({ durable: true, pendingCount: 0 })); await tick()
+
+  // Null or non-object row must safely return placeholder without throwing TypeError
+  expect(state.formatTableCell(null, 'id')).toBe('—')
+  expect(state.formatTableCell(undefined, 'id')).toBe('—')
+  expect(state.formatTableCell('not an object', 'id')).toBe('—')
+
+  const testRow = {
+    validZero: 0,
+    validFalse: false,
+    validEmptyStr: '',
+    validNull: null,
+    validStr: 'hello',
+    validNestedObj: { sub: 1 },
+  }
+
+  // 1. Missing field in row -> '—'
+  expect(state.formatTableCell(testRow, 'missingCol')).toBe('—')
+
+  // 2. Real null -> 'null'
+  expect(state.formatTableCell(testRow, 'validNull')).toBe('null')
+
+  // 3. Real false -> 'false'
+  expect(state.formatTableCell(testRow, 'validFalse')).toBe('false')
+
+  // 4. Real 0 -> '0'
+  expect(state.formatTableCell(testRow, 'validZero')).toBe('0')
+
+  // 5. Empty string -> ''
+  expect(state.formatTableCell(testRow, 'validEmptyStr')).toBe('')
+
+  // 6. Regular string -> 'hello'
+  expect(state.formatTableCell(testRow, 'validStr')).toBe('hello')
+
+  // 7. Nested object -> serialized JSON
+  expect(state.formatTableCell(testRow, 'validNestedObj')).toBe('{"sub":1}')
+})
+
+it('openDetail integrates structured availability correctly for request and response data', async () => {
+  const { state } = mount(persistence({ durable: true, pendingCount: 0 })); await tick()
+
+  // Case A: primitive params and mixed responseBody -> structure unavailable for both
+  const logA = {
+    id: 'log-a',
+    params: [1, 2],
+    responseBody: [{ id: 1 }, null],
+  } as any
+  state.openDetail(logA)
+  expect(state.detailLog.value).toEqual(logA)
+  expect(state.requestViewMode.value).toBe('code')
+  expect(state.responseViewMode.value).toBe('code')
+  expect(state.isStructuredAvailable(state.detailLog.value.params)).toBe(false)
+  expect(state.isStructuredAvailable(state.resolvedResponseBody(state.detailLog.value))).toBe(false)
+
+  // Case B: plain object params and uniform object array responseBody -> structure available for both
+  const logB = {
+    id: 'log-b',
+    params: { page: 1, keyword: 'lingye' },
+    responseBody: [
+      { id: 101, name: 'alpha', active: false, count: 0, tag: '', note: null },
+      { id: 102, name: 'beta' },
+    ],
+  } as any
+  state.openDetail(logB)
+  expect(state.detailLog.value).toEqual(logB)
+  expect(state.isStructuredAvailable(state.detailLog.value.params)).toBe(true)
+  expect(state.isStructuredAvailable(state.resolvedResponseBody(state.detailLog.value))).toBe(true)
+
+  // Params structured as object
+  expect(state.requestStructured.value.type).toBe('object')
+  expect(state.requestStructured.value.entries).toHaveLength(2)
+
+  // Response structured as table
+  expect(state.responseStructured.value.type).toBe('table')
+  expect(state.responseStructured.value.columns).toEqual(['id', 'name', 'active', 'count', 'tag', 'note'])
+  expect(state.responseStructured.value.rows).toHaveLength(2)
+
+  // Table cell values check
+  const row0 = state.responseStructured.value.rows[0]
+  expect(state.formatTableCell(row0, 'active')).toBe('false')
+  expect(state.formatTableCell(row0, 'count')).toBe('0')
+  expect(state.formatTableCell(row0, 'tag')).toBe('')
+  expect(state.formatTableCell(row0, 'note')).toBe('null')
+
+  const row1 = state.responseStructured.value.rows[1]
+  expect(state.formatTableCell(row1, 'active')).toBe('—')
+  expect(state.formatTableCell(row1, 'count')).toBe('—')
+  expect(state.formatTableCell(row1, 'name')).toBe('beta')
+})

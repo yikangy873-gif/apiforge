@@ -3,7 +3,7 @@ import type { PublishedContract } from './publishedContract'
 import { endpointStamp, executionStamp } from './stamp'
 import { DEFAULT_RESULT_CODES, formatCallAddress } from './open/call'
 import { ApiError } from './api/client'
-import { validRevisionNumber, revisionVersion } from './revisionNumber'
+import { validRevisionNumber, revisionVersion, draftBaselineConflictNotice } from './revisionNumber'
 
 /** Published configuration is an independent snapshot, never a projection of the draft. */
 export function publishedSnapshot(endpoint: Endpoint): PublishedContract | null {
@@ -91,6 +91,15 @@ export function applyPublishReceiptToState(endpoint: Endpoint, receipt: PublishR
     ?? validRevisionNumber(receipt.revisionNumber)
     ?? (cloned.testedRevisionId === cloned.publishedRevisionId ? validRevisionNumber(cloned.testedRevisionNumber) : null)
   cloned.publishedRevisionNumber = pubRevNum
+  if (pubRevNum !== null) {
+    const receiptRevId = receipt.publishedRevisionId || receipt.revisionId
+    if (receiptRevId && cloned.revisionId && receiptRevId === cloned.revisionId) {
+      cloned.revisionNumber = pubRevNum
+    }
+    if (receiptRevId && cloned.testedRevisionId && receiptRevId === cloned.testedRevisionId) {
+      cloned.testedRevisionNumber = pubRevNum
+    }
+  }
   if (receipt.publishedAt) cloned.publishedAt = receipt.publishedAt
   if (receipt.callUrl) cloned.callUrl = receipt.callUrl
   if (receipt.publishedContract) {
@@ -180,10 +189,9 @@ export function reconcileDraftBaseline(
   const freshExecution = executionStamp(freshConfig)
 
   if (freshEndpoint.revisionId !== currentEndpoint.revisionId) {
-    const revLabel = revisionVersion(freshEndpoint.revisionNumber, freshEndpoint.revisionId)
     return {
       hasExternalDraftChange: true,
-      conflictMessage: `检测到服务端草稿已由其他操作更新（修订：${revLabel}）。本地输入已保留为未保存修改，请重新加载确认，禁止直接发布。`,
+      conflictMessage: draftBaselineConflictNotice(freshEndpoint.revisionNumber),
       newSavedStamp: freshStamp,
       newSavedExecutionStamp: freshExecution,
     }
@@ -210,7 +218,8 @@ export function evaluateOnlineSyncStatus(options: {
 }): OnlineSyncEvaluation {
   const { targetRevisionId, targetRevisionNumber, freshEndpoint, isUnconfirmedQuery } = options
 
-  const targetLabel = revisionVersion(targetRevisionNumber, targetRevisionId)
+  const validTargetNum = validRevisionNumber(targetRevisionNumber)
+  const targetLabel = validTargetNum !== null ? `v${validTargetNum}` : '草稿'
 
   if (!freshEndpoint.published || !freshEndpoint.publishedContract) {
     return {
@@ -228,7 +237,7 @@ export function evaluateOnlineSyncStatus(options: {
   if (runningRevisionId === targetRevisionId) {
     return {
       syncWarning: '',
-      notice: isUnconfirmedQuery ? `已确认目标修订 ${targetLabel} 当前已上线` : undefined,
+      notice: isUnconfirmedQuery ? `已确认目标修订 ${runningLabel} 当前已上线` : undefined,
       isTargetConfirmedOnline: true,
     }
   }

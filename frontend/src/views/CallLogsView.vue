@@ -57,6 +57,9 @@ const detailLog = ref<NormalizedEndpointCall | null>(null)
 const copiedField = ref('')
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 
+const requestViewMode = ref<'code' | 'structure'>('code')
+const responseViewMode = ref<'code' | 'structure'>('code')
+
 const appOptions = computed(() => deriveAppOptions(apps.value, filterAppId.value, items.value))
 const endpointOptions = computed(() => deriveEndpointOptions(endpoints.value, filterEndpointId.value, items.value))
 
@@ -100,7 +103,7 @@ async function loadApps() {
     const list = await api.listApps()
     if (isUnmounted) return
     apps.value = Array.isArray(list) ? list : []
-  } catch (err) {
+  } catch {
     if (isUnmounted) return
     metadataNotice.value = '应用目录暂时无法加载，历史日志仍可查看'
   } finally {
@@ -124,7 +127,7 @@ async function loadEndpointsForApp(appId: string) {
       return
     }
     endpoints.value = Array.isArray(list) ? list : []
-  } catch (err) {
+  } catch {
     if (!metadataSequenceGuard.isLatest(seq) || isUnmounted || filterAppId.value !== appId) {
       return
     }
@@ -308,6 +311,8 @@ function onJumpSubmit() {
 
 function openDetail(log: NormalizedEndpointCall) {
   detailLog.value = log
+  requestViewMode.value = 'code'
+  responseViewMode.value = 'code'
 }
 
 function closeDetail() {
@@ -326,6 +331,20 @@ async function doCopy(text: string, fieldName: string) {
   }
 }
 
+function resolvedResponseBody(log: NormalizedEndpointCall | null): unknown {
+  if (!log || log.responseBody === undefined) return undefined
+  return log.responseBody
+}
+
+function formatResponseBodyText(val: unknown): string {
+  if (val === undefined) return '该调用未采集返回报文'
+  try {
+    return JSON.stringify(val, null, 2)
+  } catch {
+    return String(val)
+  }
+}
+
 function formatJson(val: unknown): string {
   if (val === undefined) return '无'
   try {
@@ -334,6 +353,143 @@ function formatJson(val: unknown): string {
     return String(val)
   }
 }
+
+// 高性能 JSON 语法高亮分词器（不依赖外部包，避免 SSR/Vitest mock 异常）
+const JSON_TOKEN_REGEX = /("(?:\\[\s\S]|[^"\\])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b|[{}\[\],:])/g
+
+function highlightJsonToLines(raw: string): { text: string; kind: string }[][] {
+  if (!raw) return []
+  try {
+    return raw.split('\n').map((line) => {
+      const tokens: { text: string; kind: string }[] = []
+      let offset = 0
+      for (const match of line.matchAll(JSON_TOKEN_REGEX)) {
+        const idx = match.index ?? 0
+        if (idx > offset) {
+          tokens.push({ text: line.slice(offset, idx), kind: '' })
+        }
+        const rawText = match[0]
+        if (rawText.endsWith(':') && rawText.startsWith('"')) {
+          const colonIdx = rawText.lastIndexOf(':')
+          tokens.push({ text: rawText.slice(0, colonIdx), kind: 'property' })
+          tokens.push({ text: rawText.slice(colonIdx), kind: 'punctuation' })
+        } else if (rawText.startsWith('"')) {
+          tokens.push({ text: rawText, kind: 'string' })
+        } else if (/^(?:true|false|null)$/.test(rawText)) {
+          tokens.push({ text: rawText, kind: 'literal' })
+        } else if (/^-?\d/.test(rawText)) {
+          tokens.push({ text: rawText, kind: 'number' })
+        } else if (/^[{}\[\],:]/.test(rawText)) {
+          tokens.push({ text: rawText, kind: 'punctuation' })
+        } else {
+          tokens.push({ text: rawText, kind: '' })
+        }
+        offset = idx + rawText.length
+      }
+      if (offset < line.length) {
+        tokens.push({ text: line.slice(offset), kind: '' })
+      }
+      return tokens
+    })
+  } catch {
+    return raw.split('\n').map((line) => [{ text: line, kind: '' }])
+  }
+}
+
+interface StructuredEntry {
+  key: string
+  type: string
+  value: string
+  raw: unknown
+}
+
+interface StructuredData {
+  type: 'empty' | 'scalar' | 'object' | 'table' | 'list'
+  columns?: string[]
+  rows?: Record<string, unknown>[]
+  entries?: StructuredEntry[]
+  items?: unknown[]
+  value?: unknown
+}
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return val !== null && typeof val === 'object' && !Array.isArray(val)
+}
+
+function isStructuredAvailable(val: unknown): boolean {
+  if (val === null || val === undefined) return false
+  if (typeof val === 'object') {
+    if (Array.isArray(val)) {
+      return (
+        val.length > 0 &&
+        val.every(isPlainObject) &&
+        val.some((item) => Object.keys(item).length > 0)
+      )
+    }
+    return Object.keys(val).length > 0
+  }
+  return false
+}
+
+function formatTableCell(row: unknown, col: string): string {
+  if (!row || typeof row !== 'object') return '—'
+  const val = (row as Record<string, unknown>)[col]
+  if (val === undefined) return '—'
+  if (val === null) return 'null'
+  if (typeof val === 'object') {
+    try {
+      return JSON.stringify(val)
+    } catch {
+      return String(val)
+    }
+  }
+  return String(val)
+}
+
+function extractStructuredData(val: unknown): StructuredData {
+  if (val === null || val === undefined) return { type: 'empty', value: val }
+  if (typeof val !== 'object') return { type: 'scalar', value: val }
+  if (Array.isArray(val)) {
+    if (val.length === 0) return { type: 'empty', value: val }
+    if (val.every(isPlainObject)) {
+      const colSet = new Set<string>()
+      for (const item of val) {
+        for (const k of Object.keys(item)) colSet.add(k)
+      }
+      return { type: 'table', columns: Array.from(colSet), rows: val }
+    }
+    return { type: 'list', items: val }
+  }
+  const entries: StructuredEntry[] = Object.entries(val as Record<string, unknown>).map(([key, v]) => {
+    const vType = v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v
+    let displayVal = ''
+    if (v === null) displayVal = 'null'
+    else if (typeof v === 'object') {
+      try { displayVal = JSON.stringify(v) } catch { displayVal = String(v) }
+    } else {
+      displayVal = String(v)
+    }
+    return { key, type: vType, value: displayVal, raw: v }
+  })
+  return { type: 'object', entries }
+}
+
+const requestFormattedJson = computed(() => formatJson(detailLog.value?.params))
+const requestHighlightedLines = computed(() => highlightJsonToLines(requestFormattedJson.value))
+const requestStructured = computed(() => extractStructuredData(detailLog.value?.params))
+
+const responseFormattedText = computed(() => {
+  const resolved = resolvedResponseBody(detailLog.value)
+  return formatResponseBodyText(resolved)
+})
+const responseHighlightedLines = computed(() => highlightJsonToLines(responseFormattedText.value))
+const responseStructured = computed(() => {
+  const resolved = resolvedResponseBody(detailLog.value)
+  return extractStructuredData(resolved)
+})
+
+const fullJsonFormatted = computed(() => formatJson(detailLog.value))
+const fullJsonHighlightedLines = computed(() => highlightJsonToLines(fullJsonFormatted.value))
 
 function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'Escape' && detailLog.value) {
@@ -356,131 +512,116 @@ onBeforeUnmount(() => {
   isUnmounted = true
   window.removeEventListener('keydown', onKeyDown)
   if (copyTimer) clearTimeout(copyTimer)
-  sequenceGuard.invalidate()
-  metadataSequenceGuard.invalidate()
 })
-
-// 监听浏览器前进/后退（popstate）还原筛选、页码与列表
-watch(
-  () => route.query,
-  (newQuery) => {
-    const parsed = parseCallLogsQuery(newQuery as Record<string, unknown>)
-    const appChanged = parsed.appId !== filterAppId.value
-    const endpointChanged = parsed.endpointId !== filterEndpointId.value
-    const outcomeChanged = parsed.outcome !== filterOutcome.value
-    const pageChanged = parsed.page !== currentPage.value
-
-    if (appChanged || endpointChanged || outcomeChanged || pageChanged) {
-      sequenceGuard.invalidate()
-      filterAppId.value = parsed.appId
-      filterEndpointId.value = parsed.endpointId
-      filterOutcome.value = parsed.outcome
-      currentPage.value = parsed.page
-
-      if (appChanged) {
-        metadataSequenceGuard.invalidate()
-        void loadEndpointsForApp(parsed.appId)
-      }
-      void fetchLogs(parsed.page)
-    }
-  },
-)
 </script>
 
 <template>
   <div class="call-logs-page">
-    <!-- Header Hero Banner -->
-    <header class="page-hero-card">
-      <div class="hero-main-info">
-        <div class="hero-avatar-box">
-          <ScrollText :size="22" />
+    <!-- Top Header -->
+    <header class="page-top-bar">
+      <div class="title-group">
+        <div class="icon-wrap">
+          <ScrollText :size="20" class="page-icon" />
         </div>
         <div>
-          <div class="hero-title-row">
-            <h1>调用日志</h1>
-            <span class="hero-badge">审计中心</span>
+          <div class="title-row">
+            <h1 class="page-title">调用日志</h1>
+            <span class="hub-badge">审计中心</span>
           </div>
-          <p class="hero-desc">记录所有已发布接口的正式请求日志，提供全局多维筛选、分页查看及参数脱敏报文详情。</p>
+          <p class="page-desc">
+            记录所有已发布接口的正式请求日志，提供全同步精准筛选、分页查看及参数与返回脱敏快照详情。
+          </p>
         </div>
       </div>
-      <div class="hero-action-buttons">
-        <button class="btn ghost btn-sm" :disabled="loading" @click="onRefresh" title="刷新并返回第 1 页">
-          <RefreshCw :size="13" :class="{ spin: loading }" /> 刷新
+      <div class="top-actions">
+        <button
+          type="button"
+          class="btn ghost btn-sm"
+          :disabled="loading"
+          @click="onRefresh"
+          title="刷新日志列表"
+        >
+          <RefreshCw :size="14" :class="{ 'spin-animate': loading }" />
+          <span>刷新</span>
         </button>
       </div>
     </header>
 
-    <!-- Main Section Card -->
-    <section class="logs-container-card">
-      <!-- Toolbar Filters -->
-      <div class="logs-toolbar">
-        <div class="filter-group">
-          <!-- App Filter -->
-          <div class="filter-item">
-            <label class="filter-label" for="select-app">应用</label>
-            <UiSelect
-              id="select-app"
-              v-model="filterAppId"
-              :options="uiAppOptions"
-              align="left"
-              size="md"
-              class="filter-select-ui filter-app-select"
-              @change="onAppChange"
-            />
-          </div>
+    <!-- Persistence Warning Banner -->
+    <div
+      v-if="persistenceWarning"
+      class="persistence-warning"
+      role="status"
+      aria-live="polite"
+    >
+      <AlertTriangle :size="16" class="warn-icon" />
+      <span class="warn-text">{{ persistenceWarning }}</span>
+    </div>
 
-          <!-- Endpoint Filter -->
-          <div class="filter-item">
-            <label class="filter-label" for="select-endpoint">接口</label>
-            <UiSelect
-              id="select-endpoint"
-              v-model="filterEndpointId"
-              :options="uiEndpointOptions"
-              align="left"
-              size="md"
-              :disabled="(!filterAppId && !filterEndpointId) || endpointsLoading"
-              class="filter-select-ui filter-endpoint-select"
-              @change="onEndpointChange"
-            />
-          </div>
+    <!-- Metadata Non-blocking Notice Banner -->
+    <div
+      v-if="metadataNotice"
+      class="metadata-notice"
+      role="note"
+    >
+      <AlertCircle :size="14" class="notice-icon" />
+      <span class="notice-text">{{ metadataNotice }}</span>
+    </div>
 
-          <!-- Outcome Filter -->
-          <div class="filter-item">
-            <label class="filter-label" for="select-outcome">执行结果</label>
-            <UiSelect
-              id="select-outcome"
-              v-model="filterOutcome"
-              :options="outcomeOptions"
-              align="left"
-              size="md"
-              class="filter-select-ui filter-outcome-select"
-              @change="onOutcomeChange"
-            />
-          </div>
-        </div>
-
-        <div class="toolbar-meta">
-          <span v-if="metadataNotice" class="metadata-notice-text" :title="metadataNotice">{{ metadataNotice }} · </span>
-          <span class="total-text">共 {{ total }} 条记录</span>
+    <!-- Filter Toolbar -->
+    <section class="filter-toolbar">
+      <div class="filter-group">
+        <label class="filter-label">应用</label>
+        <div class="select-wrapper">
+          <UiSelect
+            :model-value="filterAppId"
+            :options="uiAppOptions"
+            placeholder="全部应用"
+            @update:model-value="onAppChange"
+          />
         </div>
       </div>
 
-      <div v-if="persistenceWarning" class="persistence-warning" role="alert">
-        <AlertTriangle :size="16" />
-        <span>{{ persistenceWarning }}</span>
+      <div class="filter-group">
+        <label class="filter-label">接口</label>
+        <div class="select-wrapper">
+          <UiSelect
+            :model-value="filterEndpointId"
+            :options="uiEndpointOptions"
+            placeholder="全部接口"
+            @update:model-value="onEndpointChange"
+          />
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <label class="filter-label">执行结果</label>
+        <div class="select-wrapper narrow">
+          <UiSelect
+            :model-value="filterOutcome"
+            :options="outcomeOptions"
+            placeholder="全部结果"
+            @update:model-value="onOutcomeChange"
+          />
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Content Area -->
+    <section class="content-card">
+      <!-- Loading State -->
+      <div v-if="loading && !items.length" class="state-placeholder">
+        <Loader2 :size="28" class="spin-animate text-muted" />
+        <span>加载调用日志中...</span>
       </div>
 
       <!-- Error State -->
-      <div v-if="loadError" class="badbox error-box">
-        <AlertCircle :size="16" />
-        <span>{{ loadError }}</span>
-        <button class="btn line btn-xs" @click="() => fetchLogs()">重试</button>
-      </div>
-
-      <!-- Loading State -->
-      <div v-else-if="loading && !items.length" class="state-placeholder loading-placeholder">
-        <Loader2 :size="24" class="spin" />
-        <span>正在加载调用日志…</span>
+      <div v-else-if="loadError" class="state-placeholder error-box">
+        <AlertTriangle :size="24" class="text-danger" />
+        <span class="text-danger">{{ loadError }}</span>
+        <button type="button" class="btn ghost btn-sm" @click="fetchLogs(currentPage)">
+          重试
+        </button>
       </div>
 
       <!-- Empty State -->
@@ -654,90 +795,111 @@ watch(
             </div>
           </div>
 
+          <!-- Highlight Metric Bar -->
+          <div class="detail-metric-bar">
+            <div class="metric-item">
+              <span class="metric-label">执行结果 / 业务码</span>
+              <div class="metric-val-row">
+                <span
+                  class="log-status-pill"
+                  :class="{
+                    success: detailLog.outcome === 'success',
+                    failed: detailLog.outcome === 'failed',
+                    unknown: detailLog.outcome === 'unknown',
+                  }"
+                >
+                  {{ detailLog.result }}
+                </span>
+                <span v-if="detailLog.code && detailLog.code !== '—'" class="result-code-chip">({{ detailLog.code }})</span>
+              </div>
+            </div>
+            <div class="metric-item">
+              <span class="metric-label">HTTP 状态码</span>
+              <span
+                class="metric-val font-mono"
+                :class="{
+                  'text-success': (detailLog.httpStatus ?? 0) >= 200 && (detailLog.httpStatus ?? 0) < 300,
+                  'text-danger': (detailLog.httpStatus ?? 0) >= 400
+                }"
+              >
+                {{ detailLog.httpStatus ?? '—' }}
+              </span>
+            </div>
+            <div class="metric-item">
+              <span class="metric-label">执行耗时</span>
+              <span class="metric-val font-mono text-highlight">{{ detailLog.durationLabel }}</span>
+            </div>
+            <div class="metric-item">
+              <span class="metric-label">影响行数</span>
+              <span class="metric-val font-mono">{{ detailLog.rowOrAffectedCount ?? '—' }}</span>
+            </div>
+            <div class="metric-item">
+              <span class="metric-label">生效版本</span>
+              <div class="metric-val-row">
+                <span v-if="detailLog.revisionLabel" class="rev-badge">{{ detailLog.revisionLabel }}</span>
+                <span v-else class="text-muted">—</span>
+              </div>
+            </div>
+          </div>
+
           <!-- Metadata KV Grid -->
           <section class="detail-section">
             <h4 class="section-title">请求基本信息</h4>
             <div class="kv-grid">
-              <div class="kv-item col-2" v-if="detailLog.requestId">
-                <span class="kv-label">请求 ID (requestId)</span>
-                <span class="kv-value font-mono">
-                  {{ detailLog.requestId }}
-                  <button type="button" class="btn ghost btn-xs" @click="doCopy(detailLog.requestId, 'requestId')" title="复制请求 ID">
-                    <Check v-if="copiedField === 'requestId'" :size="12" /><Copy v-else :size="12" />
-                  </button>
-                </span>
-              </div>
               <div class="kv-item">
-                <span class="kv-label">日志保存状态</span>
-                <span class="kv-value">{{ detailLog.durable === true ? '已保存' : detailLog.durable === false ? '等待保存' : '未提供' }}</span>
+                <span class="kv-label">所属应用</span>
+                <span class="kv-value font-medium">{{ detailLog.appName || '—' }} <span class="text-muted font-normal">({{ detailLog.appCode || '—' }})</span></span>
               </div>
               <div class="kv-item">
                 <span class="kv-label">调用时间</span>
-                <span class="kv-value font-mono">{{ detailLog.time }}</span>
-              </div>
-              <div class="kv-item">
-                <span class="kv-label">应用</span>
-                <span class="kv-value">{{ detailLog.appName || '—' }} ({{ detailLog.appCode || '—' }})</span>
+                <span class="kv-value font-mono" :title="detailLog.time">
+                  {{ formatAuditTime(detailLog.time) || detailLog.time }}
+                </span>
               </div>
               <div class="kv-item col-2">
                 <span class="kv-label">接口名称与完整路径</span>
-                <span class="kv-value">
-                  <span class="font-medium">{{ detailLog.endpointName || '—' }}</span>
-                  <span :class="['method-badge', detailLog.method.toLowerCase()]">{{ detailLog.method }}</span>
-                  <code class="path-mono">{{ detailLog.path }}</code>
-                </span>
-              </div>
-              <div class="kv-item">
-                <span class="kv-label">生效版本</span>
-                <span class="kv-value">
-                  <span v-if="detailLog.revisionLabel" class="rev-badge">{{ detailLog.revisionLabel }}</span>
-                  <span v-else class="text-muted">—</span>
-                </span>
-              </div>
-              <div class="kv-item">
-                <span class="kv-label">执行结果 / 业务码</span>
-                <div class="kv-value">
-                  <span
-                    class="log-status-pill"
-                    :class="{
-                      success: detailLog.outcome === 'success',
-                      failed: detailLog.outcome === 'failed',
-                      unknown: detailLog.outcome === 'unknown',
-                    }"
-                  >
-                    {{ detailLog.result }}
-                  </span>
-                  <span v-if="detailLog.code" class="result-code-chip">({{ detailLog.code }})</span>
+                <div class="kv-value path-row">
+                  <span class="font-medium endpoint-name-tag">{{ detailLog.endpointName || '—' }}</span>
+                  <div class="path-mono-group">
+                    <span :class="['method-badge', detailLog.method.toLowerCase()]">{{ detailLog.method }}</span>
+                    <code class="path-mono">{{ detailLog.path }}</code>
+                    <button type="button" class="btn-copy-icon" @click="doCopy(detailLog.path, 'path')" title="复制接口完整路径">
+                      <Check v-if="copiedField === 'path'" :size="12" class="text-success" /><Copy v-else :size="12" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <div class="kv-item">
-                <span class="kv-label">HTTP 状态码</span>
-                <span class="kv-value font-mono">{{ detailLog.httpStatus ?? '—' }}</span>
-              </div>
-              <div class="kv-item">
-                <span class="kv-label">执行耗时</span>
-                <span class="kv-value font-mono">{{ detailLog.durationLabel }}</span>
-              </div>
-              <div class="kv-item">
-                <span class="kv-label">影响行数</span>
-                <span class="kv-value font-mono">{{ detailLog.rowOrAffectedCount ?? '—' }}</span>
               </div>
               <div class="kv-item">
                 <span class="kv-label">客户端地址</span>
                 <span class="kv-value font-mono">{{ detailLog.clientAddress || '—' }}</span>
               </div>
+              <div class="kv-item">
+                <span class="kv-label">日志保存状态</span>
+                <span class="kv-value">
+                  <span class="durable-indicator" :class="{ ok: detailLog.durable === true, pending: detailLog.durable === false }"></span>
+                  {{ detailLog.durable === true ? '已持久化保存' : detailLog.durable === false ? '等待保存中' : '未提供' }}
+                </span>
+              </div>
+              <div class="kv-item col-2" v-if="detailLog.requestId">
+                <span class="kv-label">请求 ID (requestId)</span>
+                <span class="kv-value font-mono code-copy-row">
+                  <span>{{ detailLog.requestId }}</span>
+                  <button type="button" class="btn-copy-icon" @click="doCopy(detailLog.requestId, 'requestId')" title="复制请求 ID">
+                    <Check v-if="copiedField === 'requestId'" :size="12" class="text-success" /><Copy v-else :size="12" />
+                  </button>
+                </span>
+              </div>
               <div class="kv-item col-2" v-if="detailLog.errorId">
-                <span class="kv-label">追踪 ID (errorId)</span>
-                <span class="kv-value font-mono">
-                  {{ detailLog.errorId }}
+                <span class="kv-label">错误追踪 ID (errorId)</span>
+                <span class="kv-value font-mono code-copy-row">
+                  <span class="text-danger">{{ detailLog.errorId }}</span>
                   <button
                     type="button"
                     class="btn-copy-icon"
                     title="复制追踪 ID"
                     @click="doCopy(detailLog.errorId, 'errorId')"
                   >
-                    <Check v-if="copiedField === 'errorId'" :size="12" class="text-success" />
-                    <Copy v-else :size="12" />
+                    <Check v-if="copiedField === 'errorId'" :size="12" class="text-success" /><Copy v-else :size="12" />
                   </button>
                 </span>
               </div>
@@ -747,17 +909,227 @@ watch(
           <!-- Request Params Section (Desensitized) -->
           <section class="detail-section">
             <div class="section-header-inline">
-              <h4 class="section-title">请求入参（已脱敏）</h4>
-              <span class="safe-tag">敏感字段已掩码 ***</span>
+              <div class="section-title-wrap">
+                <h4 class="section-title">请求入参（已脱敏）</h4>
+                <span class="safe-tag">敏感字段已掩码 ***</span>
+              </div>
+              <div class="section-actions-wrap">
+                <div v-if="isStructuredAvailable(detailLog.params)" class="view-mode-tabs">
+                  <button
+                    type="button"
+                    class="view-mode-btn"
+                    :class="{ active: requestViewMode === 'code' }"
+                    @click="requestViewMode = 'code'"
+                  >代码 (JSON)</button>
+                  <button
+                    type="button"
+                    class="view-mode-btn"
+                    :class="{ active: requestViewMode === 'structure' }"
+                    @click="requestViewMode = 'structure'"
+                  >结构化数据</button>
+                </div>
+                <button
+                  type="button"
+                  class="btn ghost btn-xs btn-copy-action"
+                  @click="doCopy(formatJson(detailLog.params), 'params')"
+                  title="复制请求入参"
+                >
+                  <Check v-if="copiedField === 'params'" :size="12" class="text-success" /><Copy v-else :size="12" />
+                  <span>{{ copiedField === 'params' ? '已复制' : '复制' }}</span>
+                </button>
+              </div>
             </div>
-            <pre class="json-viewer-box"><code>{{ formatJson(detailLog.params) }}</code></pre>
+
+            <!-- Structured View -->
+            <div v-if="requestViewMode === 'structure' && isStructuredAvailable(detailLog.params)" class="structured-card-box">
+              <table v-if="requestStructured.type === 'object'" class="structured-table">
+                <thead>
+                  <tr>
+                    <th style="width: 34%;">入参名 (Param)</th>
+                    <th style="width: 22%;">类型 (Type)</th>
+                    <th>脱敏参数值 (Value)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="entry in requestStructured.entries" :key="entry.key">
+                    <td class="font-mono field-key">{{ entry.key }}</td>
+                    <td><span class="type-pill" :class="entry.type">{{ entry.type }}</span></td>
+                    <td class="font-mono field-val">{{ entry.value }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div v-else-if="requestStructured.type === 'table'" class="structured-table-scroll">
+                <table class="structured-table">
+                  <thead>
+                    <tr>
+                      <th v-for="col in requestStructured.columns" :key="col">{{ col }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(row, rIdx) in requestStructured.rows" :key="rIdx">
+                      <td v-for="col in requestStructured.columns" :key="col" class="font-mono field-val">
+                        {{ formatTableCell(row, col) }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Code Highlighting View -->
+            <div v-else class="code-viewer-container">
+              <pre class="code-block sr-only"><code>{{ formatJson(detailLog.params) }}</code></pre>
+              <div class="code-editor-surface" role="region" aria-label="请求入参 JSON">
+                <div class="code-line-rows">
+                  <div
+                    v-for="(tokens, lineIdx) in requestHighlightedLines"
+                    :key="lineIdx"
+                    class="code-line-row"
+                  >
+                    <span class="line-number" aria-hidden="true">{{ lineIdx + 1 }}</span>
+                    <span class="line-content">
+                      <template v-if="tokens.length === 0">&#8203;</template>
+                      <span
+                        v-for="(token, tIdx) in tokens"
+                        :key="tIdx"
+                        :class="token.kind ? `tok-${token.kind}` : ''"
+                      >{{ token.text }}</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Response Body Section (Desensitized) -->
+          <section class="detail-section">
+            <div class="section-header-inline">
+              <div class="section-title-wrap">
+                <h4 class="section-title">返回报文（已脱敏）</h4>
+                <span class="safe-tag">敏感字段已掩码 ***</span>
+              </div>
+              <div class="section-actions-wrap">
+                <div v-if="isStructuredAvailable(resolvedResponseBody(detailLog))" class="view-mode-tabs">
+                  <button
+                    type="button"
+                    class="view-mode-btn"
+                    :class="{ active: responseViewMode === 'code' }"
+                    @click="responseViewMode = 'code'"
+                  >代码 (JSON)</button>
+                  <button
+                    type="button"
+                    class="view-mode-btn"
+                    :class="{ active: responseViewMode === 'structure' }"
+                    @click="responseViewMode = 'structure'"
+                  >结构化数据</button>
+                </div>
+                <button
+                  v-if="detailLog.responseBody !== undefined"
+                  type="button"
+                  class="btn ghost btn-xs btn-copy-action"
+                  :disabled="detailLog.responseBody === undefined"
+                  @click="doCopy(formatResponseBodyText(resolvedResponseBody(detailLog)), 'responseBody')"
+                  title="复制返回报文"
+                >
+                  <Check v-if="copiedField === 'responseBody'" :size="12" class="text-success" /><Copy v-else :size="12" />
+                  <span>{{ copiedField === 'responseBody' ? '已复制' : '复制' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Missing Response Body Placeholder -->
+            <div v-if="detailLog.responseBody === undefined" class="empty-code-card">
+              <AlertCircle :size="16" class="text-muted" />
+              <span>该调用未采集返回报文</span>
+            </div>
+
+            <!-- Structured View -->
+            <div v-else-if="responseViewMode === 'structure' && isStructuredAvailable(resolvedResponseBody(detailLog))" class="structured-card-box">
+              <table v-if="responseStructured.type === 'object'" class="structured-table">
+                <thead>
+                  <tr>
+                    <th style="width: 34%;">字段名 (Field)</th>
+                    <th style="width: 22%;">类型 (Type)</th>
+                    <th>返回脱敏值 (Value)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="entry in responseStructured.entries" :key="entry.key">
+                    <td class="font-mono field-key">{{ entry.key }}</td>
+                    <td><span class="type-pill" :class="entry.type">{{ entry.type }}</span></td>
+                    <td class="font-mono field-val">{{ entry.value }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div v-else-if="responseStructured.type === 'table'" class="structured-table-scroll">
+                <table class="structured-table">
+                  <thead>
+                    <tr>
+                      <th v-for="col in responseStructured.columns" :key="col">{{ col }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(row, rIdx) in responseStructured.rows" :key="rIdx">
+                      <td v-for="col in responseStructured.columns" :key="col" class="font-mono field-val">
+                        {{ formatTableCell(row, col) }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Code Highlighting View -->
+            <div v-else class="code-viewer-container">
+              <pre class="code-block sr-only"><code>{{ formatResponseBodyText(resolvedResponseBody(detailLog)) }}</code></pre>
+              <div class="code-editor-surface" role="region" aria-label="返回报文 JSON">
+                <div class="code-line-rows">
+                  <div
+                    v-for="(tokens, lineIdx) in responseHighlightedLines"
+                    :key="lineIdx"
+                    class="code-line-row"
+                  >
+                    <span class="line-number" aria-hidden="true">{{ lineIdx + 1 }}</span>
+                    <span class="line-content">
+                      <template v-if="tokens.length === 0">&#8203;</template>
+                      <span
+                        v-for="(token, tIdx) in tokens"
+                        :key="tIdx"
+                        :class="token.kind ? `tok-${token.kind}` : ''"
+                      >{{ token.text }}</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </section>
 
           <!-- Full Record JSON -->
           <section class="detail-section">
             <details class="full-json-details">
               <summary class="full-json-summary">查看完整日志对象 JSON</summary>
-              <pre class="json-viewer-box raw-json"><code>{{ formatJson(detailLog) }}</code></pre>
+              <div class="code-viewer-container raw-json-viewer">
+                <pre class="code-block sr-only"><code>{{ formatJson(detailLog) }}</code></pre>
+                <div class="code-editor-surface" role="region" aria-label="完整日志对象 JSON">
+                  <div class="code-line-rows">
+                    <div
+                      v-for="(tokens, lineIdx) in fullJsonHighlightedLines"
+                      :key="lineIdx"
+                      class="code-line-row"
+                    >
+                      <span class="line-number" aria-hidden="true">{{ lineIdx + 1 }}</span>
+                      <span class="line-content">
+                        <template v-if="tokens.length === 0">&#8203;</template>
+                        <span
+                          v-for="(token, tIdx) in tokens"
+                          :key="tIdx"
+                          :class="token.kind ? `tok-${token.kind}` : ''"
+                        >{{ token.text }}</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </details>
           </section>
         </div>
@@ -774,113 +1146,143 @@ watch(
 .persistence-warning {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  margin: 12px 16px;
-  padding: 10px 12px;
-  color: #854d0e;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 6px;
+  gap: 10px;
+  background: #fefce8;
+  border: 1px solid #fde047;
+  color: #713f12;
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin-bottom: 16px;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.5;
 }
-.persistence-warning svg { flex-shrink: 0; margin-top: 2px; }
-.pending-log-badge { display: block; margin-top: 4px; color: #854d0e; font-size: 11px; }
+
+.persistence-warning .warn-icon {
+  color: #ca8a04;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.persistence-warning .warn-text {
+  font-weight: 500;
+}
+
+.metadata-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
+  padding: 8px 12px;
+  border-radius: 6px;
+  margin-bottom: 16px;
+  font-size: 12.5px;
+}
+
+.notice-icon {
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.pending-log-badge {
+  display: inline-block;
+  font-size: 10.5px;
+  color: #b45309;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 6px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
 .call-logs-page {
-  padding: 20px 24px;
+  padding: 24px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  min-height: 100%;
+  gap: 20px;
+  max-width: 1440px;
+  margin: 0 auto;
+  width: 100%;
 }
 
-.page-hero-card {
-  background: #fff;
-  border: 1px solid var(--line, #e2e8f0);
-  border-radius: 8px;
-  padding: 16px 20px;
+.page-top-bar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  box-shadow: 0 1px 2px rgba(31, 42, 55, 0.04);
+  gap: 16px;
 }
 
-.hero-main-info {
+.title-group {
   display: flex;
-  align-items: center;
-  gap: 14px;
+  align-items: flex-start;
+  gap: 12px;
 }
 
-.hero-avatar-box {
-  width: 44px;
-  height: 44px;
+.icon-wrap {
+  width: 38px;
+  height: 38px;
   border-radius: 8px;
   background: #eff6ff;
-  color: #2563eb;
+  color: #0052d9;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.hero-title-row {
+.title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
-.hero-title-row h1 {
-  font-size: 18px;
+.page-title {
+  font-size: 20px;
   font-weight: 600;
   color: #0f172a;
   margin: 0;
 }
 
-.hero-badge {
+.hub-badge {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
+  color: #64748b;
   background: #f1f5f9;
-  color: #475569;
-  padding: 2px 6px;
+  border: 1px solid #e2e8f0;
+  padding: 1px 6px;
   border-radius: 4px;
 }
 
-.hero-desc {
-  margin: 4px 0 0;
+.page-desc {
   font-size: 13px;
   color: #64748b;
+  margin: 4px 0 0;
 }
 
-.logs-container-card {
-  background: #fff;
-  border: 1px solid var(--line, #e2e8f0);
-  border-radius: 8px;
-  box-shadow: 0 1px 2px rgba(31, 42, 55, 0.04);
-  display: flex;
-  flex-direction: column;
-}
-
-.logs-toolbar {
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line, #e2e8f0);
+.top-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
+}
+
+.filter-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   flex-wrap: wrap;
-  gap: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  padding: 12px 16px;
+  border-radius: 8px;
 }
 
 .filter-group {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.filter-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .filter-label {
@@ -890,47 +1292,30 @@ watch(
   white-space: nowrap;
 }
 
-.filter-select-ui {
-  font-size: 13px;
+.select-wrapper {
+  width: 220px;
 }
 
-.filter-app-select {
-  min-width: 170px;
-  max-width: 280px;
+.select-wrapper.narrow {
+  width: 150px;
 }
 
-.filter-endpoint-select {
-  min-width: 170px;
-  max-width: 320px;
-}
-
-.filter-outcome-select {
-  min-width: 120px;
-  max-width: 160px;
-}
-
-.toolbar-meta {
-  font-size: 13px;
-  color: #64748b;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.metadata-notice-text {
-  color: #d97706;
-  font-size: 12px;
+.content-card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 
 .table-scroll {
   overflow-x: auto;
-  min-height: 240px;
 }
 
 .call-logs-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
 }
 
@@ -938,38 +1323,72 @@ watch(
   background: #f8fafc;
   color: #475569;
   font-weight: 600;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--line, #e2e8f0);
+  padding: 10px 14px;
+  border-bottom: 1px solid #e2e8f0;
   white-space: nowrap;
 }
 
 .call-logs-table td {
-  padding: 10px 12px;
+  padding: 11px 14px;
   border-bottom: 1px solid #f1f5f9;
-  color: #334155;
+  color: #1e293b;
   vertical-align: middle;
 }
 
-.call-logs-table tr:hover td {
+.call-logs-table tbody tr:hover {
   background: #f8fafc;
 }
 
 .cell-ellipsis {
-  max-width: 150px;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.method-badge {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  font-family: ui-monospace, monospace;
+}
+
+.method-badge.post {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.method-badge.get {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.method-badge.put {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.method-badge.delete {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.path-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .path-mono {
   font-family: ui-monospace, monospace;
   font-size: 12px;
-  color: #0f172a;
   background: #f1f5f9;
   padding: 2px 6px;
   border-radius: 4px;
-  margin-left: 6px;
-  word-break: break-all;
+  color: #334155;
 }
 
 .rev-badge {
@@ -981,6 +1400,7 @@ watch(
   border-radius: 4px;
   font-weight: 600;
   white-space: nowrap;
+  display: inline-block;
 }
 
 .log-status-pill {
@@ -989,39 +1409,34 @@ watch(
   font-size: 11px;
   font-weight: 600;
   padding: 2px 8px;
-  border-radius: 9999px;
-  white-space: nowrap;
+  border-radius: 12px;
+  line-height: 1.3;
 }
 
-.log-status-pill.success,
-.log-status-pill.pass {
+.log-status-pill.success {
   background: #dcfce7;
-  color: #16a34a;
+  color: #15803d;
 }
 
-.log-status-pill.failed,
-.log-status-pill.fail {
+.log-status-pill.failed {
   background: #fee2e2;
-  color: #dc2626;
+  color: #b91c1c;
 }
 
-.log-status-pill.unknown,
-.log-status-pill.neutral {
+.log-status-pill.unknown {
   background: #f1f5f9;
-  color: #475569;
+  color: #64748b;
 }
 
+/* Pagination bar */
 .logs-pagination-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 20px;
-  border-top: 1px solid #edf2f7;
-  background: #ffffff;
-  border-bottom-left-radius: 8px;
-  border-bottom-right-radius: 8px;
+  padding: 12px 16px;
+  background: #fafbfc;
+  border-top: 1px solid #e2e8f0;
   font-size: 13px;
-  box-sizing: border-box;
 }
 
 .pagination-info {
@@ -1029,34 +1444,24 @@ watch(
   align-items: center;
   gap: 12px;
   color: #64748b;
-  font-size: 13px;
-}
-
-.total-badge {
-  font-size: 13px;
-  color: #475569;
 }
 
 .total-badge .num {
-  font-weight: 600;
   color: #0f172a;
-  margin: 0 2px;
+  font-weight: 600;
 }
 
 .page-size-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: #f8fafc;
+  background: #f1f5f9;
   border: 1px solid #e2e8f0;
+  padding: 2px 8px;
+  border-radius: 12px;
   font-size: 11.5px;
-  color: #64748b;
-  font-weight: 500;
+  color: #475569;
 }
 
 .page-range {
-  font-size: 12.5px;
+  font-size: 12px;
   color: #94a3b8;
 }
 
@@ -1070,29 +1475,25 @@ watch(
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 32px;
+  height: 28px;
   padding: 0 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  background: #ffffff;
+  font-size: 12px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
   color: #334155;
-  font-size: 12.5px;
-  font-weight: 500;
   cursor: pointer;
   transition: all 0.15s ease;
-  user-select: none;
 }
 
 .pagination-nav-btn:hover:not(:disabled) {
-  border-color: #0052d9;
-  color: #0052d9;
-  background: #f0f6ff;
+  background: #f8fafc;
+  border-color: #94a3b8;
+  color: #0f172a;
 }
 
 .pagination-nav-btn:disabled {
-  background: #f8fafc;
-  border-color: #f1f5f9;
-  color: #cbd5e1;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
@@ -1103,48 +1504,35 @@ watch(
 }
 
 .page-num-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 12px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  color: #334155;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 32px;
-  height: 32px;
-  padding: 0 6px;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  background: #ffffff;
-  color: #334155;
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
   transition: all 0.15s ease;
-  user-select: none;
 }
 
-.page-num-btn:hover:not(.active):not(:disabled) {
-  border-color: #0052d9;
-  color: #0052d9;
-  background: #f0f6ff;
+.page-num-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
 }
 
 .page-num-btn.active {
   background: #0052d9;
   border-color: #0052d9;
-  color: #ffffff;
+  color: #fff;
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 82, 217, 0.25);
-}
-
-.page-num-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
 }
 
 .page-ellipsis {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  height: 32px;
+  padding: 0 4px;
   color: #94a3b8;
   font-size: 12px;
 }
@@ -1153,30 +1541,19 @@ watch(
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-left: 6px;
-  padding-left: 10px;
-  border-left: 1px solid #e2e8f0;
-  font-size: 12.5px;
+  margin-left: 8px;
+  font-size: 12px;
   color: #64748b;
 }
 
 .jump-input {
   width: 44px;
-  height: 30px;
-  padding: 0 4px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 12px;
   text-align: center;
   border: 1px solid #cbd5e1;
-  border-radius: 5px;
-  font-size: 12.5px;
-  color: #0f172a;
-  background: #ffffff;
-  appearance: textfield;
-}
-
-.jump-input::-webkit-inner-spin-button,
-.jump-input::-webkit-outer-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
+  border-radius: 4px;
 }
 
 .jump-input:focus {
@@ -1239,14 +1616,365 @@ watch(
 }
 
 .detail-drawer {
-  width: 580px;
-  max-width: 90vw;
+  width: 720px;
+  max-width: 95vw;
   height: 100%;
   background: #fff;
   display: flex;
   flex-direction: column;
-  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.15);
+  box-shadow: -8px 0 32px rgba(15, 23, 42, 0.18);
   animation: slideLeft 0.2s ease-out;
+}
+
+.detail-metric-bar {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.metric-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metric-item .rev-badge {
+  align-self: flex-start;
+  max-width: max-content;
+  margin-top: 2px;
+}
+
+.metric-label {
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.metric-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.metric-val-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.metric-val.text-highlight {
+  color: #0052d9;
+}
+
+.metric-val.text-success {
+  color: #16a34a !important;
+  font-weight: 700;
+}
+
+.metric-val.text-danger {
+  color: #dc2626 !important;
+  font-weight: 700;
+}
+
+.durable-indicator {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+  margin-right: 4px;
+}
+
+.durable-indicator.ok {
+  background: #16a34a;
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.2);
+}
+
+.durable-indicator.pending {
+  background: #d97706;
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.2);
+}
+
+.code-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.section-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-actions-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.view-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.view-mode-btn {
+  font-size: 11px;
+  padding: 2px 8px;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-weight: 500;
+}
+
+.view-mode-btn:hover {
+  color: #0f172a;
+}
+
+.view-mode-btn.active {
+  background: #fff;
+  color: #0052d9;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.btn-copy-action {
+  font-size: 11px;
+  padding: 2px 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.path-mono-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #f1f5f9;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+}
+
+.endpoint-name-tag {
+  color: #0f172a;
+  margin-right: 6px;
+}
+
+/* Structured Preview Box */
+.structured-card-box {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.structured-table-scroll {
+  overflow-x: auto;
+  max-height: 280px;
+}
+
+.structured-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.structured-table th {
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 600;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.structured-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  color: #1e293b;
+  vertical-align: middle;
+}
+
+.structured-table tbody tr:hover {
+  background: #f8fafc;
+}
+
+.field-key {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.field-val {
+  color: #334155;
+  word-break: break-all;
+}
+
+.type-pill {
+  font-size: 10px;
+  font-family: ui-monospace, monospace;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-weight: 600;
+  text-transform: lowercase;
+}
+
+.type-pill.string {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.type-pill.number {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.type-pill.boolean {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.type-pill.object {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.type-pill.array {
+  background: #f3e8ff;
+  color: #7e22ce;
+}
+
+.type-pill.null {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+/* Code Highlighting Container */
+.code-viewer-container {
+  background: #090e1a;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  overflow: auto;
+  max-height: 280px;
+}
+
+.code-viewer-container.raw-json-viewer {
+  max-height: 220px;
+  margin-top: 8px;
+}
+
+.code-editor-surface {
+  min-width: 100%;
+  width: max-content;
+  padding: 8px 0;
+}
+
+.code-line-rows {
+  display: flex;
+  flex-direction: column;
+  min-width: 100%;
+}
+
+.code-line-row {
+  display: flex;
+  align-items: baseline;
+  min-height: 20px;
+  line-height: 20px;
+  font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  transition: background-color 0.1s ease;
+}
+
+.code-line-row:hover {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+.line-number {
+  flex-shrink: 0;
+  width: 36px;
+  padding-right: 10px;
+  text-align: right;
+  color: #475569;
+  user-select: none;
+  font-size: 11px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  margin-right: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.code-line-row:hover .line-number {
+  color: #94a3b8;
+}
+
+.line-content {
+  flex: 1;
+  white-space: pre;
+  color: #e2e8f0;
+  padding-right: 16px;
+}
+
+/* Syntax Highlighting Tokens */
+.tok-property {
+  color: #38bdf8;
+  font-weight: 600;
+}
+
+.tok-string {
+  color: #4ade80;
+}
+
+.tok-number {
+  color: #fb923c;
+}
+
+.tok-literal {
+  color: #c084fc;
+  font-weight: 600;
+}
+
+.tok-punctuation {
+  color: #94a3b8;
+}
+
+.empty-code-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  padding: 16px;
+  color: #64748b;
+  font-size: 12.5px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
 }
 
 @keyframes slideLeft {
@@ -1349,8 +2077,8 @@ watch(
   gap: 10px 14px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  padding: 12px 14px;
+  border-radius: 8px;
+  padding: 14px;
 }
 
 .kv-item {
@@ -1378,13 +2106,6 @@ watch(
   gap: 4px;
 }
 
-.path-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
 .btn-copy-icon {
   background: transparent;
   border: 0;
@@ -1408,19 +2129,6 @@ watch(
   font-family: ui-monospace, monospace;
 }
 
-.json-viewer-box {
-  background: #0f172a;
-  color: #f8fafc;
-  font-family: ui-monospace, monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  padding: 12px 14px;
-  border-radius: 6px;
-  overflow: auto;
-  max-height: 240px;
-  margin: 0;
-}
-
 .full-json-details summary {
   cursor: pointer;
   font-size: 12.5px;
@@ -1437,10 +2145,54 @@ watch(
   border-top: 1px solid #e2e8f0;
   display: flex;
   justify-content: flex-end;
-  background: #f8fafc;
 }
 
-.spin {
+.dialog-close-btn {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  color: #64748b;
+  padding: 4px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dialog-close-btn:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.text-blue {
+  color: #0052d9;
+}
+
+.text-muted {
+  color: #94a3b8;
+}
+
+.text-danger {
+  color: #dc2626;
+}
+
+.text-success {
+  color: #16a34a;
+}
+
+.font-mono {
+  font-family: ui-monospace, monospace;
+}
+
+.font-medium {
+  font-weight: 500;
+}
+
+.font-normal {
+  font-weight: 400;
+}
+
+.spin-animate {
   animation: spin 1s linear infinite;
 }
 

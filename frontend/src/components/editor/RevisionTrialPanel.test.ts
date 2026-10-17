@@ -74,4 +74,34 @@ describe('RevisionTrialPanel (Task 2: Version Management & Internal Trial)', () 
     expect(html).toContain('历史快照')
     expect(html).not.toContain('v3')
   })
+
+  it('displays 草稿 for unnumbered draft and 版本号待同步 for unnumbered history snapshot, and keeps published currentDraft eligible', async () => {
+    const revisions: RevisionSummary[] = [
+      // 1. Published currentDraft is eligible
+      { revisionId: 'rev-pub-draft', revisionNumber: 2, published: true, currentDraft: true },
+      // 2. Unnumbered history snapshot
+      { revisionId: 'rev-legacy-hist', revisionNumber: null, published: false, currentDraft: false },
+    ]
+    const html = await render({
+      revisions,
+      currentDraftRevisionId: 'rev-pub-draft',
+    })
+    expect(html).toContain('v2')
+    expect(html).toContain('线上运行')
+    expect(html).toContain('版本号待同步')
+  })
+
+  it('displays 版本号待同步 instead of 草稿 for legacy online revision with published=true, currentDraft=true, revisionNumber=null', async () => {
+    const revisions: RevisionSummary[] = [
+      { revisionId: 'rev-legacy-online', revisionNumber: null, published: true, currentDraft: true },
+    ]
+    const html = await render({
+      revisions,
+      currentDraftRevisionId: 'rev-legacy-online',
+    })
+    expect(html).toContain('title="查看 版本号待同步 配置并试运行"')
+    expect(html).not.toContain('title="查看 草稿 配置并试运行"')
+    expect(html).toContain('版本号待同步')
+    expect(html).toContain('线上运行')
+  })
 })

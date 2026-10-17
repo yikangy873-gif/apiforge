@@ -7,7 +7,7 @@ import {
 import * as api from '../../api/client'
 import CodeEditor from '../CodeEditor.vue'
 import { contractPayload } from '../../publishedContract'
-import { revisionVersion } from '../../revisionNumber'
+import { validRevisionNumber, revisionVersion } from '../../revisionNumber'
 import {
   trialCandidates,
   defaultSelectedRevision,
@@ -263,6 +263,21 @@ function emitRollback() {
   if (!selectedId.value || selectedId.value === props.currentDraftRevisionId || props.busy || trialBusy.value) return
   emit('rollback', selectedId.value)
 }
+
+function panelRevisionLabel(r?: { revisionNumber?: unknown; revisionId?: string | null; currentDraft?: boolean; published?: boolean } | null): string {
+  if (!r) return '—'
+  const n = validRevisionNumber(r.revisionNumber)
+  if (n !== null) return `v${n}`
+  if (r.currentDraft && !r.published) return '草稿'
+  return revisionVersion(r.revisionNumber, r.revisionId)
+}
+
+function panelDetailTitle(detail: { revisionNumber?: unknown; revisionId?: string | null; currentDraft?: boolean; published?: boolean }): string {
+  const n = validRevisionNumber(detail.revisionNumber)
+  if (n !== null) return `v${n} 版本配置`
+  if (detail.currentDraft && !detail.published) return '草稿配置'
+  return `${revisionVersion(detail.revisionNumber, detail.revisionId)} 版本配置`
+}
 </script>
 
 <template>
@@ -300,10 +315,10 @@ function emitRollback() {
             class="version-card-item"
             :class="{ active: selectedId === r.revisionId }"
             @click="selectRevision(r.revisionId)"
-            :title="`查看 ${revisionVersion(r.revisionNumber, r.revisionId)} 配置并试运行`"
+            :title="`查看 ${panelRevisionLabel(r)} 配置并试运行`"
           >
             <div class="v-card-top">
-              <span class="v-num">{{ revisionVersion(r.revisionNumber, r.revisionId) }}</span>
+              <span class="v-num">{{ panelRevisionLabel(r) }}</span>
               <span v-if="r.published" class="v-badge published">线上运行</span>
               <span v-else class="v-badge history">历史快照</span>
             </div>
@@ -338,7 +353,7 @@ function emitRollback() {
           <!-- Top Row: Title + Rollback Button -->
           <div class="detail-header-row">
             <div class="detail-title-group">
-              <h3>{{ revisionVersion(detail.revisionNumber, detail.revisionId) }} 版本配置</h3>
+              <h3>{{ panelDetailTitle(detail) }}</h3>
               <span v-if="detail.published" class="v-badge published">线上运行</span>
               <span v-else class="v-badge history">历史快照</span>
             </div>

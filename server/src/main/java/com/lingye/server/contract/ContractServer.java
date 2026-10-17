@@ -102,7 +102,7 @@ public final class ContractServer implements AutoCloseable {
                 exchange.getRequestHeaders().forEach((k, v) -> headers.put(k.toLowerCase(java.util.Locale.ROOT), v.isEmpty() ? "" : v.getFirst()));
                 Platform.InvocationResponse response = platform.openHttp(method, path, read(exchange, false), query, headers, clientAddress(exchange), requestId);
                 boolean error = response.status() < 200 || response.status() >= 300;
-                write(exchange, response.status(), response.body() == null ? Map.of() : response.body(), requestId, error);
+                write(exchange, response.status(), response.body(), requestId, error);
                 return;
             }
             if ("DELETE".equals(method) && (path.matches("/api/apps/[^/]+") || path.matches("/api/apps/[^/]+/endpoints/[^/]+"))) {

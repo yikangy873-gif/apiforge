@@ -34,7 +34,7 @@ public class PublishedRouteHandlerMapping extends AbstractHandlerMapping {
             Platform.InvocationResponse response = platform.openHttp(method, rawPath, raw, req.getQueryString(), headers, req.getRemoteAddr(), requestId);
             boolean error = response.status() < 200 || response.status() >= 300;
             Object out = error ? com.lingye.server.support.RequestIds.attach(response.body(), requestId) : response.body();
-            byte[] payload = new tools.jackson.databind.ObjectMapper().writeValueAsBytes(out == null ? java.util.Map.of() : out);
+            byte[] payload = new tools.jackson.databind.ObjectMapper().writeValueAsBytes(out);
             res.setStatus(response.status());
             res.setContentType("application/json; charset=utf-8");
             if (requestId != null) res.setHeader(com.lingye.server.support.RequestIds.HEADER, requestId);

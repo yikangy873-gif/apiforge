@@ -712,6 +712,7 @@ export type NormalizedEndpointCall = {
   path: string
   clientAddress: string
   params: unknown
+  responseBody: unknown
   result: string
   outcome: CallOutcomeType
   code: string
@@ -747,6 +748,14 @@ export function normalizeEndpointCall(raw: unknown): NormalizedEndpointCall {
       ? r.requestParams
       : Object.prototype.hasOwnProperty.call(r, 'requestBody')
         ? r.requestBody
+        : undefined
+
+  const responseBody = Object.prototype.hasOwnProperty.call(r, 'responseBody')
+    ? r.responseBody
+    : Object.prototype.hasOwnProperty.call(r, 'response')
+      ? r.response
+      : Object.prototype.hasOwnProperty.call(r, 'responsePayload')
+        ? r.responsePayload
         : undefined
 
   const outcome = callOutcome(r)
@@ -791,6 +800,7 @@ export function normalizeEndpointCall(raw: unknown): NormalizedEndpointCall {
     path,
     clientAddress,
     params,
+    responseBody,
     result,
     outcome,
     code,

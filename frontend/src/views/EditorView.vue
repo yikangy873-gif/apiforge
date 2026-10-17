@@ -36,7 +36,14 @@ import { captureTestInput, computeCurrentTestInputStamp, computeTestInputStamp, 
 import { DEFAULT_RESULT_CODES, cellText, copyText, formatCallAddress,
   responseTemplateError, isSuccessHttpStatus } from '../open/call'
 import { COMMON_SUCCESS_HTTP_STATUSES, effectiveRequestPath, endpointRouteErrors, customRequestPathError, successHttpStatusError } from '../endpointRoute'
-import { validRevisionNumber, revisionVersion } from '../revisionNumber'
+import {
+  validRevisionNumber,
+  revisionVersion,
+  draftPipelineLabel,
+  draftTestedLabel,
+  draftRollbackNotice,
+  draftDocPillLabel,
+} from '../revisionNumber'
 import {
   REVISION_HISTORY_DESC,
   ROLLBACK_CONFIRM_PROMPT,
@@ -571,14 +578,12 @@ const docRequestPath = computed(() => {
 
 const docVersionPill = computed(() => {
   if (!docContract.value) return ''
-  if (docMode.value === 'published') {
-    return '发布快照 ' + revisionVersion(docContract.value.revisionNumber, docContract.value.revisionId, '未发布')
-  }
-  const v = revisionVersion(docContract.value.revisionNumber, docContract.value.revisionId, '')
-  if (dirty.value) {
-    return v ? `当前草稿 ${v} (含未保存修改)` : '当前草稿 (含未保存修改)'
-  }
-  return v ? `已保存草稿 ${v}` : '未保存草稿'
+  return draftDocPillLabel({
+    docMode: docMode.value,
+    docContract: docContract.value,
+    dirty: dirty.value,
+    endpointHasRevisionId: Boolean(endpoint.value?.revisionId),
+  })
 })
 
 const docRequest = computed(() => {
@@ -1151,8 +1156,10 @@ async function rollback(id: string) {
       }
       if (token !== session) return
       fill(ep)
-      const rolledLabel = revisionVersion(ep.revisionNumber, ep.revisionId)
-      notice.value = rolledLabel !== '—' ? `已回退为新草稿 ${rolledLabel}，请测试后发布` : '已回退为新草稿，请测试后发布'
+      notice.value = draftRollbackNotice({
+        revisionNumber: ep.revisionNumber,
+        rolledBackFromRevisionNumber: rolled.rolledBackFromRevisionNumber,
+      })
       await loadRevisions()
     }
   } catch (e) {
@@ -1704,13 +1711,13 @@ onBeforeUnmount(() => {
         <div class="revision-pipeline">
           <div class="pipeline-step">
             <span class="step-label">当前草稿</span>
-            <code :title="endpoint?.revisionId || undefined">{{ revisionVersion(endpoint?.revisionNumber, endpoint?.revisionId, '尚未保存') }}</code>
+            <code :title="endpoint?.revisionId || undefined">{{ draftPipelineLabel({ revisionId: endpoint?.revisionId, revisionNumber: endpoint?.revisionNumber, dirty }) }}</code>
           </div>
           <span class="pipeline-arrow">➔</span>
           <div class="pipeline-step">
             <span class="step-label">最近测试</span>
             <code :title="endpoint?.testedRevisionId || undefined" :class="{ 'is-stale': endpoint?.testedRevisionId !== endpoint?.revisionId }">
-              {{ revisionVersion(endpoint?.testedRevisionNumber, endpoint?.testedRevisionId, '尚未测试') }}
+              {{ draftTestedLabel({ revisionId: endpoint?.revisionId, testedRevisionId: endpoint?.testedRevisionId, testedRevisionNumber: endpoint?.testedRevisionNumber, fallback: '尚未测试' }) }}
             </code>
           </div>
           <span class="pipeline-arrow">➔</span>
@@ -1741,7 +1748,7 @@ onBeforeUnmount(() => {
         <div v-if="publishUnconfirmed" class="status-alert-banner warning publish-sync-banner">
           <AlertTriangle :size="14" />
           <div class="banner-content">
-            <span>{{ unconfirmedTargetRevisionId ? `发布请求未收到明确回执（目标修订：${revisionVersion(unconfirmedTargetRevisionNumber, unconfirmedTargetRevisionId)}），线上运行结果暂未确认。请勿重复点击发布，可通过查询状态核实。` : '发布请求未收到明确回执，线上运行结果暂未确认。请勿重复点击发布，可通过查询状态核实。' }}</span>
+            <span>{{ unconfirmedTargetRevisionId ? `发布请求未收到明确回执（目标修订：${validRevisionNumber(unconfirmedTargetRevisionNumber) !== null ? 'v' + unconfirmedTargetRevisionNumber : '草稿'}），线上运行结果暂未确认。请勿重复点击发布，可通过查询状态核实。` : '发布请求未收到明确回执，线上运行结果暂未确认。请勿重复点击发布，可通过查询状态核实。' }}</span>
             <button
               type="button"
               class="btn line btn-xs"

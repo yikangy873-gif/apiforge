@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.NullNode;
 
 /**
  * 正式调用入口（Boot）。/api/open/** 仍走这里；其它已发布路径由 PublishedRouteHandlerMapping 承接。
@@ -41,7 +42,7 @@ public class OpenInvokeController {
     static ResponseEntity<?> respond(Platform.InvocationResponse response, String requestId) {
         boolean error = response.status() < 200 || response.status() >= 300;
         Object body = error ? RequestIds.attach(response.body(), requestId) : response.body();
-        return ResponseEntity.status(response.status()).body(body);
+        return ResponseEntity.status(response.status()).body(body == null ? NullNode.getInstance() : body);
     }
 
     private static Map<String, Object> headers(HttpServletRequest request) {

@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   validRevisionNumber,
   revisionVersion,
+  draftPipelineLabel,
+  draftTestedLabel,
+  draftRollbackNotice,
+  draftDocPillLabel,
+  draftBaselineConflictNotice,
 } from './revisionNumber'
 import {
   applyPublishReceiptToState,
@@ -84,8 +89,102 @@ describe('revisionNumber', () => {
     })
   })
 
-  describe('Three distinct states sample (Draft v3, Tested v2, Online v1)', () => {
-    function makeThreeStateEndpoint(): Endpoint {
+  describe('Draft context helpers', () => {
+    it('draftPipelineLabel shows 已保存草稿 or 草稿, never 版本号待同步 or 尚未保存', () => {
+      // 1. Unsaved brand new draft
+      expect(draftPipelineLabel({ revisionId: null, revisionNumber: null, dirty: false })).toBe('草稿')
+      expect(draftPipelineLabel({ revisionId: '', revisionNumber: null, dirty: false })).toBe('草稿')
+
+      // 2. Saved draft without revisionNumber (unreleased)
+      expect(draftPipelineLabel({ revisionId: 'rev-uuid', revisionNumber: null, dirty: false })).toBe('已保存草稿')
+      expect(draftPipelineLabel({ revisionId: 'rev-uuid', revisionNumber: null, dirty: true })).toBe('草稿 (含未保存修改)')
+
+      // 3. Published revision if any
+      expect(draftPipelineLabel({ revisionId: 'rev-uuid', revisionNumber: 2, dirty: false })).toBe('v2')
+
+      // Must NEVER return 版本号待同步 or 尚未保存
+      const label = draftPipelineLabel({ revisionId: 'rev-uuid', revisionNumber: null })
+      expect(label).not.toContain('版本号待同步')
+      expect(label).not.toContain('尚未保存')
+    })
+
+    it('draftTestedLabel shows 草稿已测试 when tested matches revisionId, fallback when not', () => {
+      // 1. Unreleased draft tested successfully
+      expect(draftTestedLabel({
+        revisionId: 'rev-uuid',
+        testedRevisionId: 'rev-uuid',
+        testedRevisionNumber: null,
+      })).toBe('草稿已测试')
+
+      // 2. Tested with real revisionNumber
+      expect(draftTestedLabel({
+        revisionId: 'rev-uuid',
+        testedRevisionId: 'rev-uuid',
+        testedRevisionNumber: 2,
+      })).toBe('v2')
+
+      // 3. Untested or stale
+      expect(draftTestedLabel({
+        revisionId: 'rev-new',
+        testedRevisionId: 'rev-old',
+        testedRevisionNumber: null,
+      })).toBe('尚未测试')
+
+      expect(draftTestedLabel({
+        revisionId: 'rev-new',
+        testedRevisionId: null,
+      })).toBe('尚未测试')
+    })
+
+    it('draftRollbackNotice returns clean notice without 版本号待同步 when revisionNumber is null', () => {
+      expect(draftRollbackNotice({ revisionNumber: null })).toBe('已回退为新草稿，请测试后发布')
+      expect(draftRollbackNotice({ revisionNumber: 2 })).toBe('已回退为新草稿 v2，请测试后发布')
+    })
+
+    it('draftDocPillLabel formats draft and published pills cleanly without 版本号待同步', () => {
+      // Published mode
+      expect(draftDocPillLabel({
+        docMode: 'published',
+        docContract: { revisionNumber: 1, revisionId: 'r1' },
+      })).toBe('发布快照 v1')
+
+      expect(draftDocPillLabel({
+        docMode: 'published',
+        docContract: { revisionNumber: null, revisionId: null },
+      })).toBe('发布快照 未发布')
+
+      // Draft mode - unreleased saved draft
+      expect(draftDocPillLabel({
+        docMode: 'draft',
+        docContract: { revisionNumber: null, revisionId: 'r1' },
+        dirty: false,
+        endpointHasRevisionId: true,
+      })).toBe('已保存草稿')
+
+      expect(draftDocPillLabel({
+        docMode: 'draft',
+        docContract: { revisionNumber: null, revisionId: 'r1' },
+        dirty: true,
+        endpointHasRevisionId: true,
+      })).toBe('当前草稿 (含未保存修改)')
+
+      // Draft mode - unsaved
+      expect(draftDocPillLabel({
+        docMode: 'draft',
+        docContract: { revisionNumber: null, revisionId: '' },
+        dirty: false,
+        endpointHasRevisionId: false,
+      })).toBe('草稿')
+    })
+
+    it('draftBaselineConflictNotice formats conflict message without 版本号待同步', () => {
+      expect(draftBaselineConflictNotice(null)).toBe('检测到服务端草稿已由其他操作更新。本地输入已保留为未保存修改，请重新加载确认，禁止直接发布。')
+      expect(draftBaselineConflictNotice(2)).toBe('检测到服务端草稿已由其他操作更新（修订：v2）。本地输入已保留为未保存修改，请重新加载确认，禁止直接发布。')
+    })
+  })
+
+  describe('Three distinct states sample (Unreleased Draft, Tested Draft, Online v1)', () => {
+    function makeUnreleasedEndpoint(): Endpoint {
       return {
         id: 'ep-three-states',
         appId: 'app-1',
@@ -102,13 +201,12 @@ describe('revisionNumber', () => {
         maxAffectedRows: 0,
         outputFields: [],
         testStatus: 'passed',
-        testedStamp: 'uuid-v2',
-        // Draft is v3
-        revisionId: 'uuid-v3',
-        revisionNumber: 3,
-        // Tested is v2
-        testedRevisionId: 'uuid-v2',
-        testedRevisionNumber: 2,
+        testedStamp: 'uuid-draft',
+        // Unreleased draft has revisionNumber: null, testedRevisionNumber: null
+        revisionId: 'uuid-draft',
+        revisionNumber: null,
+        testedRevisionId: 'uuid-draft',
+        testedRevisionNumber: null,
         testedAt: '2026-10-14T01:00:00Z',
         // Online is v1
         published: true,
@@ -133,8 +231,8 @@ describe('revisionNumber', () => {
           limitExceeded: null,
           statements: [],
           outputFields: [],
-          revisionId: 'uuid-v2',
-          revisionNumber: 2,
+          revisionId: 'uuid-draft',
+          revisionNumber: null,
           testedAt: '2026-10-14T01:00:00Z',
         },
         createdAt: '2026-10-14T00:00:00Z',
@@ -142,22 +240,31 @@ describe('revisionNumber', () => {
       }
     }
 
-    it('correctly distinguishes draft v3, tested v2, and published v1', () => {
-      const ep = makeThreeStateEndpoint()
+    it('correctly distinguishes unreleased draft (已保存草稿), tested (草稿已测试), and published (v1)', () => {
+      const ep = makeUnreleasedEndpoint()
 
-      const draftLabel = revisionVersion(ep.revisionNumber, ep.revisionId, '尚未保存')
-      const testedLabel = revisionVersion(ep.testedRevisionNumber, ep.testedRevisionId, '尚未测试')
+      const draftLabel = draftPipelineLabel({
+        revisionId: ep.revisionId,
+        revisionNumber: ep.revisionNumber,
+        dirty: false,
+      })
+      const testedLabel = draftTestedLabel({
+        revisionId: ep.revisionId,
+        testedRevisionId: ep.testedRevisionId,
+        testedRevisionNumber: ep.testedRevisionNumber,
+      })
       const onlineLabel = revisionVersion(
         ep.publishedContract?.revisionNumber ?? ep.publishedRevisionNumber,
         ep.publishedContract?.revisionId ?? ep.publishedRevisionId,
         '未发布',
       )
 
-      expect(draftLabel).toBe('v3')
-      expect(testedLabel).toBe('v2')
+      expect(draftLabel).toBe('已保存草稿')
+      expect(testedLabel).toBe('草稿已测试')
       expect(onlineLabel).toBe('v1')
     })
   })
+
 
   describe('Publish receipt and legacy response compatibility', () => {
     it('applies publishedRevisionNumber from publish receipt', () => {

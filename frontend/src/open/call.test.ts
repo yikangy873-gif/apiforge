@@ -651,4 +651,63 @@ describe('独立调用日志与状态/耗时契约', () => {
     expect(item.durationLabel).toBe('0 ms')
     expect(item.source).toBe('published')
   })
+
+  it('normalizeEndpointCall preserves raw responseBody types (null, false, 0, empty string, array, object) and undefined when missing', () => {
+    // Missing field
+    const missing = normalizeEndpointCall({ id: '1' })
+    expect(missing.responseBody).toBeUndefined()
+
+    // Explicit undefined
+    const explicitUndef = normalizeEndpointCall({ id: '2', responseBody: undefined })
+    expect(explicitUndef.responseBody).toBeUndefined()
+
+    // Raw null
+    const rawNull = normalizeEndpointCall({ id: '3', responseBody: null })
+    expect(rawNull.responseBody).toBeNull()
+
+    // Raw false
+    const rawFalse = normalizeEndpointCall({ id: '4', responseBody: false })
+    expect(rawFalse.responseBody).toBe(false)
+
+    // Raw 0
+    const rawZero = normalizeEndpointCall({ id: '5', responseBody: 0 })
+    expect(rawZero.responseBody).toBe(0)
+
+    // Raw empty string
+    const rawEmptyStr = normalizeEndpointCall({ id: '6', responseBody: '' })
+    expect(rawEmptyStr.responseBody).toBe('')
+
+    // Raw string
+    const rawStr = normalizeEndpointCall({ id: '7', responseBody: 'plain-text' })
+    expect(rawStr.responseBody).toBe('plain-text')
+
+    // Raw array
+    const rawArr = normalizeEndpointCall({ id: '8', responseBody: [{ id: 1 }, { id: 2 }] })
+    expect(rawArr.responseBody).toEqual([{ id: 1 }, { id: 2 }])
+
+    // Raw object with desensitized tokens and unmasked phone
+    const rawObj = normalizeEndpointCall({
+      id: '9',
+      responseBody: {
+        code: '0000',
+        phone: '13800000000',
+        token: '***',
+        nested: { password: '***', staff_phone: '13911112222' },
+      },
+    })
+    expect(rawObj.responseBody).toEqual({
+      code: '0000',
+      phone: '13800000000',
+      token: '***',
+      nested: { password: '***', staff_phone: '13911112222' },
+    })
+
+    // Alias response
+    const aliasResponse = normalizeEndpointCall({ id: '10', response: { echoed: true } })
+    expect(aliasResponse.responseBody).toEqual({ echoed: true })
+
+    // Alias responsePayload
+    const aliasPayload = normalizeEndpointCall({ id: '11', responsePayload: [100] })
+    expect(aliasPayload.responseBody).toEqual([100])
+  })
 })

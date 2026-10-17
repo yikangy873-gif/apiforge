@@ -195,6 +195,41 @@ describe('publishedState', () => {
       const missingContractRes = classifyPublishReceipt({ ok: true, blocked: false })
       expect(missingContractRes.type).toBe('unconfirmed')
     })
+
+    it('applyPublishReceiptToState backfills endpoint.revisionNumber and testedRevisionNumber when revisionId matches', () => {
+      const ep: Endpoint = makeEndpoint({
+        revisionId: 'rev-target',
+        revisionNumber: null,
+        testedRevisionId: 'rev-target',
+        testedRevisionNumber: null,
+      })
+      const receipt: PublishResult = {
+        ok: true,
+        blocked: false,
+        message: '发布成功',
+        blockReasons: [],
+        callUrl: 'POST http://127.0.0.1:18080/api/open/demo/test',
+        revisionId: 'rev-target',
+        publishedRevisionId: 'rev-target',
+        publishedRevisionNumber: 1,
+        publishedAt: '2026-10-17T12:00:00Z',
+        publishedContract: {
+          revisionId: 'rev-target',
+          revisionNumber: 1,
+          method: 'POST',
+          path: '/test',
+          contentType: 'application/json',
+          jsonExample: '{}',
+          params: [],
+        },
+      }
+      const updated = applyPublishReceiptToState(ep, receipt)
+      expect(updated.published).toBe(true)
+      expect(updated.publishedRevisionNumber).toBe(1)
+      expect(updated.revisionNumber).toBe(1)
+      expect(updated.testedRevisionNumber).toBe(1)
+      expect(updated.publishedContract?.revisionNumber).toBe(1)
+    })
   })
 
   describe('reconcileDraftBaseline', () => {
@@ -208,6 +243,18 @@ describe('publishedState', () => {
       expect(result.hasExternalDraftChange).toBe(true)
       expect(result.newSavedStamp).not.toBe(stampA)
       expect(result.conflictMessage).toContain('服务端草稿已由其他操作更新')
+      expect(result.conflictMessage).not.toContain('版本号待同步')
+    })
+
+    it('reconcileDraftBaseline uses fresh revisionNumber vN when present, clean message when null', () => {
+      const epA = makeEndpoint({ revisionId: 'rev-A' })
+      const epFreshNull = makeEndpoint({ revisionId: 'rev-B', revisionNumber: null })
+      const resNull = reconcileDraftBaseline(epA, epFreshNull, 's', 'e')
+      expect(resNull.conflictMessage).toBe('检测到服务端草稿已由其他操作更新。本地输入已保留为未保存修改，请重新加载确认，禁止直接发布。')
+
+      const epFreshV2 = makeEndpoint({ revisionId: 'rev-C', revisionNumber: 2 })
+      const resV2 = reconcileDraftBaseline(epA, epFreshV2, 's', 'e')
+      expect(resV2.conflictMessage).toContain('（修订：v2）')
     })
 
     it('keeps existing baseline when server draft revision is unchanged', () => {
@@ -257,20 +304,67 @@ describe('publishedState', () => {
       expect(evalRes.isTargetConfirmedOnline).toBe(false)
     })
 
-    it('confirms target revision online after unconfirmed query', () => {
+    it('confirms target revision online after unconfirmed query, taking real vN from fresh running contract instead of 版本号待同步', () => {
       const fresh = makeEndpoint({
         published: true,
         publishedRevisionId: 'rev-A',
+        publishedRevisionNumber: 1,
         publishedContract: {
-          revisionId: 'rev-A', method: 'POST', path: '/test', contentType: 'application/json', jsonExample: '{}', params: []
+          revisionId: 'rev-A', revisionNumber: 1, method: 'POST', path: '/test', contentType: 'application/json', jsonExample: '{}', params: []
         }
       })
-      const evalRes = evaluateOnlineSyncStatus({ targetRevisionId: 'rev-A', freshEndpoint: fresh, isUnconfirmedQuery: true })
-      expect(evalRes.notice).toContain('已确认目标修订')
-      expect(evalRes.notice).toContain('当前已上线')
+      // targetRevisionNumber is null before publish
+      const evalRes = evaluateOnlineSyncStatus({
+        targetRevisionId: 'rev-A',
+        targetRevisionNumber: null,
+        freshEndpoint: fresh,
+        isUnconfirmedQuery: true,
+      })
+      expect(evalRes.notice).toBe('已确认目标修订 v1 当前已上线')
+      expect(evalRes.notice).not.toContain('版本号待同步')
       expect(evalRes.isTargetConfirmedOnline).toBe(true)
     })
+
+    it('warns offline without 版本号待同步 when unconfirmed query has unnumbered target draft', () => {
+      const fresh = makeEndpoint({ published: false, publishedContract: null })
+      const evalRes = evaluateOnlineSyncStatus({
+        targetRevisionId: 'rev-target-draft',
+        targetRevisionNumber: null,
+        freshEndpoint: fresh,
+        isUnconfirmedQuery: true,
+      })
+      expect(evalRes.syncWarning).toContain('未检测到目标修订 草稿 上线')
+      expect(evalRes.syncWarning).not.toContain('版本号待同步')
+      expect(evalRes.isTargetConfirmedOnline).toBe(false)
+    })
+
+    it('warns mismatch without 版本号待同步 when unconfirmed query has unnumbered target draft and online is v1', () => {
+      const fresh = makeEndpoint({
+        published: true,
+        publishedRevisionId: 'rev-B',
+        publishedRevisionNumber: 1,
+        publishedContract: {
+          revisionId: 'rev-B',
+          revisionNumber: 1,
+          method: 'POST',
+          path: '/test',
+          contentType: 'application/json',
+          jsonExample: '{}',
+          params: [],
+        },
+      })
+      const evalRes = evaluateOnlineSyncStatus({
+        targetRevisionId: 'rev-target-draft',
+        targetRevisionNumber: null,
+        freshEndpoint: fresh,
+        isUnconfirmedQuery: true,
+      })
+      expect(evalRes.syncWarning).toContain('线上当前运行修订为 v1，与待确认目标 草稿 不一致')
+      expect(evalRes.syncWarning).not.toContain('版本号待同步')
+      expect(evalRes.isTargetConfirmedOnline).toBe(false)
+    })
   })
+
 
   describe('PublishCoordinator async coordination regressions', () => {
     interface StateContainer {

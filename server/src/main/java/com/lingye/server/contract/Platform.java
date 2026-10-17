@@ -259,10 +259,10 @@ public final class Platform implements AutoCloseable {
         catch (NumberFormatException error) { return java.time.Duration.ZERO; }
     }
 
-    private void recordOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId) {
+    private void recordOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId, Object responseBody) {
         if (hit == null || !hit.recordable) return;
         if (callOwner != null) {
-            callOwner.recordOpenCall(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId);
+            callOwner.recordOpenCall(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody);
             return;
         }
         {
@@ -290,6 +290,9 @@ public final class Platform implements AutoCloseable {
             row.put("requestId", com.lingye.server.support.RequestIds.resolve(requestId));
             row.put("test", false);
             row.put("source", "published");
+            // JSON nodes and ordinary maps must pass through the same recursive masking before disk.
+            // A captured JSON null is distinct from an older record without a responseBody field.
+            row.put("responseBody", maskValue(mapper.convertValue(responseBody, Object.class)));
             callLogs.append(row);
         }
     }
@@ -351,6 +354,8 @@ public final class Platform implements AutoCloseable {
             if ("requestParams".equals(entry.getKey())) {
                 sawParams = true;
                 copy.put("requestParams", maskValue(entry.getValue() == null ? Map.of() : entry.getValue()));
+            } else if ("responseBody".equals(entry.getKey())) {
+                copy.put("responseBody", maskValue(entry.getValue()));
             } else {
                 copy.put(entry.getKey(), entry.getValue());
             }
@@ -594,7 +599,7 @@ public final class Platform implements AutoCloseable {
             if (!Objects.equals(sourceId, endpoint.datasourceId)
                     || findRevisionSnapshot(endpoint, endpoint.revisionId) == null) continue;
             endpoint.revisionId = id();
-            endpoint.revisionNumber = allocateNext(endpoint);
+            endpoint.revisionNumber = null;
             endpoint.rowVersion++;
             endpoint.updatedAt = now();
             endpoint.testStatus = "untested";
@@ -676,8 +681,8 @@ public final class Platform implements AutoCloseable {
         requireApp(appId);
         Endpoint endpoint = endpointFrom(appId, id(), body, null);
         endpoint.revisionId = id();
-        endpoint.revisionNumber = 1L;
-        endpoint.revisionSeq = 1L;
+        endpoint.revisionNumber = null;
+        endpoint.revisionSeq = 0L;
         endpoints.add(endpoint);
         note("endpoint.create", endpoint.name, endpoint.testStatus);
         save();
@@ -702,7 +707,7 @@ public final class Platform implements AutoCloseable {
         if (changed) {
             // 保存只换当前草稿。不可变快照只在发布成功时写入。
             next.revisionId = id();
-            next.revisionNumber = allocateNext(next);
+            next.revisionNumber = null;
             next.testStatus = "untested";
             next.testedStamp = null;
             next.testedAt = null;
@@ -712,7 +717,7 @@ public final class Platform implements AutoCloseable {
             next.lastTest = null;
         } else {
             next.revisionId = current.revisionId == null ? id() : current.revisionId;
-            next.revisionNumber = current.revisionNumber != null ? current.revisionNumber : allocateNext(next);
+            next.revisionNumber = current.revisionNumber;
             next.testStatus = current.testStatus;
             next.testedStamp = current.testedStamp;
             next.testedAt = current.testedAt;
@@ -864,6 +869,10 @@ public final class Platform implements AutoCloseable {
         if (ok) {
             PublishedMemory before = PublishedMemory.capture(endpoint);
             try {
+                // Only a successful publication owns a public version number.
+                // Retrying an already published revision reuses its existing number.
+                if (endpoint.revisionNumber == null) endpoint.revisionNumber = allocateNext(endpoint);
+                endpoint.testedRevisionNumber = endpoint.revisionNumber;
                 rememberRevision(endpoint, endpoint); // 发布瞬间归档当前修订
                 endpoint.published = true;
                 endpoint.publishedAt = now();
@@ -943,7 +952,7 @@ public final class Platform implements AutoCloseable {
         // 被覆盖的未发布草稿不归档。只有已保留的历史或已发布快照能成为回退来源。
         Long fromNumber = snap.revisionNumber;
         applySnapshotAsNewDraft(endpoint, snap);
-        endpoint.revisionNumber = allocateNext(endpoint);
+        endpoint.revisionNumber = null;
         endpoint.testedRevisionNumber = null;
         endpoint.rowVersion = endpoint.rowVersion + 1;
         endpoint.updatedAt = now();
@@ -1222,6 +1231,7 @@ public final class Platform implements AutoCloseable {
 
     /** 同一次目录快照里按 method + 完整 requestPath 解析，成功和错误都只用这份发布快照。 */
     private InvocationResponse dispatch(String httpMethod, String requestPath, JsonNode parsed, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId) {
+        requestId = com.lingye.server.support.RequestIds.resolve(requestId);
         long started = System.currentTimeMillis();
         CallHit hit = new CallHit();
         hit.requestPath = requestPath;
@@ -1248,7 +1258,7 @@ public final class Platform implements AutoCloseable {
                 long deadline = operationDeadline(snap.timeoutSec);
                 var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), openSession(source, snap.timeoutSec, deadline), true, snap.responseEncoding, deadline);
                 if (!result.ok()) throw new RuleException("TIMEOUT".equals(result.code()) ? 504 : "unknown".equals(result.transactionStatus()) ? 500 : 400, result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
-                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId);
+                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, result.body());
                 return new InvocationResponse(snap.successHttpStatus, result.body());
             }
             Map<String, Object> payload;
@@ -1268,7 +1278,7 @@ public final class Platform implements AutoCloseable {
                     if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw openFault(report);
                     List<Map<String, Object>> rows = ResultSelector.select(report).rows();
                     Object presented = rendered[0];
-                    recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null, requestId);
+                    recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null, requestId, presented);
                     note("endpoint.invoke", hit.endpoint.name, "ok");
                     return new InvocationResponse(snap.successHttpStatus, presented);
                 }
@@ -1283,10 +1293,11 @@ public final class Platform implements AutoCloseable {
             RuleException mapped = error instanceof RuleException rule ? rule : classifyUnexpected(error);
             if (!(error instanceof RuleException)) logError(mapped.errorId, error);
             RuleException err = mapped.errorId == null ? mapped.withErrorId() : mapped;
-            if (err.responseShell == null && hit.snap != null) err.responseShell = failureShell(hit.snap, err);
+            if (err.responseShell == null) err.responseShell = failureShell(hit.snap, err);
+            err.responseShell = com.lingye.server.support.RequestIds.attach(err.responseShell, requestId);
             String outcome = "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
             if (hit.recordable) {
-                recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId, requestId);
+                recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId, requestId, err.responseShell);
             }
             if (hit.endpoint != null) note("endpoint.invoke", hit.endpoint.name, outcome);
             throw err;
@@ -1672,7 +1683,7 @@ public final class Platform implements AutoCloseable {
         order.add(revisionId);
     }
 
-    private static void assignRevisionNumbers(Endpoint endpoint) {
+    private void assignRevisionNumbers(Endpoint endpoint) {
         Map<String, Long> byId = new LinkedHashMap<>();
         Set<Long> used = new HashSet<>();
         List<String> order = new ArrayList<>();
@@ -1691,20 +1702,14 @@ public final class Platform implements AutoCloseable {
             rememberExistingNumber(byId, used, endpoint.publishedRevisionId, endpoint.publishedRevisionNumber);
             addRevisionOrder(order, endpoint.publishedRevisionId);
         }
-        rememberExistingNumber(byId, used, endpoint.testedRevisionId, endpoint.testedRevisionNumber);
-        addRevisionOrder(order, endpoint.testedRevisionId);
-        rememberExistingNumber(byId, used, endpoint.revisionId, endpoint.revisionNumber);
-        addRevisionOrder(order, endpoint.revisionId);
-        long maxKnown = Math.max(0L, endpoint.revisionSeq);
+        // Legacy revisionSeq included draft saves. Recover the publication sequence only
+        // from retained published snapshots; draft/test identities never allocate numbers.
+        long maxKnown = 0L;
         for (Long n : used) maxKnown = Math.max(maxKnown, n);
         for (String id : order) {
             if (byId.containsKey(id)) continue;
-            long n;
-            if (id.equals(endpoint.revisionId)) n = maxKnown + 1;
-            else {
-                n = 1;
-                while (used.contains(n)) n++;
-            }
+            long n = 1;
+            while (used.contains(n)) n++;
             byId.put(id, n);
             used.add(n);
             maxKnown = Math.max(maxKnown, n);
@@ -1721,6 +1726,11 @@ public final class Platform implements AutoCloseable {
         endpoint.testedRevisionNumber = endpoint.testedRevisionId == null || endpoint.testedRevisionId.isBlank() ? null : byId.get(endpoint.testedRevisionId);
         endpoint.publishedRevisionNumber = endpoint.publishedRevisionId == null || endpoint.publishedRevisionId.isBlank() ? null : byId.get(endpoint.publishedRevisionId);
         endpoint.revisionSeq = maxKnown;
+        if (endpoint.lastTest != null && mapper.readTree(endpoint.lastTest) instanceof ObjectNode summary) {
+            summary.set("revisionNumber", mapper.valueToTree(byId.get(summary.path("revisionId").asString(""))));
+            summary.set("testedRevisionNumber", mapper.valueToTree(byId.get(summary.path("testedRevisionId").asString(""))));
+            endpoint.lastTest = mapper.writeValueAsString(summary);
+        }
     }
 
     private static long allocateNext(Endpoint endpoint) {
@@ -1737,6 +1747,7 @@ public final class Platform implements AutoCloseable {
             }
         }
         long next = max + 1;
+        if (next > MAX_SAFE_REVISION) throw RuleException.bad("发布版本号已达上限");
         endpoint.revisionSeq = next;
         return next;
     }
@@ -2970,7 +2981,8 @@ public final class Platform implements AutoCloseable {
     private static final class PublishedMemory {
         final boolean published;
         final String publishedAt, publishedStamp, publishedRevisionId, updatedAt;
-        final Long publishedRevisionNumber;
+        final Long publishedRevisionNumber, revisionNumber, testedRevisionNumber;
+        final long revisionSeq;
         final PublishedSnapshot publishedSnapshot;
         final List<PublishedSnapshot> revisionHistory;
         private PublishedMemory(Endpoint endpoint) {
@@ -2979,6 +2991,9 @@ public final class Platform implements AutoCloseable {
             publishedStamp = endpoint.publishedStamp;
             publishedRevisionId = endpoint.publishedRevisionId;
             publishedRevisionNumber = endpoint.publishedRevisionNumber;
+            revisionNumber = endpoint.revisionNumber;
+            testedRevisionNumber = endpoint.testedRevisionNumber;
+            revisionSeq = endpoint.revisionSeq;
             publishedSnapshot = endpoint.publishedSnapshot;
             updatedAt = endpoint.updatedAt;
             revisionHistory = copyHistory(endpoint.revisionHistory);
@@ -2990,6 +3005,9 @@ public final class Platform implements AutoCloseable {
             endpoint.publishedStamp = publishedStamp;
             endpoint.publishedRevisionId = publishedRevisionId;
             endpoint.publishedRevisionNumber = publishedRevisionNumber;
+            endpoint.revisionNumber = revisionNumber;
+            endpoint.testedRevisionNumber = testedRevisionNumber;
+            endpoint.revisionSeq = revisionSeq;
             endpoint.publishedSnapshot = publishedSnapshot;
             endpoint.updatedAt = updatedAt;
             endpoint.revisionHistory = copyHistory(revisionHistory);

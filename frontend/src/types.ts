@@ -430,6 +430,8 @@ export interface EndpointCall {
   params?: unknown
   requestParams?: unknown
   requestBody?: unknown
+  responseBody?: unknown
+  response?: unknown
   result?: string
   outcome?: string
   code?: string | number

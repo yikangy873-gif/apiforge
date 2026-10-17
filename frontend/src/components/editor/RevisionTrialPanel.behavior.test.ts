@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { transformSync } from 'esbuild'
 import { contractPayload } from '../../publishedContract'
-import { revisionVersion } from '../../revisionNumber'
+import { validRevisionNumber, revisionVersion } from '../../revisionNumber'
 import { trialCandidates, defaultSelectedRevision, formatRevisionTime } from '../../revisionState'
 
 // Compile the actual setup code for client execution. Vitest's node SFC loader
@@ -12,9 +12,9 @@ import { trialCandidates, defaultSelectedRevision, formatRevisionTime } from '..
 const descriptor = parse(readFileSync(new URL('./RevisionTrialPanel.vue', import.meta.url), 'utf8')).descriptor
 const script = compileScript(descriptor, { id: 'trial-behavior', genDefaultAs: 'component' })
 const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
-const makeComponent = new Function('context', `const { defineComponent, computed, ref, watch, onBeforeUnmount, api, contractPayload, revisionVersion, trialCandidates, defaultSelectedRevision, formatRevisionTime } = context; const _defineComponent = defineComponent; const Database={},Play={},RotateCcw={},Copy={},Loader2={},CheckCircle2={},XCircle={},AlertTriangle={},Info={},CodeEditor={}; ${code}; return component`)
+const makeComponent = new Function('context', `const { defineComponent, computed, ref, watch, onBeforeUnmount, api, contractPayload, validRevisionNumber, revisionVersion, trialCandidates, defaultSelectedRevision, formatRevisionTime } = context; const _defineComponent = defineComponent; const Database={},Play={},RotateCcw={},Copy={},Loader2={},CheckCircle2={},XCircle={},AlertTriangle={},Info={},CodeEditor={}; ${code}; return component`)
 const api = { getRevision: vi.fn(), testRevision: vi.fn() }
-const component = makeComponent({ ...Vue, api, contractPayload, revisionVersion, trialCandidates, defaultSelectedRevision, formatRevisionTime })
+const component = makeComponent({ ...Vue, api, contractPayload, validRevisionNumber, revisionVersion, trialCandidates, defaultSelectedRevision, formatRevisionTime })
 const renderer = Vue.createRenderer<any, any>({
   createElement: () => ({}), createText: () => ({}), createComment: () => ({}), insert: () => {}, remove: () => {},
   setText: () => {}, setElementText: () => {}, patchProp: () => {}, parentNode: () => null, nextSibling: () => null,
@@ -87,5 +87,12 @@ describe('revision trial interactions', () => {
     expect(state.detail.value).toBeNull()
     props.endpointId = 'another'; props.revisions = rows(); await tick()
     expect(api.getRevision.mock.calls.at(-1)?.[1]).toBe('another')
+  })
+  it('formats label as 版本号待同步 when published is true even if currentDraft is true and revisionNumber is null', async () => {
+    const { state } = mount(); await tick()
+    expect(state.panelRevisionLabel({ revisionId: 'x', revisionNumber: null, currentDraft: true, published: true })).toBe('版本号待同步')
+    expect(state.panelDetailTitle({ revisionId: 'x', revisionNumber: null, currentDraft: true, published: true })).toBe('版本号待同步 版本配置')
+    expect(state.panelRevisionLabel({ revisionId: 'x', revisionNumber: null, currentDraft: true, published: false })).toBe('草稿')
+    expect(state.panelDetailTitle({ revisionId: 'x', revisionNumber: null, currentDraft: true, published: false })).toBe('草稿配置')
   })
 })
