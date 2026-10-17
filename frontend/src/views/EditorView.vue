@@ -181,16 +181,6 @@ const sqlAgentButtonRef = ref<HTMLButtonElement | null>(null)
 const suppressSqlAutoSync = ref(false)
 let sqlAgentStatusSeq = 0
 let statusAbortController: AbortController | null = null
-const sqlUndoSnapshot = ref<{
-  sql: string
-  params: ParamRow[]
-  jsonExample: string
-  responseShape: ResponseShape
-  responseTemplate: string
-  responseEncoding: 'legacy' | 'structured'
-  responseScript: string
-  postApplyStamp: string
-} | null>(null)
 
 const autoSyncSql = ref(false)
 const isUpdatingParams = ref(false)
@@ -325,7 +315,6 @@ function changeDatasource(value: string | null) {
   form.value.selectedTables = []
   form.value.datasourceId = value
   form.value.agentContext = null
-  sqlUndoSnapshot.value = null
 }
 
 function openTestModalAndRun() {
@@ -416,13 +405,6 @@ let analyzeTimer: ReturnType<typeof setTimeout> | undefined
 let skipLoadPath = ''
 
 const stamp = computed(() => endpointStamp(form.value))
-const canUndoSqlAgent = computed(() => sqlUndoSnapshot.value !== null && stamp.value === sqlUndoSnapshot.value.postApplyStamp)
-
-watch(stamp, (newStamp) => {
-  if (sqlUndoSnapshot.value && newStamp !== sqlUndoSnapshot.value.postApplyStamp) {
-    sqlUndoSnapshot.value = null
-  }
-})
 
 async function openSqlAgent() {
   sqlAgentOpen.value = true
@@ -524,42 +506,10 @@ function handleApplySqlAgent(patch: SqlAgentValidateResult['configPatch']) {
     }
   }
 
-  const postApplyStamp = endpointStamp(form.value)
-  sqlUndoSnapshot.value = {
-    ...preApply,
-    postApplyStamp
-  }
   panelGeneration.value++
 
-  notice.value = '已应用 SQL Agent 提案（未保存）。若无进一步编辑可点击「撤销 Agent」。'
+  notice.value = '已应用 SQL Agent 提案（未保存）。'
 
-  nextTick(() => {
-    suppressSqlAutoSync.value = false
-  })
-}
-
-function undoSqlAgent() {
-  if (!canUndoSqlAgent.value || !sqlUndoSnapshot.value) return
-  const snapshot = sqlUndoSnapshot.value
-  sqlUndoSnapshot.value = null
-
-  if (autoSyncTimer) {
-    clearTimeout(autoSyncTimer)
-    autoSyncTimer = undefined
-  }
-  suppressSqlAutoSync.value = true
-
-  form.value.sql = snapshot.sql
-  form.value.params = snapshot.params.map(p => ({ ...p }))
-  form.value.jsonExample = snapshot.jsonExample
-  form.value.responseShape = snapshot.responseShape
-  form.value.responseTemplate = snapshot.responseTemplate
-  form.value.responseEncoding = snapshot.responseEncoding
-  form.value.responseScript = snapshot.responseScript
-
-  panelGeneration.value++
-
-  notice.value = '已撤销 SQL Agent 提案应用'
   nextTick(() => {
     suppressSqlAutoSync.value = false
   })
@@ -676,7 +626,6 @@ function setPublished(ep: Endpoint, resetInput = false) {
 }
 
 function fill(ep: Endpoint) {
-  sqlUndoSnapshot.value = null
   coordinator.resetSession()
   panelGeneration.value++
   flowProblems.value = []
@@ -716,7 +665,6 @@ async function load() {
   if (sqlAgentOpen.value) {
     closeSqlAgent()
   }
-  sqlUndoSnapshot.value = null
   revisionsSequence++
   revisionsBusy.value = false
   testSequence++
@@ -1591,15 +1539,6 @@ onBeforeUnmount(() => {
                   <Sparkles :size="12" /> SQL Agent
                 </button>
                 <button
-                  v-if="canUndoSqlAgent"
-                  type="button"
-                  class="btn line btn-sm btn-undo-sql-agent"
-                  title="撤销刚刚应用的 SQL Agent 提案"
-                  @click="undoSqlAgent"
-                >
-                  <RotateCcw :size="12" /> 撤销 Agent
-                </button>
-                <button
                   type="button"
                   class="btn line btn-sm btn-check-sql"
                   :disabled="analysisBusy || !form.sql.trim()"
@@ -2335,8 +2274,6 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .sql-agent-active { color: #2563eb; background: #eff6ff; border-color: #bfdbfe; }
-.btn-undo-sql-agent { color: #d97706; border-color: #fde68a; background: #fffbeb; }
-.btn-undo-sql-agent:hover { background: #fef3c7; }
 .publish-log-shortcut { display: flex; justify-content: flex-end; }
 /* Full-height Workbench container within main layout */
 .workbench-viewport {
