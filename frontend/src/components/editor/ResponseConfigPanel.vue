@@ -382,10 +382,12 @@ defineExpose({
 .response-config-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  flex: 1;
   height: 100%;
-  overflow-y: auto;
-  padding: 4px 2px 14px;
+  min-height: 0;
+  overflow: hidden;
+  padding: 6px 0 0;
+  box-sizing: border-box;
 }
 
 .config-card {
@@ -396,6 +398,13 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 8px;
+  box-sizing: border-box;
+}
+
+.groovy-config-card {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
 }
 
 .card-title-row {
@@ -404,6 +413,7 @@ defineExpose({
   justify-content: space-between;
   gap: 6px;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .title-with-badge {
@@ -463,18 +473,25 @@ defineExpose({
   font-size: 11.5px;
   color: #475569;
   line-height: 1.45;
+  flex-shrink: 0;
 }
 
 .template-editor-container {
-  min-height: 280px;
-  height: 320px;
+  flex: 1;
+  min-height: 180px;
+  height: 100%;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .template-editor-container :deep(.code-editor) {
+  flex: 1;
   height: 100% !important;
+  max-height: none !important;
+  resize: none !important;
 }
 
 .groovy-preview-box {
