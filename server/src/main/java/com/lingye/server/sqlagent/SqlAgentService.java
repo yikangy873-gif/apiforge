@@ -236,7 +236,7 @@ public final class SqlAgentService implements AutoCloseable {
             if (Thread.currentThread().isInterrupted()) throw unavailable();
             MetadataService.TableStructure structure;
             try { structure = access.table(sourceId, table.path("schema").asString(), table.path("name").asString(), refresh || body.has("refineTaskId")); }
-            catch (RuleException error) { if (error.status == 400 || error.status == 404 || error.status == 429) throw error; throw unavailable(); }
+            catch (RuleException error) { throw metadataFailure(error); }
             require(structure.schema().equals(table.path("schema").asString()) && structure.name().equals(table.path("name").asString()), "返回的结构与选表不一致");
             require(!structure.columns().isEmpty(), "所选表缺少真实列结构");
             ObjectNode json = JSON.valueToTree(structure); json.remove("fetchedAt"); structures.add(json);
@@ -455,6 +455,21 @@ public final class SqlAgentService implements AutoCloseable {
     }
     private static void identifiers(String app, String endpoint) { require(app != null && endpoint != null && app.matches("[A-Za-z0-9_-]{1,128}") && (endpoint.matches("[A-Za-z0-9_-]{1,128}") || endpoint.matches("~draft-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")), "接口标识不合法"); }
     private static String resource(String app, String endpoint) { return "lingye:" + hash(app + "\0" + endpoint); }
+    private static RuleException metadataFailure(RuleException error) {
+        if (error.status == 400 || error.status == 404 || error.status == 429) return error;
+        // Metadata errors may carry private driver details. Only expose fixed messages for known codes.
+        String code = error.code == null ? "" : error.code;
+        return switch (code) {
+            case "METADATA_TIMEOUT" -> new RuleException(504,
+                    "读取所选表结构超时，请检查数据源连接或公司内网/VPN后重试", null, null, null, null, code);
+            case "METADATA_UNAVAILABLE" -> new RuleException(503,
+                    "无法读取所选表结构，请检查数据源连接与读取权限后重试", null, null, null, null, code);
+            case "METADATA_TOO_LARGE" -> new RuleException(422,
+                    "所选表结构超过支持上限，请缩小本次查询范围", null, null, null, null, code);
+            default -> unavailable();
+        };
+    }
+
     private <T> T bounded(Callable<T> work) {
         Future<T> future;
         try { future = preparation.submit(work); } catch (RejectedExecutionException error) { throw busy(); }

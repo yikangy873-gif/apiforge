@@ -50,6 +50,39 @@ class SqlJoinPlanTest {
 
     static JsonNode compile(JsonNode c, JsonNode p) { return new AgentRegistry().get("sql-interface").decodeModelOutput(c, p); }
 
+    @Test void latestRequirementsCompileThreeTableDraftUsingNewExamplesAndRootResponse() {
+        for (String requirement : List.of("根据最新的出入参要求，输出sql", "按最新需求调整", "根据最新入参示例和最新响应示例生成 SQL")) {
+            var c = context();
+            SqlQueryPlanTest.latestExamples(c, requirement, "{\"staffName\":\"synthetic\",\"staffCode\":\"SYNTHETIC\",\"orgName\":\"synthetic org\",\"staffId\":42,\"orgId\":7}");
+            var frozen = c.deepCopy(); var p = plan();
+            ((ObjectNode) p.path("filters").get(0)).put("requestPath", "data.phone");
+            var result = compile(c, p);
+            assertEquals("proposed", result.path("status").asString(), requirement);
+            var proposal = result.path("proposal"); var parameter = proposal.path("parameters").get(0);
+            assertEquals(1, proposal.path("parameters").size());
+            assertEquals("data_phone", parameter.path("name").asString());
+            assertEquals("data.phone", parameter.path("requestPath").asString());
+            assertEquals("string", parameter.path("valueType").asString());
+            assertTrue(proposal.path("sql").asString().endsWith("WHERE t0.\"phone\" = :data_phone"));
+            assertEquals(3, proposal.path("usedTables").size());
+            assertEquals("{\"data\":{\"phone\":\"synthetic\"}}", proposal.path("requestExample").path("json").asString());
+            assertEquals(List.of("staffName", "staffCode", "orgName", "staffId", "orgId"), SqlProposalValidator.strings(proposal.path("outputFields")));
+            String script = JSON.readTree(proposal.path("responseContract").path("envelope").path("json").asString()).path("script").asString();
+            assertEquals("def row = rows.singleOrNull()\nreturn row == null ? null : ['staffName':row['staffName'], 'staffCode':row['staffCode'], 'orgName':row['orgName'], 'staffId':row['staffId'], 'orgId':row['orgId']]", script);
+            assertEquals(List.of(), new SqlProposalValidator().validate(c, result));
+            assertEquals(frozen, c, "historical reference configuration must remain unchanged");
+        }
+    }
+
+    @Test void latestArtifactReferencesDoNotAuthorizeLatestRecordsOrOtherUnsupportedQueries() {
+        for (String requirement : List.of("根据最新要求取最新一条员工记录", "最新记录", "根据最新的出入参要求，查询最新记录", "按最新需求调整，按 org_id 排序", "按最新需求调整，分页", "根据最新要求取最早记录", "按最新配置查询员工", "按最新版本查询员工")) {
+            var c = context(); c.withObject("requirements").put("businessLogic", requirement);
+            var result = compile(c, plan());
+            assertEquals("needs_clarification", result.path("status").asString(), requirement);
+            assertTrue(result.path("proposal").isNull(), requirement);
+        }
+    }
+
     @Test void compilesEmployeeOrgTreeAndCompleteConfigurationWithValidatedSql() {
         var c = context();
         var output = compile(c, plan());

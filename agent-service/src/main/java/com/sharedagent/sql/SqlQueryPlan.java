@@ -88,7 +88,7 @@ public final class SqlQueryPlan {
         }
         require(plan.path("questions").isEmpty(),"QUERY_PLAN_INVALID","查询计划不得含未解决的问题");
         if(c.path("tables").size()!=1)return clarification(c,"当前程序生成仅支持单表查询，请只保留本次查询的一张表；关联查询尚未支持。");
-        String logic=c.path("requirements").toString()+c.path("relations");
+        String logic=SqlRequirementText.querySemantics(c);
         if(COMPLEX.matcher(logic).find())return clarification(c,"当前程序生成支持单表必填参数精确查询并返回全部匹配行。排序、分页、模糊查询、可选条件和关联等暂不支持，请调整需求。");
         String unsupported=SqlPlanResponse.unsupportedReason(c);
         if(unsupported!=null)return clarification(c,unsupported);

@@ -30,6 +30,44 @@ class SqlQueryPlanTest {
        "filters":[{"column":"phone","requestPath":"phone"}]}
       """); }
     static JsonNode compile(JsonNode c,JsonNode p){return new AgentRegistry().get("sql-interface").decodeModelOutput(c,p);}
+    static void latestExamples(ObjectNode c,String requirement,String responseJson) {
+        c.put("supportsSingleObjectResponse",true);
+        c.withObject("requirements").put("businessLogic",requirement);
+        c.withObject("examples").put("requestJson","{\"data\":{\"phone\":\"synthetic\"}}")
+            .put("responseJson",responseJson);
+        c.put("currentSql","SELECT staff_id AS legacyId FROM ids_busi.bfm_staff WHERE staff_id = :legacy_id");
+        c.putArray("currentParameters").addObject().put("name","legacy_id").put("requestPath","legacy.id").put("valueType","integer");
+        c.putObject("currentResponse").put("jsonExample","{\"legacy\":{\"id\":42}}")
+            .put("responseShape","array").put("responseEncoding","groovy-response.v1")
+            .put("responseTemplate","{\"data\":[]}").put("responseScript","return [legacyId:rows.singleOrNull(),orgName:'old']");
+    }
+    @Test void latestRequirementsUseNewNestedInputAndRootResponseInsteadOfStaleDraft() {
+        for(String requirement:java.util.List.of("根据最新的出入参要求，输出sql","按最新需求调整","根据最新入参示例和最新响应示例生成 SQL")) {
+            var c=context();latestExamples(c,requirement,"{\"staffName\":\"synthetic\",\"staffCode\":\"SYNTHETIC\",\"staffId\":42}");
+            var frozen=c.deepCopy();var p=plan();((ObjectNode)p.path("filters").get(0)).put("requestPath","data.phone");
+            var result=compile(c,p);assertEquals("proposed",result.path("status").asString(),requirement);
+            var proposal=result.path("proposal");var parameter=proposal.path("parameters").get(0);
+            assertEquals(1,proposal.path("parameters").size());
+            assertEquals("data_phone",parameter.path("name").asString());
+            assertEquals("data.phone",parameter.path("requestPath").asString());
+            assertEquals("string",parameter.path("valueType").asString());
+            assertTrue(proposal.path("sql").asString().endsWith("WHERE \"phone\" = :data_phone"));
+            assertEquals("{\"data\":{\"phone\":\"synthetic\"}}",proposal.path("requestExample").path("json").asString());
+            assertEquals(java.util.List.of("staffName","staffCode","staffId"),SqlProposalValidator.strings(proposal.path("outputFields")));
+            String script=JSON.readTree(proposal.path("responseContract").path("envelope").path("json").asString()).path("script").asString();
+            assertEquals("def row = rows.singleOrNull()\nreturn row == null ? null : ['staffName':row['staffName'], 'staffCode':row['staffCode'], 'staffId':row['staffId']]",script);
+            assertEquals(java.util.List.of(),new SqlProposalValidator().validate(c,result));
+            assertEquals(frozen,c,"historical reference configuration must remain unchanged");
+        }
+    }
+    @Test void latestArtifactReferencesDoNotHideRealUnsupportedQuerySemantics() {
+        for(String requirement:java.util.List.of("根据最新要求取最新一条员工记录","最新记录","根据最新的出入参要求，查询最新记录","按最新需求调整，按 staff_id 排序","按最新需求调整，分页","根据最新要求取最早记录","按最新配置查询员工","按最新版本查询员工")) {
+            var c=context();c.withObject("requirements").put("businessLogic",requirement);
+            var result=compile(c,plan());
+            assertEquals("needs_clarification",result.path("status").asString(),requirement);
+            assertTrue(result.path("proposal").isNull(),requirement);
+        }
+    }
     @Test void explicitFlatAliasCanBeInterpretedWithoutSameNamedDatabaseColumn() {
         var c=context();c.put("supportsSingleObjectResponse",true);
         c.withObject("requirements").put("businessLogic","按 phone 精确查询，employeeName 对应 staff_name");

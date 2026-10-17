@@ -515,6 +515,40 @@ class SqlAgentServiceTest {
         }
     }
 
+    @Test void metadataConnectionFailuresKeepActionableSafeDiagnostics() throws Exception {
+        for (RuleException failure : List.of(
+                new RuleException(504, "fixture-private-jdbc-timeout", "private-field", "private-limit", null, null, "METADATA_TIMEOUT"),
+                new RuleException(503, "fixture-private-jdbc-connection", "private-field", "private-limit", null, null, "METADATA_UNAVAILABLE"),
+                new RuleException(422, "fixture-private-column-comment", "private-field", "private-limit", null, null, "METADATA_TOO_LARGE"))) {
+            try (Fixture f = new Fixture()) {
+                failure.details.put("private-detail", "fixture-private-credential");
+                f.access.metadataFailure = failure;
+                ObjectNode body = draft();
+                RuleException error = assertStatus(failure.status, () -> f.create(body));
+                assertEquals(failure.code, error.code);
+                assertTrue(error.getMessage().contains("表结构"));
+                assertFalse(error.getMessage().contains("fixture-private"));
+                assertNull(error.field);
+                assertNull(error.limit);
+                assertTrue(error.details.isEmpty());
+                assertEquals(0, f.creates.get(), "metadata failure must precede remote admission");
+                f.access.metadataFailure = null;
+                assertDoesNotThrow(() -> f.create(body), "metadata recovery may retry the unchanged input and key");
+                assertEquals(1, f.creates.get());
+            }
+        }
+    }
+
+    @Test void unknownMetadataFailuresStillHideInternalDetails() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.access.metadataFailure = new RuleException(500, "fixture-private-credential", null, null, null, null, "METADATA_INTERNAL");
+            RuleException error = assertStatus(503, () -> f.create(draft()));
+            assertEquals("SQL_AGENT_UNAVAILABLE", error.code);
+            assertFalse(error.getMessage().contains("fixture-private"));
+            assertEquals(0, f.creates.get());
+        }
+    }
+
     @Test void metadataFailureAndContextOverflowNeverContactRemote() throws Exception {
         try (Fixture f = new Fixture()) {
             f.access.fail = true;
@@ -791,6 +825,7 @@ class SqlAgentServiceTest {
         volatile String columnType = "int8", fetchedAt = "now", comment = "", savedRevision = "saved-revision";
         volatile Runnable onAnalyze = () -> {};
         volatile boolean fail;
+        volatile RuleException metadataFailure;
         final AtomicInteger endpointReads = new AtomicInteger();
         final AtomicInteger analyses = new AtomicInteger(); final List<Boolean> refreshes = new CopyOnWriteArrayList<>();
         public void app(String app) { if (!"app".equals(app)) throw RuleException.notFound("app missing"); }
@@ -798,6 +833,7 @@ class SqlAgentServiceTest {
         public SqlAgentService.Source source(String id) { return new SqlAgentService.Source(sourceRevision, "public"); }
         public MetadataService.TableStructure table(String id, String schema, String name, boolean refresh) {
             refreshes.add(refresh);
+            if (metadataFailure != null) throw metadataFailure;
             if (fail) throw RuleException.coded(503, "fixture unavailable");
             try { if (delayMillis > 0) Thread.sleep(delayMillis); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw RuleException.coded(503, "interrupted"); }
             return new MetadataService.TableStructure(schema, name, comment, List.of(new MetadataService.ColumnInfo("id", columnType, false, null, "", true, true)), List.of(), fetchedAt);

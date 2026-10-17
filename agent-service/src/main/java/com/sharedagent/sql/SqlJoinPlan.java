@@ -52,7 +52,7 @@ public final class SqlJoinPlan {
         require(plan.path("questions").isEmpty(), "QUERY_PLAN_INVALID", "查询计划不得含未解决的问题");
         if (context.path("tables").size() < 2 || context.path("tables").size() > 3)
             return clarification(context, "当前关联查询仅支持 2–3 张已选表，请缩小本次查询范围");
-        if (UNSUPPORTED.matcher(context.path("requirements").toString() + context.path("relations")).find())
+        if (UNSUPPORTED.matcher(SqlRequirementText.querySemantics(context)).find())
             return clarification(context, "当前关联查询仅支持必填参数精确匹配和 INNER JOIN 全部匹配行；外连接、排序、分页、聚合、模糊或可选条件尚不支持");
         String reason = SqlPlanResponse.unsupportedReason(context);
         if (reason != null) return clarification(context, reason);
