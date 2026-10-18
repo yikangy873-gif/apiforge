@@ -102,10 +102,13 @@ class RevisionTrialTest {
             assertFalse(raw.contains("SELECT 4"));
             assertEquals(setupSql, harness.sqls.size());
 
-            platform.updateSource(datasourceId, json.valueToTree(sourceBody("改名库", "127.0.0.1", 5432, "public", "fixture-secret")));
+            ObjectNode renamedSource = json.valueToTree(sourceBody("改名库", "127.0.0.1", 5432, "public", "fixture-secret"));
+            renamedSource.put("rowVersion", ((Number) platform.getSource(datasourceId).get("rowVersion")).longValue());
+            platform.updateSource(datasourceId, renamedSource);
             assertEquals("本机演示库", platform.getRevision(app, id, publishedId).get("datasourceName"));
             assertEquals("改名库", platform.getSource(datasourceId).get("name"));
-            platform.updateApp(app, json.valueToTree(Map.of("name", "员工查询", "code", "staff_v2")));
+            platform.updateApp(app, json.valueToTree(Map.of("name", "员工查询", "code", "staff_v2",
+                    "rowVersion", platform.getApp(app).get("rowVersion"))));
             assertEquals("/api/open/staff_v2/staff", platform.getRevision(app, id, publishedId).get("requestPath"));
             assertEquals("/staff", platform.getRevision(app, id, publishedId).get("path"));
 
@@ -337,7 +340,9 @@ class RevisionTrialTest {
             assertTrue(harness.sqls.get(flowSql).contains("SELECT 1"), harness.sqls.toString());
             assertFalse(harness.sqls.get(flowSql).contains("SELECT 2"), harness.sqls.toString());
 
-            platform.updateSource(datasourceId, json.valueToTree(sourceBody("改名库", "127.0.0.1", 1, "other", "other-password")));
+            ObjectNode changedSource = json.valueToTree(sourceBody("改名库", "127.0.0.1", 1, "other", "other-password"));
+            changedSource.put("rowVersion", ((Number) platform.getSource(datasourceId).get("rowVersion")).longValue());
+            platform.updateSource(datasourceId, changedSource);
             assertEquals("stale", platform.getSource(datasourceId).get("status"));
             assertEquals("untested", platform.getEndpoint(app, id).get("testStatus"));
             JsonNode detached = json.valueToTree(platform.getEndpoint(app, id));
@@ -485,7 +490,8 @@ class RevisionTrialTest {
                     platform.updateEndpoint(app, id, edit);
                     assertEquals("passed", platform.testEndpoint(app, id, json.createObjectNode()).get("outcome"));
                     assertEquals(true, platform.publish(app, id).get("ok"));
-                    platform.updateApp(app, json.valueToTree(Map.of("name", "shop", "code", "shop2")));
+                    platform.updateApp(app, json.valueToTree(Map.of("name", "shop", "code", "shop2",
+                            "rowVersion", platform.getApp(app).get("rowVersion"))));
                     afterMutation.set(json.valueToTree(platform.getEndpoint(app, id)));
                 } catch (Throwable error) {
                     workerError.set(error);
@@ -616,7 +622,9 @@ class RevisionTrialTest {
             assertEquals(2, calls(data));
             assertEquals(1, rows(pg));
 
-            platform.updateSource(datasourceId, json.valueToTree(sourceBody("改名库", "127.0.0.1", 1, "other", "other-password")));
+            ObjectNode changedSource = json.valueToTree(sourceBody("改名库", "127.0.0.1", 1, "other", "other-password"));
+            changedSource.put("rowVersion", ((Number) platform.getSource(datasourceId).get("rowVersion")).longValue());
+            platform.updateSource(datasourceId, changedSource);
             assertEquals("untested", platform.getEndpoint(app, id).get("testStatus"));
             assertEquals("untested", platform.getEndpoint(app, flowId).get("testStatus"));
             String drifted = (String) platform.getEndpoint(app, id).get("revisionId");

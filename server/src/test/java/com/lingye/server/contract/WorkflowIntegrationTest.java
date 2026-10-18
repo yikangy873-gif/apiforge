@@ -63,7 +63,7 @@ class WorkflowIntegrationTest {
    var timedOut=call("POST","/api/open/wf/timeoutflow",Map.of("seconds",2),504);assertEquals("TIMEOUT",timedOut.path("code").asString());
    var timeoutTest=call("POST",timeoutPath+"/test",Map.of("payload",Map.of("seconds",2)),200);assertEquals("TIMEOUT",timeoutTest.path("code").asString());assertTrue(timeoutTest.path("rolledBack").asBoolean());assertEquals(504,timeoutTest.path("responsePreview").path("status").asInt());
    try(var c=pg.connection();var st=c.createStatement();var rs=st.executeQuery("SELECT count(*) FROM workflow_writes")){rs.next();assertEquals(0,rs.getInt(1));}
-   config.put("responseMapping",Map.of("changed",Map.of("literal",true)));call("PUT",endpoint,config,200);
+   config.put("responseMapping",Map.of("changed",Map.of("literal",true)));config.put("rowVersion",call("GET",endpoint,null,200).path("rowVersion").asLong());call("PUT",endpoint,config,200);
    assertFalse(call("POST",endpoint+"/publish",Map.of(),200).path("ok").asBoolean());
    server.stop();platform.close();platform=Platform.openPostgres(data,url,"lingye","fixture-password");server=new ContractServer(platform);port=server.start(0);
    assertEquals(1,call("POST","/api/open/wf/flow",Map.of(),200).path("value").asInt());

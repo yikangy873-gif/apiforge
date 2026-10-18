@@ -53,8 +53,8 @@ class ParameterContractTest {
         assertEquals("failed",restarted.testEndpoint(app,id,mapper.valueToTree(Map.of("payload",Map.of("limit","bad")))).get("outcome"));
         String revision=(String)created.get("revisionId");
         limit.put("defaultValue",9);
-        restarted.updateEndpoint(app,id,mapper.valueToTree(config(List.of(limit,enabled),source)));
-        restarted.rollback(app,id,mapper.valueToTree(Map.of("revisionId",revision)));
+        restarted.updateEndpoint(app,id,((tools.jackson.databind.node.ObjectNode)mapper.valueToTree(config(List.of(limit,enabled),source))).put("rowVersion",loaded.path("rowVersion").asLong()));
+        restarted.rollback(app,id,mapper.valueToTree(Map.of("revisionId",revision,"rowVersion",restarted.getEndpoint(app,id).get("rowVersion"))));
         assertEquals(0,mapper.valueToTree(restarted.getEndpoint(app,id)).path("params").get(0).path("defaultValue").asInt());
     }
     @Test void invalidDefaultAndContradictoryDefinitionsFailBeforeSave(@TempDir Path dir){

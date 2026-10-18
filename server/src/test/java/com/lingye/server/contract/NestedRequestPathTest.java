@@ -137,6 +137,7 @@ class NestedRequestPathTest {
             assertEquals("state", topLevel.field);
             assertTrue(topLevel.getMessage().contains("data.state"));
             state.put("requestPath", "filter.state");
+            config.put("rowVersion", platform.getEndpoint(app, id).get("rowVersion"));
             Map<String, Object> drafted = platform.updateEndpoint(app, id, mapper.valueToTree(config));
             assertNotEquals(revision, drafted.get("revisionId"));
             assertEquals("untested", drafted.get("testStatus"));
@@ -147,7 +148,8 @@ class NestedRequestPathTest {
             Platform restarted = Platform.open(dir.resolve("app"));
             assertEquals("X", call(restarted, Map.of("data", Map.of("state", "X"))));
             assertEquals("data.state", mapper.valueToTree(restarted.getEndpoint(app, id).get("publishedContract")).path("params").get(0).path("requestPath").asString());
-            restarted.rollback(app, id, mapper.valueToTree(Map.of("revisionId", revision)));
+            restarted.rollback(app, id, mapper.valueToTree(Map.of("revisionId", revision,
+                    "rowVersion", restarted.getEndpoint(app, id).get("rowVersion"))));
             assertEquals("data.state", params(restarted.getEndpoint(app, id)).get(0).requestPath());
             assertEquals("X", call(restarted, Map.of("data", Map.of("state", "X"))));
             platform.close();
@@ -226,7 +228,8 @@ class NestedRequestPathTest {
                 assertEquals(revision, second.getEndpoint(app, id).get("publishedRevisionId"));
                 assertEquals("X", call(reopened, "meta/nested", Map.of("data", Map.of("state", "X"))));
                 assertEquals("X", call(second, "meta/nested", Map.of("data", Map.of("state", "X"))));
-                second.rollback(app, id, mapper.valueToTree(Map.of("revisionId", revision)));
+                second.rollback(app, id, mapper.valueToTree(Map.of("revisionId", revision,
+                        "rowVersion", second.getEndpoint(app, id).get("rowVersion"))));
                 Map<String, Object> rolled = reopened.getEndpoint(app, id);
                 assertEquals("data.state", params(rolled).get(0).requestPath());
                 assertEquals("imported", params(rolled).get(0).sourceKey());

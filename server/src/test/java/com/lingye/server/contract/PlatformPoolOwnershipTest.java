@@ -27,7 +27,7 @@ class PlatformPoolOwnershipTest {
             other.offline(app,ep);
             source.put("id",ds).put("options","ApplicationName=history-pool-v2");
             assertEquals(true,other.testConnection(source).get("ok"));
-            other.updateSource(ds,source);
+            other.updateSource(ds,source.put("rowVersion", ((Number)other.getSource(ds).get("rowVersion")).longValue()));
             assertEquals("passed",first.testEndpoint(app,ep,json.createObjectNode()).get("outcome"));
             assertOldPoolClosed(pg,"Detached test save must retire the actual owner's stale pool");
             assertEquals(true,first.publish(app,ep).get("ok"));

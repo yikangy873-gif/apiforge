@@ -36,7 +36,7 @@ class ProofConcurrencyTest {
                 try {
                     assertTrue(opened.await(5,TimeUnit.SECONDS));
                     p.testConnection(mapper.valueToTree(ProofIsolationTest.source("second")));
-                    p.updateSource(source,mapper.valueToTree(ProofIsolationTest.source("second")));
+                    p.updateSource(source,((tools.jackson.databind.node.ObjectNode)mapper.valueToTree(ProofIsolationTest.source("second"))).put("rowVersion", ((Number)p.getSource(source).get("rowVersion")).longValue()));
                 } finally {resume.countDown();}
                 assertEquals(true,pending.get(5,TimeUnit.SECONDS).get("draft"));
                 assertEquals("first",captured.get());

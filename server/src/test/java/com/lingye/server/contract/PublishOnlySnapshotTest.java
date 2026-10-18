@@ -90,7 +90,8 @@ class PublishOnlySnapshotTest {
             assertEquals("SELECT 4 AS n", draft.get("sql"));
             assertNotEquals(firstId, draft.get("revisionId"));
             RuleException replaced = assertThrows(RuleException.class,
-                    () -> platform.rollback(app, id, json.valueToTree(Map.of("revisionId", firstId))));
+                    () -> platform.rollback(app, id, json.valueToTree(Map.of("revisionId", firstId,
+                            "rowVersion", draft.get("rowVersion")))));
             assertEquals(404, replaced.status);
             List<Map<String, Object>> beforePublish = platform.listRevisions(app, id);
             assertEquals(1, beforePublish.size());
@@ -129,10 +130,12 @@ class PublishOnlySnapshotTest {
             afterPublish = (ObjectNode) json.readTree(Files.readString(dir.resolve("contract-catalog.json")));
             assertEquals(1, afterPublish.path("endpoints").get(0).path("revisionHistory").size());
             RuleException notHistory = assertThrows(RuleException.class,
-                    () -> platform.rollback(app, id, json.valueToTree(Map.of("revisionId", replacedDraft))));
+                    () -> platform.rollback(app, id, json.valueToTree(Map.of("revisionId", replacedDraft,
+                            "rowVersion", unpublished.get("rowVersion")))));
             assertEquals(404, notHistory.status);
 
-            Map<String, Object> rolled = platform.rollback(app, id, json.valueToTree(Map.of("revisionId", publishedId)));
+            Map<String, Object> rolled = platform.rollback(app, id, json.valueToTree(Map.of("revisionId", publishedId,
+                    "rowVersion", unpublished.get("rowVersion"))));
             assertEquals("SELECT 4 AS n", rolled.get("sql"));
             assertEquals("untested", rolled.get("testStatus"));
             assertEquals(publishedId, rolled.get("publishedRevisionId"));
@@ -172,7 +175,8 @@ class PublishOnlySnapshotTest {
         for (int i = 0; i < 49; i++) history.add(snapshot(UUID.randomUUID().toString(), "SELECT 1 AS n", 1000 + i, datasourceId));
         Files.writeString(catalog, json.writeValueAsString(root));
         try (var platform = filePlatform(dir)) {
-            Map<String, Object> rolled = platform.rollback(app, id, json.valueToTree(Map.of("revisionId", legacyId)));
+            Map<String, Object> rolled = platform.rollback(app, id, json.valueToTree(Map.of("revisionId", legacyId,
+                    "rowVersion", platform.getEndpoint(app, id).get("rowVersion"))));
             assertEquals("SELECT 7 AS n", rolled.get("sql"));
             assertEquals("untested", rolled.get("testStatus"));
             assertNotEquals(legacyId, rolled.get("revisionId"));
@@ -262,7 +266,8 @@ class PublishOnlySnapshotTest {
                 }
                 assertEquals("SELECT 4 AS n", first.getEndpoint(app, id).get("sql"));
                 RuleException missing = assertThrows(RuleException.class,
-                        () -> first.rollback(app, id, json.valueToTree(Map.of("revisionId", firstId))));
+                        () -> first.rollback(app, id, json.valueToTree(Map.of("revisionId", firstId,
+                                "rowVersion", first.getEndpoint(app, id).get("rowVersion")))));
                 assertEquals(404, missing.status);
                 assertRevisionCount(pg, endpointId, 0);
 
@@ -318,7 +323,8 @@ class PublishOnlySnapshotTest {
                 assertEquals(5, json.valueToTree(first.openInvoke("POST", "pg/n", json.createObjectNode())).path("rows").get(0).path("n").asInt());
                 assertNotEquals(publishedId, drifted.get("revisionId"));
                 RuleException draftRollback = assertThrows(RuleException.class,
-                        () -> first.rollback(app, id, json.valueToTree(Map.of("revisionId", drifted.get("revisionId")))));
+                        () -> first.rollback(app, id, json.valueToTree(Map.of("revisionId", drifted.get("revisionId"),
+                                "rowVersion", first.getEndpoint(app, id).get("rowVersion")))));
                 assertEquals(404, draftRollback.status);
 
                 Map<String, Object> flow = new LinkedHashMap<>();
@@ -356,6 +362,7 @@ class PublishOnlySnapshotTest {
                 }
                 source.put("schema", "tenant");
                 assertEquals(true, first.testConnection(json.valueToTree(source)).get("ok"));
+                source.put("rowVersion", first.getSource(sourceId).get("rowVersion"));
                 first.updateSource(sourceId, json.valueToTree(source));
                 assertEquals(false, first.publish(app, id).get("ok"));
                 assertRevisionCount(pg, endpointId, 1);
@@ -365,7 +372,8 @@ class PublishOnlySnapshotTest {
                 assertRevisionCount(pg, endpointId, 1);
                 assertThrows(RuleException.class, () -> second.openInvoke("POST", "pg/n", json.createObjectNode()));
                 assertTrue(second.listRevisions(app, id).stream().anyMatch(row -> publishedId.equals(row.get("revisionId"))));
-                Map<String, Object> restored = second.rollback(app, id, json.valueToTree(Map.of("revisionId", publishedId)));
+                Map<String, Object> restored = second.rollback(app, id, json.valueToTree(Map.of("revisionId", publishedId,
+                        "rowVersion", second.getEndpoint(app, id).get("rowVersion"))));
                 assertRevisionCount(pg, endpointId, 1);
                 assertEquals("untested", restored.get("testStatus"));
                 assertEquals("SELECT 5 AS n", restored.get("sql"));
@@ -431,6 +439,7 @@ class PublishOnlySnapshotTest {
                 try (var connection = pg.connection()) { connection.createStatement().execute("CREATE SCHEMA tenant"); }
                 source.put("schema", "tenant");
                 platform.testConnection(source);
+                source.put("rowVersion", ((Number) platform.getSource(ds).get("rowVersion")).longValue());
                 platform.updateSource(ds, source);
                 Map<String, Object> draft = platform.getEndpoint(app, id);
                 assertNotEquals(published, draft.get("revisionId"), "数据源变更后的新发布配置必须使用新的修订标识");

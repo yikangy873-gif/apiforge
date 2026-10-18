@@ -94,7 +94,7 @@ class CustomRouteConfigurationTest {
             RuleException tested = assertThrows(RuleException.class, () -> platform.testEndpoint(app, id, json.valueToTree(Map.of("successHttpStatus", 204))));
             assertEquals("successHttpStatus", tested.field);
             assertEquals(201, status(platform.getEndpoint(app, id)));
-            RuleException updated = assertThrows(RuleException.class, () -> platform.updateEndpoint(app, id, body(source, "keep", "/staff/query", 205)));
+            RuleException updated = assertThrows(RuleException.class, () -> platform.updateEndpoint(app, id, body(source, "keep", "/staff/query", 205).put("rowVersion", ((Number)platform.getEndpoint(app,id).get("rowVersion")).longValue())));
             assertEquals("successHttpStatus", updated.field);
             assertEquals(201, status(platform.getEndpoint(app, id)));
         }
@@ -195,7 +195,7 @@ class CustomRouteConfigurationTest {
             assertEquals("/api/open/legacy/item", json.valueToTree(drafted.get("publishedContract")).path("requestPath").asString());
             assertEquals(200, json.valueToTree(drafted.get("publishedContract")).path("successHttpStatus").asInt());
             assertEquals(1, json.valueToTree(loaded.openInvoke("POST", "legacy/item", json.createObjectNode())).path("rows").get(0).path("n").asInt());
-            Map<String, Object> restored = loaded.rollback(app, id, json.valueToTree(Map.of("revisionId", revision)));
+            Map<String, Object> restored = loaded.rollback(app, id, json.valueToTree(Map.of("revisionId", revision, "rowVersion", drafted.get("rowVersion"))));
             assertEquals("prefixed", restored.get("pathMode"));
             assertEquals(200, status(restored));
             assertEquals("/api/open/legacy/item", restored.get("requestPath"));

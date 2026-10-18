@@ -70,7 +70,7 @@ class CustomRouteReviewRegressionTest {
     @Test void routeCaptureWaitsForTheMetadataCommit(@TempDir Path dir) throws Exception {
         try (Fixture fixture = new Fixture(dir); var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             String endpoint = fixture.publish("/capture/old", true, false, 201);
-            fixture.platform.updateEndpoint(fixture.app, endpoint, fixture.config("/capture/new", true, false, 202));
+            fixture.platform.updateEndpoint(fixture.app, endpoint, fixture.config("/capture/new", true, false, 202).put("rowVersion", ((Number)fixture.platform.getEndpoint(fixture.app,endpoint).get("rowVersion")).longValue()));
             assertEquals("passed", fixture.platform.testEndpoint(fixture.app, endpoint, json.createObjectNode()).get("outcome"));
             var sqlStarted = new CountDownLatch(1);
             var callerStarted = new CountDownLatch(1);
@@ -103,7 +103,7 @@ class CustomRouteReviewRegressionTest {
             var call = executor.submit(() -> fixture.platform.openHttp("POST", "/api/open/review/inflight", "{}", null, Map.of(), "local", "inflight"));
             try {
                 assertTrue(sqlStarted.await(2, TimeUnit.SECONDS));
-                var rename = executor.submit(() -> fixture.platform.updateApp(fixture.app, json.valueToTree(Map.of("name", "renamed", "code", "renamed"))));
+                var rename = executor.submit(() -> fixture.platform.updateApp(fixture.app, json.valueToTree(Map.of("name", "renamed", "code", "renamed", "rowVersion", fixture.platform.getApp(fixture.app).get("rowVersion")))));
                 assertEquals("renamed", rename.get(2, TimeUnit.SECONDS).get("code"));
             } finally {
                 sqlContinue.countDown();

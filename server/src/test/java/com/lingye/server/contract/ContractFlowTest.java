@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -54,7 +55,9 @@ public class ContractFlowTest {
             String sourceId = untested.path("id").asString();
 
             send(port, "POST", "/api/datasources/test-connection", sourceBody("127.0.0.1", PASSWORD));
-            JsonNode connected = send(port, "PUT", "/api/datasources/" + sourceId, sourceBody("127.0.0.1", PASSWORD));
+            var sourceUpdate = new LinkedHashMap<String,Object>(sourceBody("127.0.0.1", PASSWORD));
+            sourceUpdate.put("rowVersion",untested.path("rowVersion").asLong());
+            JsonNode connected = send(port, "PUT", "/api/datasources/" + sourceId, sourceUpdate);
             assertEquals("connected", connected.path("status").asString());
             assertTrue(versions.compatible(16));
             assertFalse(versions.compatible(12));
@@ -122,7 +125,9 @@ public class ContractFlowTest {
             assertEquals(true, timed.path("draft").asBoolean());
 
             String unknownSql = "UPDATE t SET a = 1 WHERE id = :id";
-            send(port, "PUT", "/api/apps/" + appId + "/endpoints/" + endpointId, endpointBodyId("one", unknownSql, sourceId));
+            var unknownConfig = endpointBodyId("one", unknownSql, sourceId);
+            unknownConfig.put("rowVersion",send(port,"GET","/api/apps/"+appId+"/endpoints/"+endpointId,null).path("rowVersion").asLong());
+            send(port, "PUT", "/api/apps/" + appId + "/endpoints/" + endpointId, unknownConfig);
             session.mode = "unknown";
             session.executes = 0;
             JsonNode unknown = send(port, "POST", "/api/apps/" + appId + "/endpoints/" + endpointId + "/test", testBody(unknownSql, sourceId, Map.of("id", 1), 5, 1000, 1));
@@ -144,7 +149,9 @@ public class ContractFlowTest {
             session.sqls.clear();
             session.bound.clear();
             String withSql = SqlTextTest.sample();
-            JsonNode saved = send(port, "PUT", "/api/apps/" + appId + "/endpoints/" + endpointId, endpointBody("one", withSql, sourceId));
+            var withConfig = endpointBody("one", withSql, sourceId);
+            withConfig.put("rowVersion",unknownDetail.path("rowVersion").asLong());
+            JsonNode saved = send(port, "PUT", "/api/apps/" + appId + "/endpoints/" + endpointId, withConfig);
             assertEquals("untested", saved.path("testStatus").asString());
             assertTrue(saved.path("sql").asString().contains(":staffId::numeric"));
             assertFalse(saved.path("sql").asString().contains("999"));

@@ -25,7 +25,7 @@ class GroovyResponsePostgresTest {
    var expected=test.path("responsePreview").path("body");var orders=expected.path("data").path("orders");
    assertEquals(3,orders.size());assertEquals(2,orders.get(0).path("taches").size());assertEquals(1,orders.get(1).path("taches").size());assertEquals(0,orders.get(2).path("taches").size());assertEquals("371000000000010042196257",orders.get(0).path("addressInfo").path("addressId").asString());
    p.publish(app,id);assertEquals(expected,json.valueToTree(p.openInvoke("POST","groovy/orders",json.createObjectNode())));
-   var tooFew=body.deepCopy().put("maxReturnRows",2);p.updateEndpoint(app,id,tooFew);
+   var tooFew=body.deepCopy().put("maxReturnRows",2).put("rowVersion", ((Number)p.getEndpoint(app,id).get("rowVersion")).longValue());p.updateEndpoint(app,id,tooFew);
    assertEquals("failed",p.testEndpoint(app,id,json.createObjectNode()).get("outcome"));
    assertEquals(expected,json.valueToTree(p.openInvoke("POST","groovy/orders",json.createObjectNode())),"失败草稿不影响已发布快照");
   }

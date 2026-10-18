@@ -67,6 +67,9 @@ public final class CatalogMigrator {
         ObjectNode normalized = ((ObjectNode) root).deepCopy();
         normalized.put("schemaVersion", 2);
         if (!normalized.has("sqlAssets")) normalized.putArray("sqlAssets");
+        for (JsonNode app : normalized.path("apps")) normalizeRowVersion((ObjectNode)app, 1);
+        for (JsonNode source : normalized.path("sources")) normalizeRowVersion((ObjectNode)source, Math.max(1L, source.path("configVersion").asLong(1)));
+        for (JsonNode endpoint : normalized.path("endpoints")) normalizeRowVersion((ObjectNode)endpoint, 1);
         Map<String, JsonNode> sourceMap = new LinkedHashMap<>();
         for (JsonNode source : normalized.path("sources")) sourceMap.put(source.path("id").asString(), source);
         for (JsonNode item : normalized.path("endpoints")) {
@@ -110,6 +113,14 @@ public final class CatalogMigrator {
         return report;
     }
 
+    private void normalizeRowVersion(ObjectNode entity, long fallback) {
+        if (!entity.has("rowVersion") || entity.path("rowVersion").isNull()) entity.put("rowVersion", fallback);
+        JsonNode version = entity.path("rowVersion");
+        if (!version.isIntegralNumber() || version.bigIntegerValue().signum() <= 0
+                || version.bigIntegerValue().compareTo(java.math.BigInteger.valueOf(9007199254740991L)) > 0)
+            throw new IllegalStateException("目录 rowVersion 超出安全整数范围");
+    }
+
     /** Apply the same legacy defaults used by runtime loading and relational projection. */
     private void normalizeRevision(ObjectNode revision) {
         Map<String, String> defaults = Map.ofEntries(
@@ -140,7 +151,9 @@ public final class CatalogMigrator {
     }
 
     private ObjectNode canonical(ObjectNode root) {
-        ObjectNode copy=root.deepCopy();
+        // JDBC bigint projection and legacy JSON can represent the same integer with
+        // different Jackson node widths. Compare their JSON values, not node subclasses.
+        ObjectNode copy=(ObjectNode)mapper.readTree(mapper.writeValueAsString(root));
         for(String field:List.of("apps","sources","endpoints","sqlAssets")) {
             List<JsonNode> items=list(copy.path(field));
             items.sort(java.util.Comparator.comparing(n->n.path("id").asString()));

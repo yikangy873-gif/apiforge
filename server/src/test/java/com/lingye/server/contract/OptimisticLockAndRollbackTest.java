@@ -40,7 +40,9 @@ public class OptimisticLockAndRollbackTest {
             JsonNode source = send(port, "POST", "/api/datasources", sourceBody());
             String sourceId = source.path("id").asString();
             send(port, "POST", "/api/datasources/test-connection", sourceBody());
-            send(port, "PUT", "/api/datasources/" + sourceId, sourceBody());
+            var savedSource = new LinkedHashMap<String,Object>(sourceBody());
+            savedSource.put("rowVersion", source.path("rowVersion").asLong());
+            send(port, "PUT", "/api/datasources/" + sourceId, savedSource);
 
             JsonNode created = send(port, "POST", "/api/apps/" + appId + "/endpoints", endpoint("one", "/one", sourceId, "SELECT 1"));
             String epId = created.path("id").asString();
@@ -82,7 +84,9 @@ public class OptimisticLockAndRollbackTest {
             JsonNode source = send(port, "POST", "/api/datasources", sourceBody());
             String sourceId = source.path("id").asString();
             send(port, "POST", "/api/datasources/test-connection", sourceBody());
-            send(port, "PUT", "/api/datasources/" + sourceId, sourceBody());
+            var savedSource = new LinkedHashMap<String,Object>(sourceBody());
+            savedSource.put("rowVersion", source.path("rowVersion").asLong());
+            send(port, "PUT", "/api/datasources/" + sourceId, savedSource);
             JsonNode created = send(port, "POST", "/api/apps/" + appId + "/endpoints", endpoint("c", "/c", sourceId, "SELECT 1"));
             String epId = created.path("id").asString();
 
@@ -125,7 +129,9 @@ public class OptimisticLockAndRollbackTest {
             JsonNode source = send(port, "POST", "/api/datasources", sourceBody());
             String sourceId = source.path("id").asString();
             send(port, "POST", "/api/datasources/test-connection", sourceBody());
-            send(port, "PUT", "/api/datasources/" + sourceId, sourceBody());
+            var savedSource = new LinkedHashMap<String,Object>(sourceBody());
+            savedSource.put("rowVersion", source.path("rowVersion").asLong());
+            send(port, "PUT", "/api/datasources/" + sourceId, savedSource);
 
             JsonNode created = send(port, "POST", "/api/apps/" + appId + "/endpoints",
                     endpoint("e", "/e", sourceId, "SELECT 'v1' AS v"));
@@ -157,7 +163,7 @@ public class OptimisticLockAndRollbackTest {
             assertEquals(200, openBefore.statusCode());
 
             JsonNode rolled = send(port, "POST", "/api/apps/" + appId + "/endpoints/" + epId + "/rollback",
-                    Map.of("revisionId", rev1));
+                    Map.of("revisionId", rev1, "rowVersion", saved2.path("rowVersion").asLong()));
             assertTrue(rolled.path("ok").asBoolean());
             assertEquals(rev1, rolled.path("rolledBackFromRevisionId").asString());
             String draftRev = rolled.path("revisionId").asString();
@@ -197,7 +203,9 @@ public class OptimisticLockAndRollbackTest {
             JsonNode source = send(port, "POST", "/api/datasources", sourceBody());
             String sourceId = source.path("id").asString();
             send(port, "POST", "/api/datasources/test-connection", sourceBody());
-            send(port, "PUT", "/api/datasources/" + sourceId, sourceBody());
+            var savedSource = new LinkedHashMap<String,Object>(sourceBody());
+            savedSource.put("rowVersion", source.path("rowVersion").asLong());
+            send(port, "PUT", "/api/datasources/" + sourceId, savedSource);
             JsonNode created = send(port, "POST", "/api/apps/" + appId + "/endpoints",
                     endpoint("p", "/p", sourceId, "SELECT 1 AS n"));
             String epId = created.path("id").asString();

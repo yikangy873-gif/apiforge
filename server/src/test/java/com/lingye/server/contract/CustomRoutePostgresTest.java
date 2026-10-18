@@ -47,7 +47,7 @@ class CustomRoutePostgresTest {
                 customRevision = platform.getEndpoint(app, custom).get("publishedRevisionId");
                 prefixedNumber = platform.getEndpoint(app, prefixed).get("publishedRevisionNumber");
                 customNumber = platform.getEndpoint(app, custom).get("publishedRevisionNumber");
-                platform.updateApp(app, json.valueToTree(Map.of("name", "after", "code", "after")));
+                platform.updateApp(app, json.valueToTree(Map.of("name", "after", "code", "after", "rowVersion", platform.getApp(app).get("rowVersion"))));
             }
             try (Connection connection = pg.connection(); var statement = connection.createStatement()) {
                 try (ResultSet rows = statement.executeQuery("SELECT path_normalized, request_path FROM ly_active_route ORDER BY path_normalized")) {
@@ -262,18 +262,20 @@ class CustomRoutePostgresTest {
         Platform.InvocationResponse posted = platform.openHttp("POST", "/shared/both", "{}", null, Map.of(), "127.0.0.1", "post");
         assertEquals(1, json.valueToTree(got.body()).path("rows").get(0).path("kind").asInt());
         assertEquals(2, json.valueToTree(posted.body()).path("rows").get(0).path("kind").asInt());
-        RuleException renamed = assertThrows(RuleException.class, () -> platform.updateApp(alpha, json.valueToTree(Map.of("name", "alpha", "code", "taken"))));
+        Object versionBeforeConflict = platform.getApp(alpha).get("rowVersion");
+        RuleException renamed = assertThrows(RuleException.class, () -> platform.updateApp(alpha, json.valueToTree(Map.of("name", "alpha", "code", "taken", "rowVersion", platform.getApp(alpha).get("rowVersion")))));
         assertEquals(409, renamed.status);
         assertEquals("alpha", platform.getApp(alpha).get("code"));
+        assertEquals(versionBeforeConflict, platform.getApp(alpha).get("rowVersion"));
         assertEquals(1, json.valueToTree(platform.openInvoke("POST", "alpha/query", json.createObjectNode())).path("rows").get(0).path("n").asInt());
-        assertEquals("alpha2", platform.updateApp(alpha, json.valueToTree(Map.of("name", "alpha", "code", "alpha2"))).get("code"));
+        assertEquals("alpha2", platform.updateApp(alpha, json.valueToTree(Map.of("name", "alpha", "code", "alpha2", "rowVersion", platform.getApp(alpha).get("rowVersion")))).get("code"));
         assertEquals(1, json.valueToTree(platform.openHttp("POST", "/api/open/alpha2/query", "{}", null, Map.of(), "127.0.0.1", "moved").body()).path("rows").get(0).path("n").asInt());
         assertTrue(platform.openHttp("POST", "/api/open/alpha/query", "{}", null, Map.of(), "127.0.0.1", "old").status() >= 400);
         Platform.InvocationResponse customAfter = platform.openHttp("POST", "/keep/custom", "{}", null, Map.of(), "127.0.0.1", "custom");
         assertEquals(201, customAfter.status());
         assertEquals("/keep/custom", platform.getEndpoint(alpha, custom).get("requestPath"));
         assertEquals("/api/open/alpha2/query", platform.getEndpoint(alpha, prefixed).get("requestPath"));
-        platform.updateApp(alpha, json.valueToTree(Map.of("name", "alpha", "code", "alpha")));
+        platform.updateApp(alpha, json.valueToTree(Map.of("name", "alpha", "code", "alpha", "rowVersion", platform.getApp(alpha).get("rowVersion"))));
     }
 
     private int publishCode(Platform platform, String app, String id, CountDownLatch latch) throws Exception {

@@ -28,7 +28,7 @@ class StageAMigrationTest {
     String ep=(String)file.createEndpoint(app,body).get("id");
     assertEquals("passed",file.testEndpoint(app,ep,json.createObjectNode()).get("outcome"));
     assertEquals(true,file.publish(app,ep).get("ok"));
-    body.put("sql","SELECT 2 AS value");file.updateEndpoint(app,ep,body);
+    body.put("sql","SELECT 2 AS value");file.updateEndpoint(app,ep,body.put("rowVersion", ((Number)file.getEndpoint(app,ep).get("rowVersion")).longValue()));
     try(var c=pg.connection();var stmt=c.createStatement()){stmt.execute("CREATE TABLE migration_probe(id int PRIMARY KEY, value int)");stmt.execute("INSERT INTO migration_probe VALUES(1,0)");}
     record Case(String name,String method,String sql,String params,String payload){}
     var cases=List.of(
@@ -77,12 +77,12 @@ class StageAMigrationTest {
      assertEquals(json.valueToTree(before),json.valueToTree(meta.openInvoke("GET","demo/query",json.createObjectNode())),"failed publication retains prior route");
      try(var c=pg.connection();var stmt=c.createStatement()){stmt.execute("DROP TRIGGER reject_route ON ly_active_route");}
      source.put("host","127.0.0.2");
-     meta.updateSource(ds,source);
+     meta.updateSource(ds,source.put("rowVersion", ((Number)meta.getSource(ds).get("rowVersion")).longValue()));
      assertEquals(json.valueToTree(before),json.valueToTree(meta.openInvoke("GET","demo/query",json.createObjectNode())), "published source revision remains frozen");
      source.put("host","127.0.0.1").put("schema","tenant");
      try(var c=pg.connection();var stmt=c.createStatement()){stmt.execute("CREATE SCHEMA tenant");}
      assertEquals(true,meta.testConnection(source).get("ok"));
-     meta.updateSource(ds,source);
+     meta.updateSource(ds,source.put("rowVersion", ((Number)meta.getSource(ds).get("rowVersion")).longValue()));
      long version;try(var tx=repository.begin()){version=tx.read().path("sources").get(0).path("configVersion").asLong();}
      assertEquals("passed",meta.testEndpoint(app,ep,json.createObjectNode()).get("outcome"));
      assertEquals(true,meta.publish(app,ep).get("ok"));
@@ -104,7 +104,7 @@ class StageAMigrationTest {
     ObjectNode body=json.createObjectNode().put("name","query").put("path","/query").put("method","GET").put("datasourceId",ds).put("sql","SELECT 1 AS value").put("successCode","OLD");
     ep=(String)file.createEndpoint(app,body).get("id");
     file.testEndpoint(app,ep,json.createObjectNode());file.publish(app,ep);
-    body.put("successCode","EFFECTIVE");file.updateEndpoint(app,ep,body);
+    body.put("successCode","EFFECTIVE");file.updateEndpoint(app,ep,body.put("rowVersion", ((Number)file.getEndpoint(app,ep).get("rowVersion")).longValue()));
    }
    Path catalog=data.resolve("contract-catalog.json");
    ObjectNode legacy=(ObjectNode)json.readTree(Files.readString(catalog));legacy.remove("schemaVersion");Files.writeString(catalog,legacy.toString());
@@ -133,7 +133,7 @@ class StageAMigrationTest {
     ObjectNode body=json.createObjectNode().put("name","query").put("path","/query").put("method","GET").put("datasourceId",ds).put("sql","SELECT 1 AS value");
     String ep=(String)file.createEndpoint(app,body).get("id");
     assertEquals("passed",file.testEndpoint(app,ep,json.createObjectNode()).get("outcome"));assertEquals(true,file.publish(app,ep).get("ok"));
-    file.updateEndpoint(app,ep,body.deepCopy().put("sql","SELECT 2 AS value"));
+    file.updateEndpoint(app,ep,body.deepCopy().put("sql","SELECT 2 AS value").put("rowVersion", ((Number)file.getEndpoint(app,ep).get("rowVersion")).longValue()));
    }
    ObjectNode catalog=(ObjectNode)json.readTree(Files.readString(data.resolve("contract-catalog.json")));
    for(var ep:catalog.path("endpoints")) {

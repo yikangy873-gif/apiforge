@@ -68,7 +68,7 @@ class AgentContextPersistenceTest {
                 var restored=json.valueToTree(p.getEndpoint(app,id));assertEquals("仅更新需求摘要",restored.path("agentContext").path("requirements").path("businessLogic").asString());assertTrue(restored.path("testCurrent").asBoolean());
                 var src=json.valueToTree(Map.of("name","other","dbType","postgresql","host","127.0.0.1","port",pg.port,"database","postgres","schema","public","username","lingye","password","fixture-password"));p.testConnection(src);String other=(String)p.createSource(src).get("id");
                 var edit=(ObjectNode)restored.deepCopy();edit.put("datasourceId",other);edit.set("agentContext",context(other));p.updateEndpoint(app,id,edit);
-                var rolled=json.valueToTree(p.rollback(app,id,json.valueToTree(Map.of("revisionId",restored.path("publishedRevisionId").asString()))));assertTrue(rolled.path("agentContext").isNull());
+                var rolled=json.valueToTree(p.rollback(app,id,json.valueToTree(Map.of("revisionId",restored.path("publishedRevisionId").asString(),"rowVersion",p.getEndpoint(app,id).get("rowVersion")))));assertTrue(rolled.path("agentContext").isNull());
             }
         }
     }

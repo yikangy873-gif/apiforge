@@ -666,14 +666,18 @@ public final class Platform implements AutoCloseable {
 
     private synchronized Map<String, Object> updateAppLocal(String id, JsonNode body) {
         App app = requireApp(id);
+        requireCurrentRowVersion(body, app.rowVersion);
+        long updatedVersion = nextRowVersion(app.rowVersion);
         String name = requiredName(body, "应用名称");
         String code = requiredCode(body, id);
         String oldName = app.name;
         String oldCode = app.code;
         String oldUpdated = app.updatedAt;
+        long oldVersion = app.rowVersion;
         app.name = name;
         app.code = code;
         app.updatedAt = now();
+        app.rowVersion = updatedVersion;
         try {
             ensureRoutesUnique();
             save();
@@ -681,6 +685,7 @@ public final class Platform implements AutoCloseable {
             app.name = oldName;
             app.code = oldCode;
             app.updatedAt = oldUpdated;
+            app.rowVersion = oldVersion;
             throw e;
         }
         note("app.update", app.name, "updated");
@@ -747,10 +752,14 @@ public final class Platform implements AutoCloseable {
     }
 
     private synchronized Map<String, Object> updateSourceLocal(String id, JsonNode body) {
-        Source source = requireSource(id);
+        Source previous = requireSource(id);
+        Source source = sourceSnapshot(id);
+        requireCurrentRowVersion(body, source.rowVersion);
+        long updatedVersion = nextRowVersion(source.rowVersion);
         Draft draft = draft(body, source);
         boolean materialChanged = changed(source, draft);
         if (materialChanged) source.configVersion++;
+        source.rowVersion = updatedVersion;
         source.name = draft.name;
         source.dbType = draft.dbType;
         source.host = draft.host;
@@ -779,20 +788,30 @@ public final class Platform implements AutoCloseable {
                 source.forceStale = false;
             }
         }
-        if (materialChanged) detachPublishedDrafts(id);
+        List<Endpoint> previousEndpoints = new ArrayList<>(endpoints);
+        sources.set(sources.indexOf(previous), source);
+        try {
+            if (materialChanged) detachPublishedDrafts(id);
+            save();
+        } catch (RuntimeException error) {
+            sources.set(sources.indexOf(source), previous);
+            endpoints.clear(); endpoints.addAll(previousEndpoints);
+            throw error;
+        }
         note("datasource.update", source.name, source.status);
-        save();
         return sourceView(source);
     }
 
     /** A changed source must not give an already archived logical revision a different frozen configuration. */
     private void detachPublishedDrafts(String sourceId) {
-        for (Endpoint endpoint : endpoints) {
-            if (!Objects.equals(sourceId, endpoint.datasourceId)
-                    || findRevisionSnapshot(endpoint, endpoint.revisionId) == null) continue;
+        for (int index = 0; index < endpoints.size(); index++) {
+            Endpoint previous = endpoints.get(index);
+            if (!Objects.equals(sourceId, previous.datasourceId)
+                    || findRevisionSnapshot(previous, previous.revisionId) == null) continue;
+            Endpoint endpoint = endpointNode(mapper.valueToTree(endpointRecord(previous)));
+            endpoint.rowVersion = nextRowVersion(previous.rowVersion);
             endpoint.revisionId = id();
             endpoint.revisionNumber = null;
-            endpoint.rowVersion++;
             endpoint.updatedAt = now();
             endpoint.testStatus = "untested";
             endpoint.testedStamp = null;
@@ -802,6 +821,7 @@ public final class Platform implements AutoCloseable {
             endpoint.testedSourceVersion = null;
             endpoint.outputFields = List.of();
             endpoint.lastTest = null;
+            endpoints.set(index, endpoint);
         }
     }
 
@@ -811,6 +831,9 @@ public final class Platform implements AutoCloseable {
      */
     private Map<String, Object> invalidateLocal(String id) {
         Source source = requireSource(id);
+        long previousVersion = source.rowVersion;
+        source.rowVersion = nextRowVersion(source.rowVersion);
+        try { save(); } catch (RuntimeException error) { source.rowVersion = previousVersion; throw error; }
         note("datasource.invalidate", source.name, "ignored-active-preserved");
         Map<String, Object> view = sourceView(source);
         view.put("invalidateApplied", false);
@@ -820,15 +843,25 @@ public final class Platform implements AutoCloseable {
 
     /** 显式作废生效连接证明（保存新配置或运维操作）。 */
     private synchronized Map<String, Object> invalidateActiveLocal(String id) {
-        Source source = requireSource(id);
+        Source previous = requireSource(id);
+        Source source = sourceSnapshot(id);
+        source.rowVersion = nextRowVersion(source.rowVersion);
         source.configVersion++;
         source.forceStale = true;
         source.status = "stale";
         source.invalidatedAt = Instant.now();
         source.updatedAt = now();
-        detachPublishedDrafts(id);
+        List<Endpoint> previousEndpoints = new ArrayList<>(endpoints);
+        sources.set(sources.indexOf(previous), source);
+        try {
+            detachPublishedDrafts(id);
+            save();
+        } catch (RuntimeException error) {
+            sources.set(sources.indexOf(source), previous);
+            endpoints.clear(); endpoints.addAll(previousEndpoints);
+            throw error;
+        }
         note("datasource.invalidateActive", source.name, "stale");
-        save();
         return sourceView(source);
     }
 
@@ -883,12 +916,8 @@ public final class Platform implements AutoCloseable {
 
     private synchronized Map<String, Object> updateEndpointLocal(String appId, String id, JsonNode body) {
         Endpoint current = requireEndpoint(appId, id);
-        Long expectedVersion = readOptionalRowVersion(body);
-        if (expectedVersion != null && expectedVersion.longValue() != current.rowVersion) {
-            throw RuleException.versionConflict(
-                    "配置已被他人更新，请刷新后重试（期望 rowVersion=" + expectedVersion + "，服务端=" + current.rowVersion + "）",
-                    current.rowVersion);
-        }
+        requireCurrentRowVersion(body, current.rowVersion);
+        long updatedVersion = nextRowVersion(current.rowVersion);
         Endpoint next = endpointFrom(appId, id, body, current);
         boolean changed = !Objects.equals(configStamp(current), configStamp(next));
         next.createdAt = current.createdAt;
@@ -919,10 +948,11 @@ public final class Platform implements AutoCloseable {
             next.outputFields = current.outputFields;
             next.lastTest = current.lastTest;
         }
-        next.rowVersion = current.rowVersion + 1;
-        endpoints.set(endpoints.indexOf(current), next);
+        next.rowVersion = updatedVersion;
+        int currentIndex = endpoints.indexOf(current);
+        endpoints.set(currentIndex, next);
+        try { save(); } catch (RuntimeException error) { endpoints.set(currentIndex, current); throw error; }
         note("endpoint.update", next.name, next.testStatus);
-        save();
         Map<String, Object> view = endpointView(next);
         boolean draftDiffers = next.published && next.publishedStamp != null && !publishedConfigMatches(next);
         view.put("willUnpublish", false); // 兼容旧前端字段：保存草稿不再下线
@@ -1131,6 +1161,8 @@ public final class Platform implements AutoCloseable {
      */
     private synchronized Map<String, Object> rollbackLocal(String appId, String id, JsonNode body) {
         Endpoint endpoint = requireEndpoint(appId, id);
+        requireCurrentRowVersion(body, endpoint.rowVersion);
+        long updatedVersion = nextRowVersion(endpoint.rowVersion);
         String targetRev = body == null ? "" : body.path("revisionId").asString("").trim();
         if (targetRev.isEmpty() && body != null && body.has("releaseId")) {
             targetRev = body.path("releaseId").asString("").trim();
@@ -1142,15 +1174,19 @@ public final class Platform implements AutoCloseable {
         if (snap == null) {
             throw RuleException.notFound("找不到修订 " + targetRev);
         }
+        Endpoint previous = endpoint;
+        endpoint = endpointNode(mapper.valueToTree(endpointRecord(previous)));
         // 被覆盖的未发布草稿不归档。只有已保留的历史或已发布快照能成为回退来源。
         Long fromNumber = snap.revisionNumber;
         applySnapshotAsNewDraft(endpoint, snap);
         endpoint.revisionNumber = null;
         endpoint.testedRevisionNumber = null;
-        endpoint.rowVersion = endpoint.rowVersion + 1;
+        endpoint.rowVersion = updatedVersion;
         endpoint.updatedAt = now();
+        int currentIndex = endpoints.indexOf(previous);
+        endpoints.set(currentIndex, endpoint);
+        try { save(); } catch (RuntimeException error) { endpoints.set(currentIndex, previous); throw error; }
         note("endpoint.rollback", endpoint.name, "from:" + targetRev + "->draft:" + endpoint.revisionId);
-        save();
         Map<String, Object> view = endpointView(endpoint);
         view.put("ok", true);
         view.put("rolledBackFromRevisionId", targetRev);
@@ -1568,7 +1604,9 @@ public final class Platform implements AutoCloseable {
     }
 
     private static App callApp(App app) {
-        return new App(app.id, app.name, app.code, app.createdAt, app.updatedAt);
+        App copy = new App(app.id, app.name, app.code, app.createdAt, app.updatedAt);
+        copy.rowVersion = app.rowVersion;
+        return copy;
     }
 
     private JsonNode parseCallBody(String raw) {
@@ -1856,13 +1894,33 @@ public final class Platform implements AutoCloseable {
         return row;
     }
 
-    /** 读 PUT 体中的 rowVersion；缺省返回 null（兼容旧前端，不强制）。 */
-    private static Long readOptionalRowVersion(JsonNode body) {
-        if (body == null) return null;
-        JsonNode node = body.has("rowVersion") ? body.path("rowVersion") : body.path("row_version");
-        if (node == null || node.isMissingNode() || node.isNull()) return null;
-        if (!node.isNumber()) throw RuleException.bad("rowVersion 必须是整数", "rowVersion");
+    /** All configuration writers must use the editing version they originally loaded. */
+    private static void requireCurrentRowVersion(JsonNode body, long currentVersion) {
+        JsonNode primary = body == null ? null : body.get("rowVersion");
+        JsonNode alias = body == null ? null : body.get("row_version");
+        long expected = validRowVersion(primary == null ? alias : primary);
+        if (primary != null && alias != null && validRowVersion(alias) != expected)
+            throw RuleException.bad("rowVersion 与 row_version 不一致", "rowVersion");
+        if (expected != currentVersion)
+            throw RuleException.versionConflict("配置已被他人更新，请刷新后重试（rowVersion=" + currentVersion + "）", currentVersion);
+    }
+
+    private static long validRowVersion(JsonNode node) {
+        if (node == null || !node.isIntegralNumber() || node.bigIntegerValue().signum() <= 0
+                || node.bigIntegerValue().compareTo(java.math.BigInteger.valueOf(MAX_SAFE_REVISION)) > 0)
+            throw RuleException.bad("rowVersion 必须是 1 到 9007199254740991 的整数", "rowVersion");
         return node.asLong();
+    }
+
+    private static long nextRowVersion(long current) {
+        if (current >= MAX_SAFE_REVISION) throw RuleException.bad("rowVersion 已达到最大值", "rowVersion");
+        return current + 1;
+    }
+
+    /** JSON catalogs written before editing versions existed inherit their previous stable version. */
+    private static long storedRowVersion(JsonNode node, long fallback) {
+        JsonNode value = node.get("rowVersion");
+        return value == null || value.isNull() ? Math.max(1L, fallback) : validRowVersion(value);
     }
 
     private static final long MAX_SAFE_REVISION = 9007199254740991L;
@@ -2548,12 +2606,14 @@ public final class Platform implements AutoCloseable {
 
     private Map<String, Object> appView(App app) {
         Map<String, Object> view = new LinkedHashMap<>();
+        view.put("rowVersion", app.rowVersion);
         view.put("id", app.id); view.put("name", app.name); view.put("code", app.code); view.put("endpointCount", endpoints.stream().filter(endpoint -> endpoint.appId.equals(app.id)).count()); view.put("createdAt", app.createdAt); view.put("updatedAt", app.updatedAt);
         return view;
     }
 
     private Map<String, Object> sourceView(Source source) {
         Map<String, Object> view = new LinkedHashMap<>();
+        view.put("rowVersion", source.rowVersion);
         view.put("id", source.id); view.put("name", source.name); view.put("dbType", source.dbType);
         view.put("host", source.host); view.put("port", source.port); view.put("database", source.database);
         view.put("schema", source.schema); view.put("username", source.username); view.put("options", source.options);
@@ -2707,6 +2767,7 @@ public final class Platform implements AutoCloseable {
                 current.username,current.options,current.status,current.connectedAt,current.createdAt,current.updatedAt);
         copy.passwordCipher = current.passwordCipher;
         copy.configVersion = current.configVersion;
+        copy.rowVersion = current.rowVersion;
         copy.forceStale = current.forceStale;
         copy.invalidatedAt = current.invalidatedAt;
         return copy;
@@ -2746,7 +2807,11 @@ public final class Platform implements AutoCloseable {
     private void loadRoot(ObjectNode root) {
         catalogExtras = root.deepCopy();
         apps.clear(); sources.clear(); endpoints.clear();
-        for (JsonNode node : root.path("apps")) apps.add(new App(node.path("id").asString(), node.path("name").asString(), node.path("code").asString(), node.path("createdAt").asString(), node.path("updatedAt").asString()));
+        for (JsonNode node : root.path("apps")) {
+            App app = new App(node.path("id").asString(), node.path("name").asString(), node.path("code").asString(), node.path("createdAt").asString(), node.path("updatedAt").asString());
+            app.rowVersion = storedRowVersion(node, 1);
+            apps.add(app);
+        }
         for (JsonNode node : root.path("sources")) {
             Source source = sourceNode(node);
             sources.add(source);
@@ -2781,6 +2846,7 @@ public final class Platform implements AutoCloseable {
             source.passwordCipher = node.path("passwordCipher").asString();
             source.forceStale = node.path("forceStale").asBoolean(false);
             source.configVersion = node.path("configVersion").asLong(1);
+            source.rowVersion = storedRowVersion(node, source.configVersion);
             source.invalidatedAt = node.path("invalidatedAt").isNull() || node.path("invalidatedAt").asString().isBlank() ? null : Instant.parse(node.path("invalidatedAt").asString());
         return source;
     }
@@ -2831,8 +2897,7 @@ public final class Platform implements AutoCloseable {
             // 旧目录无 snapshot：用当前字段重建，保证演示已发布接口仍可调
             endpoint.publishedSnapshot = snapshotOf(endpoint, endpoint.publishedStamp);
         }
-        endpoint.rowVersion = node.path("rowVersion").isNumber() ? node.path("rowVersion").asLong(1L) : 1L;
-        if (endpoint.rowVersion < 1) endpoint.rowVersion = 1;
+        endpoint.rowVersion = storedRowVersion(node, 1);
         endpoint.revisionHistory = new ArrayList<>();
         if (node.path("revisionHistory").isArray()) {
             for (JsonNode item : node.path("revisionHistory")) {
@@ -2860,7 +2925,7 @@ public final class Platform implements AutoCloseable {
             ObjectNode root = catalogExtras == null ? mapper.createObjectNode() : catalogExtras.deepCopy();
             root.put("schemaVersion", 2);
             ArrayNode appNodes = root.putArray("apps");
-            for (App app : apps) appNodes.addObject().put("id", app.id).put("name", app.name).put("code", app.code).put("createdAt", app.createdAt).put("updatedAt", app.updatedAt);
+            for (App app : apps) appNodes.addObject().put("id", app.id).put("name", app.name).put("code", app.code).put("createdAt", app.createdAt).put("updatedAt", app.updatedAt).put("rowVersion", app.rowVersion);
             ArrayNode sourceNodes = root.putArray("sources");
             for (Source source : sources) {
                 ObjectNode node = sourceNodes.addObject();
@@ -2868,6 +2933,7 @@ public final class Platform implements AutoCloseable {
                 if (source.connectedAt == null) node.putNull("connectedAt"); else node.put("connectedAt", source.connectedAt);
                 if (source.invalidatedAt == null) node.putNull("invalidatedAt"); else node.put("invalidatedAt", source.invalidatedAt.toString());
                 node.put("configVersion", source.configVersion);
+                node.put("rowVersion", source.rowVersion);
                 node.put("createdAt", source.createdAt).put("updatedAt", source.updatedAt);
             }
             ArrayNode endpointNodes = root.putArray("endpoints");
@@ -3142,13 +3208,13 @@ public final class Platform implements AutoCloseable {
     }
 
     public static final class App {
-        public final String id; public String name; public String code; public final String createdAt; public String updatedAt;
+        public final String id; public String name; public String code; public long rowVersion = 1L; public final String createdAt; public String updatedAt;
         App(String id, String name, String code, String createdAt) { this(id, name, code, createdAt, createdAt); }
         App(String id, String name, String code, String createdAt, String updatedAt) { this.id = id; this.name = name; this.code = code; this.createdAt = createdAt; this.updatedAt = updatedAt; }
     }
 
     public static final class Source {
-        public final String id; public String name; public String dbType; public String host; public int port; public String database; public String schema; public String username; public String options; public long configVersion = 1; public String passwordCipher = ""; public String status = "untested"; public boolean forceStale; public Instant invalidatedAt; public String connectedAt; public final String createdAt; public String updatedAt;
+        public final String id; public String name; public String dbType; public String host; public int port; public String database; public String schema; public String username; public String options; public long configVersion = 1; public long rowVersion = 1L; public String passwordCipher = ""; public String status = "untested"; public boolean forceStale; public Instant invalidatedAt; public String connectedAt; public final String createdAt; public String updatedAt;
         Source(String id, Draft draft, String now) { this(id, draft.name, draft.dbType, draft.host, draft.port, draft.database, draft.schema, draft.username, draft.options, "untested", null, now, now); }
         Source(String id, String name, String dbType, String host, int port, String database, String schema, String username, String options, String status, String connectedAt, String createdAt, String updatedAt) { this.id = id; this.name = name; this.dbType = dbType; this.host = host; this.port = port; this.database = database; this.schema = schema; this.username = username; this.options = options; this.status = status; this.connectedAt = connectedAt; this.createdAt = createdAt; this.updatedAt = updatedAt; }
     }

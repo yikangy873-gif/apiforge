@@ -39,7 +39,7 @@ class TableSelectionPersistenceTest {
             assertEquals(created.get("revisionId"), updated.get("revisionId"));
             assertEquals(created.get("revisionNumber"), updated.get("revisionNumber"));
             assertEquals("co_order", json.valueToTree(updated).path("selectedTables").get(0).path("name").asString());
-            var oldClient = fixture.endpoint("query", "/query", ds, "SELECT 1 AS n");
+            var oldClient = fixture.endpoint("query", "/query", ds, "SELECT 1 AS n").put("rowVersion", ((Number)updated.get("rowVersion")).longValue());
             assertEquals(1, json.valueToTree(platform.updateEndpoint(app, endpoint, oldClient)).path("selectedTables").size());
         }
         try (var reopened = fixture.filePlatform(dir)) {
@@ -62,6 +62,7 @@ class TableSelectionPersistenceTest {
             assertEquals(1, json.valueToTree(platform.getEndpoint(app, id)).path("selectedTables").size());
             var change = fixture.endpoint("query", "/query", null, "SELECT 1 AS n");
             change.putNull("datasourceId");
+            change.put("rowVersion", ((Number)created.get("rowVersion")).longValue());
             assertEquals(0, json.valueToTree(platform.updateEndpoint(app, id, change)).path("selectedTables").size());
         }
     }

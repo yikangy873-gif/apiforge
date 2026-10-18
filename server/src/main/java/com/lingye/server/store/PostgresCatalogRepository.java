@@ -249,12 +249,13 @@ public final class PostgresCatalogRepository implements CatalogRepository {
         private static ObjectNode invocationApp(JsonNode row) {
             return JSON.createObjectNode().put("id", row.path("id").asString()).put("name", row.path("name").asString())
                     .put("code", row.path("code").asString()).put("createdAt", row.path("created_at").asString())
-                    .put("updatedAt", row.path("updated_at").asString());
+                    .put("updatedAt", row.path("updated_at").asString()).put("rowVersion", row.path("row_version").asLong(1));
         }
         private JsonNode invocationSource(UUID id) throws Exception {
             JsonNode row = one("SELECT to_jsonb(d)::text FROM ly_datasource d WHERE id=?", id);
             if (row == null) return null;
             ObjectNode source = ((ObjectNode) row.path("runtime_json")).deepCopy();
+            source.set("rowVersion", row.get("row_version"));
             JsonNode revision = one("SELECT to_jsonb(r)::text FROM ly_datasource_active a JOIN ly_datasource_revision r ON r.id=a.revision_id WHERE a.datasource_id=?", id);
             if (revision == null) throw new IllegalStateException("数据源生效修订缺失");
             for (var field : Map.of("host","host","port","port","database","database_name","schema","schema_name","username","username","options","options","configVersion","revision_no").entrySet())
@@ -264,8 +265,8 @@ public final class PostgresCatalogRepository implements CatalogRepository {
         }
         private void readEntities(ObjectNode root,String field,String table) throws Exception {
             var items=root.putArray(field);
-            try(var s=c.createStatement();var r=s.executeQuery("SELECT runtime_json::text FROM "+table+" ORDER BY created_at,id")) {
-                while(r.next()) {String json=r.getString(1); if(json==null) throw new IllegalStateException("元库含旧迁移记录，请使用安全迁移重建到空目标库"); items.add(JSON.readTree(json));}
+            try(var s=c.createStatement();var r=s.executeQuery("SELECT runtime_json::text,row_version FROM "+table+" ORDER BY created_at,id")) {
+                while(r.next()) {String json=r.getString(1); if(json==null) throw new IllegalStateException("元库含旧迁移记录，请使用安全迁移重建到空目标库"); ObjectNode entity=(ObjectNode)JSON.readTree(json); entity.put("rowVersion",r.getLong(2)); items.add(entity);}
             }
         }
         private static final Map<String,String> CONFIG_COLUMNS = Map.ofEntries(
@@ -348,7 +349,7 @@ public final class PostgresCatalogRepository implements CatalogRepository {
                 Set<UUID> epIds=new HashSet<>(); for(JsonNode ep:root.path("endpoints"))epIds.add(uuid(ep,"id"));
                 for(UUID id:ids("ly_endpoint")) if(!epIds.contains(id)) deleteEndpoint(id);
                 for(JsonNode app:root.path("apps"))
-                    exec("INSERT INTO ly_app(id,name,code,runtime_json) VALUES (?,?,?,?::jsonb) ON CONFLICT(id) DO UPDATE SET name=excluded.name,code=excluded.code,runtime_json=excluded.runtime_json,updated_at=now()",uuid(app,"id"),str(app,"name",""),str(app,"code",""),app.toString());
+                    exec("INSERT INTO ly_app(id,name,code,row_version,runtime_json) VALUES (?,?,?,?,?::jsonb) ON CONFLICT(id) DO UPDATE SET name=excluded.name,code=excluded.code,row_version=excluded.row_version,runtime_json=excluded.runtime_json,updated_at=now()",uuid(app,"id"),str(app,"name",""),str(app,"code",""),app.path("rowVersion").asLong(1),app.toString());
                 Map<String,JsonNode> sources=new HashMap<>();
                 for(JsonNode source:root.path("sources")){sources.put(str(source,"id",""),source);saveSource(source);}
                 Set<String> assetIds=new HashSet<>();
@@ -392,7 +393,7 @@ public final class PostgresCatalogRepository implements CatalogRepository {
         private void saveSource(JsonNode src)throws SQLException {
             UUID id=uuid(src,"id"),rev=persistedSourceRevision(src),cred=key(rev+":credential");
             exec("INSERT INTO ly_credential(id,kind,name,secret_ref) VALUES (?,'db_password',?,?) ON CONFLICT(id) DO NOTHING",cred,"ds-"+rev,"meta-revision:"+rev);
-            exec("INSERT INTO ly_datasource(id,name,db_type,row_version,runtime_json) VALUES (?,?,?,?,?::jsonb) ON CONFLICT(id) DO UPDATE SET name=excluded.name,db_type=excluded.db_type,row_version=excluded.row_version,runtime_json=excluded.runtime_json,updated_at=now()",id,str(src,"name",""),str(src,"dbType","postgresql"),src.path("configVersion").asLong(1),src.toString());
+            exec("INSERT INTO ly_datasource(id,name,db_type,row_version,runtime_json) VALUES (?,?,?,?,?::jsonb) ON CONFLICT(id) DO UPDATE SET name=excluded.name,db_type=excluded.db_type,row_version=excluded.row_version,runtime_json=excluded.runtime_json,updated_at=now()",id,str(src,"name",""),str(src,"dbType","postgresql"),src.path("rowVersion").asLong(1),src.toString());
             exec("INSERT INTO ly_datasource_revision(id,datasource_id,revision_no,host,port,database_name,schema_name,username,options,credential_id,status,runtime_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(id) DO NOTHING",rev,id,src.path("configVersion").asLong(1),str(src,"host",""),src.path("port").asInt(5432),str(src,"database",""),str(src,"schema","public"),str(src,"username",""),str(src,"options",""),cred,str(src,"status","untested"),src.toString());
             exec("INSERT INTO ly_datasource_active(datasource_id,revision_id) VALUES (?,?) ON CONFLICT(datasource_id) DO UPDATE SET revision_id=excluded.revision_id,updated_at=now()",id,rev);
         }

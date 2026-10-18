@@ -56,7 +56,7 @@ class MetadataSourceIsolationTest {
              Platform writer = platform(pg, "")) {
             String id = (String) writer.createSource(source("first-password")).get("id");
             var first = reader.metadataSource(id);
-            writer.updateSource(id, source("second-password").put("host", "192.0.2.45")
+            writer.updateSource(id, source("second-password").put("rowVersion", ((Number)writer.getSource(id).get("rowVersion")).longValue()).put("host", "192.0.2.45")
                     .put("port", 6543).put("database", "current_database").put("schema", "current_schema")
                     .put("username", "current_reader").put("options", "sslmode=require"));
             var changed = reader.metadataSource(id);

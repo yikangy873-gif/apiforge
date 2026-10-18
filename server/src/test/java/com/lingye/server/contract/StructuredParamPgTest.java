@@ -87,11 +87,11 @@ class StructuredParamPgTest {
             assertTrue(legacy.path("result").path("rows").get(0).path("document").isString());
             assertTrue(legacy.path("result").path("rows").get(0).path("ids").isString());
             config.put("sql",sql);config.put("params",List.of(doc,ids));config.put("responseEncoding","structured");
-            platform.updateEndpoint(app,id,mapper.valueToTree(config));
+            platform.updateEndpoint(app,id,((tools.jackson.databind.node.ObjectNode)mapper.valueToTree(config)).put("rowVersion", ((Number)platform.getEndpoint(app,id).get("rowVersion")).longValue()));
             assertEquals("passed",platform.testEndpoint(app,id,mapper.valueToTree(Map.of("payload",payload))).get("outcome"));
             assertEquals(true,platform.publish(app,id).get("ok"));
             config.put("responseEncoding","legacy");
-            platform.updateEndpoint(app,id,mapper.valueToTree(config));
+            platform.updateEndpoint(app,id,((tools.jackson.databind.node.ObjectNode)mapper.valueToTree(config)).put("rowVersion", ((Number)platform.getEndpoint(app,id).get("rowVersion")).longValue()));
             assertEquals(false,platform.publish(app,id).get("ok"));
             Platform restarted=Platform.open(dir.resolve("app"));
             JsonNode online=mapper.valueToTree(restarted.openInvoke("POST","typed/typed",mapper.valueToTree(payload)));
@@ -103,7 +103,7 @@ class StructuredParamPgTest {
             assertTrue(mismatch.path("diagnostics").get(0).path("message").asString().contains("ids"));
             assertEquals("failed",run(filter.replace("bigint[]","text[]"),List.of(ids),Map.of("ids",List.of(1)),"structured").path("outcome").asString());
             config.put("method","GET");
-            assertThrows(RuleException.class,()->platform.updateEndpoint(app,id,mapper.valueToTree(config)));
+            assertThrows(RuleException.class,()->platform.updateEndpoint(app,id,((tools.jackson.databind.node.ObjectNode)mapper.valueToTree(config)).put("rowVersion", ((Number)platform.getEndpoint(app,id).get("rowVersion")).longValue())));
             try(var connection=pg.connection();var statement=connection.createStatement();var rows=statement.executeQuery("SELECT count(*) FROM items")) {rows.next();assertEquals(3,rows.getInt(1));}
         }
     }

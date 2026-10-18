@@ -94,7 +94,7 @@ class TableSelectionPostgresTest {
                 edit.put("datasourceId", otherSource);
                 edit.set("selectedTables", tables("other_source_only"));
                 assertEquals(1, json.valueToTree(platform.updateEndpoint(app, id, edit)).path("selectedTables").size());
-                JsonNode rolled = json.valueToTree(platform.rollback(app, id, json.valueToTree(Map.of("revisionId", publishedRevision))));
+                JsonNode rolled = json.valueToTree(platform.rollback(app, id, json.valueToTree(Map.of("revisionId", publishedRevision, "rowVersion", platform.getEndpoint(app,id).get("rowVersion")))));
                 assertEquals(originalSource, rolled.path("datasourceId").asString());
                 assertTrue(rolled.path("selectedTables").isEmpty(), "table selections from the previous data source cannot survive rollback");
                 assertEquals(published, rolled.path("publishedContract"));

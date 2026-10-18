@@ -37,7 +37,9 @@ public class ContractOptimizeTest {
             JsonNode source = send(port, "POST", "/api/datasources", sourceBody());
             String sourceId = source.path("id").asString();
             send(port, "POST", "/api/datasources/test-connection", sourceBody());
-            send(port, "PUT", "/api/datasources/" + sourceId, sourceBody());
+            var sourceUpdate = new LinkedHashMap<String,Object>(sourceBody());
+            sourceUpdate.put("rowVersion",source.path("rowVersion").asLong());
+            send(port, "PUT", "/api/datasources/" + sourceId, sourceUpdate);
 
             Map<String, Object> arrayEp = endpoint("list", "/list", sourceId, "array", "{\"code\":\"x\",\"message\":\"y\",\"data\":{{data}}}");
             JsonNode created = send(port, "POST", "/api/apps/" + appId + "/endpoints", arrayEp);
@@ -192,6 +194,7 @@ public class ContractOptimizeTest {
             // S04：改草稿不取消发布；线上仍 published
             Map<String, Object> changed = new LinkedHashMap<>(arrayEp);
             changed.put("sql", "SELECT n FROM t WHERE 1=1");
+            changed.put("rowVersion",created.path("rowVersion").asLong());
             JsonNode updated = send(port, "PUT", "/api/apps/" + appId + "/endpoints/" + listId, changed);
             assertFalse(updated.path("willUnpublish").asBoolean());
             assertTrue(updated.path("published").asBoolean());
@@ -215,7 +218,9 @@ public class ContractOptimizeTest {
             JsonNode source = send(port, "POST", "/api/datasources", sourceBody());
             String sourceId = source.path("id").asString();
             send(port, "POST", "/api/datasources/test-connection", sourceBody());
-            send(port, "PUT", "/api/datasources/" + sourceId, sourceBody());
+            var sourceUpdate = new LinkedHashMap<String,Object>(sourceBody());
+            sourceUpdate.put("rowVersion",source.path("rowVersion").asLong());
+            send(port, "PUT", "/api/datasources/" + sourceId, sourceUpdate);
 
             Map<String, Object> ep = endpoint("by-q", "/by-q", sourceId, "object",
                     "{\"code\":\"x\",\"message\":\"y\",\"data\":{{data}}}");

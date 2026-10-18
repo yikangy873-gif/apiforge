@@ -142,7 +142,8 @@ class RevisionNumberTest {
             assertEquals(2L, number(receipt, "publishedRevisionNumber"));
             assertEquals(2L, number(((Map<?, ?>) receipt.get("publishedContract")).get("revisionNumber")));
 
-            Map<String, Object> rolled = p.rollback(app, id, json.valueToTree(Map.of("revisionId", firstId)));
+            Map<String, Object> rolled = p.rollback(app, id, json.valueToTree(Map.of("revisionId", firstId,
+                    "rowVersion", p.getEndpoint(app, id).get("rowVersion"))));
             assertNull(rolled.get("revisionNumber"));
             assertEquals("untested", rolled.get("testStatus"));
             assertNull(rolled.get("testedRevisionId"));
@@ -486,7 +487,9 @@ class RevisionNumberTest {
                     assertEquals(2L, receipt.path("publishedRevisionNumber").asLong());
                     assertEquals(2L, receipt.path("publishedContract").path("revisionNumber").asLong());
                     assertEquals(call("GET", path, null, 200).path("publishedContract"), receipt.path("publishedContract"));
-                    JsonNode rolled = call("POST", path + "/rollback", Map.of("revisionId", created.path("revisionId").asString()), 200);
+                    JsonNode rollbackCurrent = call("GET", path, null, 200);
+                    JsonNode rolled = call("POST", path + "/rollback", Map.of("revisionId", created.path("revisionId").asString(),
+                            "rowVersion", rollbackCurrent.path("rowVersion").asLong()), 200);
                     assertTrue(rolled.path("revisionNumber").isNull());
                     assertEquals(1L, rolled.path("rolledBackFromRevisionNumber").asLong());
                     assertEquals("untested", rolled.path("testStatus").asString());

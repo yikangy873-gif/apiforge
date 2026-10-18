@@ -46,7 +46,7 @@ class ProofIsolationTest {
         setup(dir);
         config.put("jsonExample","{\"publishedParam\":\"example\"}");
         config.put("params",List.of(Map.of("sourceKey","publishedParam","name","publishedParam","type","string","required",false)));
-        platform.updateEndpoint(appId,endpointId,mapper.valueToTree(config));
+        platform.updateEndpoint(appId,endpointId,((tools.jackson.databind.node.ObjectNode) mapper.valueToTree(config)).put("rowVersion", ((Number) platform.getEndpoint(appId,endpointId).get("rowVersion")).longValue()));
         assertTrue(platform.getEndpoint(appId,endpointId).containsKey("publishedContract"));
         assertNull(platform.getEndpoint(appId,endpointId).get("publishedContract"));
         platform.testEndpoint(appId,endpointId,mapper.createObjectNode());
@@ -59,7 +59,7 @@ class ProofIsolationTest {
         assertEquals("", expectedContract.get("responseScript"));
         assertEquals(mapper.valueToTree(expectedContract),mapper.valueToTree(published.get("publishedContract")));
         config.put("successCode","NEW");
-        var changed=platform.updateEndpoint(appId,endpointId,mapper.valueToTree(config));
+        var changed=platform.updateEndpoint(appId,endpointId,((tools.jackson.databind.node.ObjectNode) mapper.valueToTree(config)).put("rowVersion", ((Number) platform.getEndpoint(appId,endpointId).get("rowVersion")).longValue()));
         assertNotEquals(oldRevision,changed.get("revisionId"));
         assertEquals("untested",changed.get("testStatus"));
         assertEquals(false,platform.publish(appId,endpointId).get("ok"));
@@ -70,7 +70,7 @@ class ProofIsolationTest {
         config.put("responseEncoding","structured"); config.put("responseShape","array");
         config.put("responseTemplate","{\"code\":\"draft\",\"rows\":{{data}}}");
         config.put("successMessage","draft success"); config.put("failureCode","DRAFT_FAIL"); config.put("failureMessage","draft failure");
-        platform.updateEndpoint(appId,endpointId,mapper.valueToTree(config));
+        platform.updateEndpoint(appId,endpointId,((tools.jackson.databind.node.ObjectNode) mapper.valueToTree(config)).put("rowVersion", ((Number) platform.getEndpoint(appId,endpointId).get("rowVersion")).longValue()));
         assertEquals(mapper.valueToTree(expectedContract),mapper.valueToTree(platform.getEndpoint(appId,endpointId).get("publishedContract")));
         var restored=openPlatform(dir);
         assertEquals(mapper.valueToTree(expectedContract),mapper.valueToTree(restored.getEndpoint(appId,endpointId).get("publishedContract")));
@@ -85,7 +85,7 @@ class ProofIsolationTest {
         platform.testEndpoint(appId,endpointId,mapper.createObjectNode());
         assertEquals(true,platform.getEndpoint(appId,endpointId).get("testCurrent"));
         platform.testConnection(mapper.valueToTree(source("second")));
-        platform.updateSource(sourceId,mapper.valueToTree(source("second")));
+        platform.updateSource(sourceId,((tools.jackson.databind.node.ObjectNode) mapper.valueToTree(source("second"))).put("rowVersion", ((Number) platform.getSource(sourceId).get("rowVersion")).longValue()));
         assertEquals(false,platform.getEndpoint(appId,endpointId).get("testCurrent"));
         assertEquals(false,platform.publish(appId,endpointId).get("ok"));
         platform.testEndpoint(appId,endpointId,mapper.createObjectNode());
@@ -99,7 +99,7 @@ class ProofIsolationTest {
         config.put("sql","SELECT :doc::jsonb AS n");
         config.put("params",List.of(Map.of("sourceKey","doc","name","doc","type","jsonb","required",false,
                 "hasDefault",true,"defaultValue",defaultValue,"exampleValue",exampleValue)));
-        platform.updateEndpoint(appId,endpointId,mapper.valueToTree(config));
+        platform.updateEndpoint(appId,endpointId,((tools.jackson.databind.node.ObjectNode) mapper.valueToTree(config)).put("rowVersion", ((Number) platform.getEndpoint(appId,endpointId).get("rowVersion")).longValue()));
         platform.testEndpoint(appId,endpointId,mapper.createObjectNode());
         assertEquals(true,platform.publish(appId,endpointId).get("ok"));
         Object projection=((Map<?,?>)platform.getEndpoint(appId,endpointId).get("publishedContract")).get("params");
@@ -120,7 +120,7 @@ class ProofIsolationTest {
     }
     @Test void lateTestCannotQualifyDifferentRevision(@TempDir Path dir) {
         setup(dir);
-        duringExecute=()-> { config.put("responseShape","array"); platform.updateEndpoint(appId,endpointId,mapper.valueToTree(config)); };
+        duringExecute=()-> { config.put("responseShape","array"); platform.updateEndpoint(appId,endpointId,((tools.jackson.databind.node.ObjectNode) mapper.valueToTree(config)).put("rowVersion", ((Number) platform.getEndpoint(appId,endpointId).get("rowVersion")).longValue())); };
         var test=platform.testEndpoint(appId,endpointId,mapper.createObjectNode());
         assertEquals(true,test.get("draft"));
         assertNull(test.get("testedRevisionId"));
@@ -150,14 +150,14 @@ class ProofIsolationTest {
 
     @Test void legacyEffectiveCodesMigrateOnceWithoutChangingHistory(@TempDir Path dir) throws Exception {
         setup(dir); platform.testEndpoint(appId,endpointId,mapper.createObjectNode()); platform.publish(appId,endpointId);
-        config.put("successCode","EFFECTIVE"); platform.updateEndpoint(appId,endpointId,mapper.valueToTree(config));
+        config.put("successCode","EFFECTIVE"); platform.updateEndpoint(appId,endpointId,((tools.jackson.databind.node.ObjectNode) mapper.valueToTree(config)).put("rowVersion", ((Number) platform.getEndpoint(appId,endpointId).get("rowVersion")).longValue()));
         var file=dir.resolve("contract-catalog.json");
         var catalog=(tools.jackson.databind.node.ObjectNode)mapper.readTree(java.nio.file.Files.readString(file));
         catalog.remove("schemaVersion");
         java.nio.file.Files.writeString(file,mapper.writeValueAsString(catalog));
         var restored=openPlatform(dir);
         assertEquals("EFFECTIVE",mapper.valueToTree(restored.openInvoke("POST","proof/test",mapper.createObjectNode())).path("code").asString());
-        config.put("successCode","LATER");restored.updateEndpoint(appId,endpointId,mapper.valueToTree(config));
+        config.put("successCode","LATER");restored.updateEndpoint(appId,endpointId,((tools.jackson.databind.node.ObjectNode) mapper.valueToTree(config)).put("rowVersion", ((Number) restored.getEndpoint(appId,endpointId).get("rowVersion")).longValue()));
         assertEquals("EFFECTIVE",mapper.valueToTree(openPlatform(dir).openInvoke("POST","proof/test",mapper.createObjectNode())).path("code").asString());
         var saved=mapper.readTree(java.nio.file.Files.readString(file));
         assertEquals(2,saved.path("schemaVersion").asInt());
@@ -169,7 +169,7 @@ class ProofIsolationTest {
         assertEquals("passed", platform.testEndpoint(appId, endpointId, mapper.createObjectNode()).get("outcome"));
         assertEquals(true, platform.publish(appId, endpointId).get("ok"));
         String revision=(String)platform.getEndpoint(appId,endpointId).get("revisionId");
-        duringExecute=()->platform.rollback(appId,endpointId,mapper.valueToTree(Map.of("revisionId",revision)));
+        duringExecute=()->platform.rollback(appId,endpointId,mapper.valueToTree(Map.of("revisionId",revision,"rowVersion",platform.getEndpoint(appId,endpointId).get("rowVersion"))));
         var result=platform.testEndpoint(appId,endpointId,mapper.createObjectNode());
         assertEquals(true,result.get("draft"));
         assertEquals(revision,result.get("revisionId"));

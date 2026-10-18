@@ -241,10 +241,11 @@ class IndependentCallLogTest {
                 if (!once.compareAndSet(false, true)) return;
                 platform.offline(app, id);
                 ObjectNode renamed = endpoint(source, "renamed", "/inflight", true, "SELECT 2 AS n", List.of());
+                renamed.put("rowVersion", ((Number)platform.getEndpoint(app,id).get("rowVersion")).longValue());
                 platform.updateEndpoint(app, id, renamed);
                 assertEquals("passed", platform.testEndpoint(app, id, json.createObjectNode()).get("outcome"));
                 assertEquals(true, platform.publish(app, id).get("ok"));
-                platform.updateApp(app, json.valueToTree(Map.of("name", "other", "code", "shop")));
+                platform.updateApp(app, json.valueToTree(Map.of("name", "other", "code", "shop", "rowVersion", platform.getApp(app).get("rowVersion"))));
             });
             Platform.InvocationResponse response = platform.openHttp("POST", "/inflight", "{}", null, Map.of(), "127.0.0.1", "inflight");
             assertEquals(200, response.status());
