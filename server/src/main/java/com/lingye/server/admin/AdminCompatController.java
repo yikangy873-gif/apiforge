@@ -122,7 +122,7 @@ public class AdminCompatController {
     public Map<String, Object> calls(@PathVariable String appId, @PathVariable String id,
                                     @RequestParam(defaultValue = "50") int limit,
                                     @RequestParam(defaultValue = "0") int offset) {
-        return platform.listCalls(appId, id, limit, offset);
+        return platform.listCallsStreamed(appId, id, limit, offset);
     }
 
     @GetMapping("/api/admin/call-logs")
@@ -138,7 +138,7 @@ public class AdminCompatController {
                                         @RequestParam(required = false) String endTime,
                                         @RequestParam(required = false) String limit,
                                         @RequestParam(required = false) String offset) {
-        return platform.listCallLogs(appId, endpointId, outcome, appKeyword, endpointKeyword, payloadKeyword, requestKeyword, responseKeyword, startTime, endTime, limit, offset);
+        return platform.listCallLogsStreamed(appId, endpointId, outcome, appKeyword, endpointKeyword, payloadKeyword, requestKeyword, responseKeyword, startTime, endTime, limit, offset);
     }
 
     @GetMapping("/api/datasources")

@@ -118,7 +118,8 @@ public final class ContractServer implements AutoCloseable {
             Object body = route(method, path, query, read(exchange), requestId);
             int status = body instanceof Map<?, ?> map && Boolean.FALSE.equals(map.get("deleted")) ? 409 : 200;
             boolean callLogs = "GET".equals(method) && "/api/admin/call-logs".equals(path);
-            write(exchange, status, body == null ? Map.of() : body, requestId, !callLogs);
+            boolean logPage = callLogs || ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/calls"));
+            write(exchange, status, body == null ? Map.of() : body, requestId, !callLogs, false, logPage);
         } catch (RuleException e) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("code", e.resolvedCode());
@@ -148,7 +149,7 @@ public final class ContractServer implements AutoCloseable {
         if ("GET".equals(method) && path.matches("/api/datasources/[^/]+/table-structure"))
             return metadata.tableStructure(seg(path, 3), queryParam(query, "schema"), queryParam(query, "name"), "true".equals(queryParam(query, "refresh")));
         if ("GET".equals(method) && "/api/admin/call-logs".equals(path)) {
-            return platform.listCallLogs(queryParam(query, "appId"), queryParam(query, "endpointId"), queryParam(query, "outcome"), queryParam(query, "appKeyword"), queryParam(query, "endpointKeyword"), queryParam(query, "payloadKeyword"), queryParam(query, "requestKeyword"), queryParam(query, "responseKeyword"), queryParam(query, "startTime"), queryParam(query, "endTime"), queryParam(query, "limit"), queryParam(query, "offset"));
+            return platform.listCallLogsStreamed(queryParam(query, "appId"), queryParam(query, "endpointId"), queryParam(query, "outcome"), queryParam(query, "appKeyword"), queryParam(query, "endpointKeyword"), queryParam(query, "payloadKeyword"), queryParam(query, "requestKeyword"), queryParam(query, "responseKeyword"), queryParam(query, "startTime"), queryParam(query, "endTime"), queryParam(query, "limit"), queryParam(query, "offset"));
         }
         if ("POST".equals(method) && "/api/sql/analyze".equals(path)) return platform.analyzeSql(body);
         if ("GET".equals(method) && "/api/apps".equals(path)) return platform.listApps();
@@ -176,7 +177,7 @@ public final class ContractServer implements AutoCloseable {
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/rollback")) return platform.rollback(seg(path, 3), seg(path, 5), body);
         if ("POST".equals(method) && path.matches("/api/datasources/[^/]+/invalidate-active")) return platform.invalidateActive(seg(path, 3));
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/calls")) {
-            return platform.listCalls(seg(path, 3), seg(path, 5), queryInt(query, "limit", 50), queryInt(query, "offset", 0));
+            return platform.listCallsStreamed(seg(path, 3), seg(path, 5), queryInt(query, "limit", 50), queryInt(query, "offset", 0));
         }
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/revisions/[^/]+")) return platform.getRevision(seg(path, 3), seg(path, 5), seg(path, 7));
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/revisions/[^/]+/test")) return platform.testRevision(seg(path, 3), seg(path, 5), seg(path, 7), body, requestId);
@@ -284,23 +285,40 @@ public final class ContractServer implements AutoCloseable {
     }
 
     private void write(HttpExchange exchange, int status, Object body, String requestId, boolean attachBody, boolean rejected) throws IOException {
+        write(exchange, status, body, requestId, attachBody, rejected, false);
+    }
+
+    private void write(HttpExchange exchange, int status, Object body, String requestId, boolean attachBody, boolean rejected, boolean streamed) throws IOException {
         try (var scope = responseIo.scope(exchange::close)) {
             scope.armWrite();
+            boolean headersSent = false;
             try {
                 Object out = attachBody ? RequestIds.attach(body, requestId) : body;
-                var bytes = new java.io.ByteArrayOutputStream();
-                mapper.writeValue(scope.output(bytes), out);
-                scope.check();
                 exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
                 exchange.getResponseHeaders().set(RequestIds.HEADER, requestId);
-                exchange.sendResponseHeaders(status, bytes.size());
-                bytes.writeTo(scope.output(exchange.getResponseBody()));
+                if (streamed) {
+                    // Log pages may exceed the heap. Jackson consumes their Iterable one item at a time.
+                    exchange.sendResponseHeaders(status, 0);
+                    headersSent = true;
+                    var target = new java.io.FilterOutputStream(exchange.getResponseBody()) {
+                        @Override public void close() throws IOException { flush(); }
+                    };
+                    mapper.writeValue(scope.output(target), out);
+                } else {
+                    var bytes = new java.io.ByteArrayOutputStream();
+                    mapper.writeValue(scope.output(bytes), out);
+                    scope.check();
+                    exchange.sendResponseHeaders(status, bytes.size());
+                    headersSent = true;
+                    bytes.writeTo(scope.output(exchange.getResponseBody()));
+                }
                 exchange.getResponseBody().flush();
                 if (rejected) responseIo.discardRejectedBody(exchange.getRequestBody(), scope);
                 exchange.close();
                 scope.check();
             } catch (RuntimeException error) {
                 if (scope.expired()) throw new IOException("HTTP response I/O deadline exceeded", error);
+                if (headersSent) throw new IOException("HTTP response serialization failed after headers", error);
                 throw error;
             }
         }

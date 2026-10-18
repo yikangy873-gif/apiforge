@@ -49,13 +49,13 @@ LANG=C LC_ALL=C JAVA_HOME=/Users/yangyikang/Library/Java/JavaVirtualMachines/jdk
 
 **Files:** `store/DurableCallLogStore.java`及聚焦的新定位/预算类、`contract/Platform.java`的日志查询；新增`DurableCallLogMemoryTest`、小堆子进程入口和真实PG日志回归。
 
-- [ ] 先补小堆RED：原始合法journal大于子JVM堆，读取limit1及末条报文模糊匹配；新实现须完整返回、total准确，不能截断字段。
-- [ ] 先补整理RED：小count触发文件整理后，活动和归档合计可恢复所有原记录，当前count/age查询窗口保持。
-- [ ] 改为轻量有界locator索引和按实际编码字节计费的缓存，超大旧单条不缓存但完整读取；不得把整个journal全量Map常驻。
-- [ ] Store增加逐条筛选分页，Platform查询只复制命中页并准确count；原直接Map/List接口保持脱离副本语义，不用会丢调用方修改的lazy容器替代。
-- [ ] HTTP管理查询若整页对象仍超过保护预算，单独内部流式输出同形JSON、逐条释放；直接Map API的固有整页体积必须如实记录，不能声称整个JVM有精确硬上限。
-- [ ] 日志定位必须跨文件整理稳定：替换活动journal前安全保留旧generation归档；归档失败则保留原文件并放弃整理，禁止先替换后补归档。
-- [ ] 覆盖查询/整理竞争、跨JVM并发写、失败force、外来未确认记录、旧迁移原字节、损坏完整行不截断及显式null；审查、独立复跑后提交。
+- [x] 先补小堆RED：原始合法journal大于子JVM堆，读取limit1及末条报文模糊匹配；新实现须完整返回、total准确，不能截断字段。
+- [x] 先补整理RED：小count触发文件整理后，活动和归档合计可恢复所有原记录，当前count/age查询窗口保持。
+- [x] 改为轻量有界locator索引和按实际编码字节计费的缓存，超大旧单条不缓存但完整读取；不得把整个journal全量Map常驻。
+- [x] Store增加逐条筛选分页，Platform查询只复制命中页并准确count；原直接Map/List接口保持脱离副本语义，不用会丢调用方修改的lazy容器替代。
+- [x] HTTP管理查询若整页对象仍超过保护预算，单独内部流式输出同形JSON、逐条释放；直接Map API的固有整页体积必须如实记录，不能声称整个JVM有精确硬上限。
+- [x] 日志定位必须跨文件整理稳定：替换活动journal前安全保留旧generation归档；归档失败则保留原文件并放弃整理，禁止先替换后补归档。
+- [x] 覆盖查询/整理竞争、跨JVM并发写、失败force、外来未确认记录、旧迁移原字节、损坏完整行不截断及显式null；审查、独立复跑后提交。
 
 ## 第二批B：慢磁盘隔离与有界待落盘记录
 
