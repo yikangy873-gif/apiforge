@@ -35,6 +35,8 @@ const mockApps: App[] = [
   },
 ]
 
+const deletableApp: App = { ...mockApps[0], endpointCount: 0 }
+
 vi.mock('../api/client', () => ({
   listApps: vi.fn(async () => mockApps.map((a) => ({ ...a }))),
   createApp: vi.fn(async (input) => ({
@@ -121,11 +123,13 @@ describe('AppsView 应用删除功能与交互边界', () => {
     vi.unstubAllGlobals()
   })
 
-  it('应用卡片提供明确可发现的“删除”文字按钮，点击删除阻止冒泡不进入应用管理', async () => {
+  it('有接口的应用删除按钮被禁用并提示先清空接口，点击不会打开确认框', async () => {
     // 1. SSR 真实渲染核对卡片与删除按钮
     const { html } = await renderAppsViewHtml()
     expect(html).toContain('app-card-del-btn')
     expect(html).toMatch(/<button[^>]*class="[^"]*app-card-del-btn[^"]*"[^>]*>[\s\S]*?删除[\s\S]*?<\/button>/)
+    expect(html).toMatch(/<button[^>]*class="[^"]*app-card-del-btn[^"]*"[^>]*disabled/)
+    expect(html).toContain('请先删除该应用下的所有接口')
 
     // 2. 交互测试：模拟卡片与删除按钮的 click 冒泡阻断
     const { state } = await mountView()
@@ -136,39 +140,38 @@ describe('AppsView 应用删除功能与交互边界', () => {
     state.promptDelete(mockApps[0])
     stopPropagation()
 
-    expect(state.appToDelete?.id).toBe('app-orders')
+    expect(state.appToDelete).toBeNull()
     expect(stopPropagation).toHaveBeenCalled()
     expect(pushMock).not.toHaveBeenCalled()
   })
 
-  it('确认删除对话框展示应用名称、标识，说明不可撤销、SQL资产/修订级联与保留范围', async () => {
+  it('无接口应用的确认删除对话框展示不可撤销、SQL资产/修订与保留范围', async () => {
     const { state } = await mountView()
-    state.promptDelete(mockApps[0])
+    state.promptDelete(deletableApp)
 
-    expect(state.appToDelete).toEqual(mockApps[0])
+    expect(state.appToDelete).toEqual(deletableApp)
     expect(state.appDeletePromptText).toContain('订单中心')
     expect(state.appDeletePromptText).toContain('orders')
     expect(state.appDeletePromptText).toContain('不可撤销')
+    expect(state.appDeletePromptText).toContain('没有接口')
     expect(state.appDeletePromptText).toContain('SQL 资产与历史版本修订')
-    expect(state.appDeletePromptText).toContain('接口配置')
-    expect(state.appDeletePromptText).toContain('停止新请求调用')
     expect(state.appDeletePromptText).toContain('业务数据库数据')
     expect(state.appDeletePromptText).toContain('共享数据源')
     expect(state.appDeletePromptText).toContain('历史调用日志')
 
     // 渲染已打开确认对话框的真实 HTML，核对节点内容与警告
-    const { html } = await renderAppsViewHtml({ initialAppToDelete: mockApps[0] })
+    const { html } = await renderAppsViewHtml({ initialAppToDelete: deletableApp })
     expect(html).toContain('role="dialog"')
     expect(html).toContain('aria-label="确认删除应用"')
     expect(html).toContain('订单中心')
     expect(html).toContain('orders')
     expect(html).toContain('SQL 资产与历史版本修订')
-    expect(html).toContain('3</strong> 个已配置的接口')
+    expect(html).not.toContain('已配置的接口')
   })
 
   it('确认删除对话框提供独立的 deleteError 且带有 role="alert"，提交前被清空', async () => {
     const { state } = await mountView()
-    state.promptDelete(mockApps[0])
+    state.promptDelete(deletableApp)
     state.deleteError = '先前残留的错误'
 
     vi.mocked(api.deleteApp).mockImplementationOnce(async () => {
@@ -183,8 +186,8 @@ describe('AppsView 应用删除功能与交互边界', () => {
 
   it('取消删除无副作用，不调用 deleteApp', async () => {
     const { state } = await mountView()
-    state.promptDelete(mockApps[0])
-    expect(state.appToDelete).toEqual(mockApps[0])
+    state.promptDelete(deletableApp)
+    expect(state.appToDelete).toEqual(deletableApp)
 
     state.cancelDelete()
     expect(state.appToDelete).toBeNull()
@@ -193,7 +196,7 @@ describe('AppsView 应用删除功能与交互边界', () => {
 
   it('删除请求执行中禁止重复提交、禁止切换目标，遮罩或关闭操作被禁用，按钮 disabled', async () => {
     const { state } = await mountView()
-    state.promptDelete(mockApps[0])
+    state.promptDelete(deletableApp)
 
     let resolveDelete: () => void = () => {}
     vi.mocked(api.deleteApp).mockImplementationOnce(() => new Promise((resolve) => {
@@ -217,7 +220,7 @@ describe('AppsView 应用删除功能与交互边界', () => {
 
     // 渲染 deleting 状态下的真实 HTML，核对 disabled 属性与“删除中…”文字
     const { html } = await renderAppsViewHtml({
-      initialAppToDelete: mockApps[0],
+      initialAppToDelete: deletableApp,
       initialDeleting: true,
     })
     expect(html).toMatch(/<button[^>]*class="[^"]*dialog-close-btn[^"]*"[^>]*disabled/)
@@ -230,7 +233,7 @@ describe('AppsView 应用删除功能与交互边界', () => {
 
   it('删除失败保留目标以便重试，独立 deleteError 提示明确(role=alert)，不污染新建应用弹窗的 error', async () => {
     const { state } = await mountView()
-    state.promptDelete(mockApps[0])
+    state.promptDelete(deletableApp)
 
     vi.mocked(api.deleteApp).mockRejectedValueOnce(new Error('应用存在关联约束无法删除'))
 
@@ -238,12 +241,12 @@ describe('AppsView 应用删除功能与交互边界', () => {
 
     expect(state.deleteError).toBe('应用存在关联约束无法删除')
     expect(state.error).toBe('') // 不污染新建表单的 error
-    expect(state.appToDelete).toEqual(mockApps[0]) // 保留目标可重试
+    expect(state.appToDelete).toEqual(deletableApp) // 保留目标可重试
     expect(state.deleting).toBe(false)
 
     // 渲染失败后的真实 HTML，核对 role="alert" 与错误提示
     const { html } = await renderAppsViewHtml({
-      initialAppToDelete: mockApps[0],
+      initialAppToDelete: deletableApp,
       initialDeleteError: '应用存在关联约束无法删除',
     })
     expect(html).toContain('role="alert"')
@@ -253,7 +256,7 @@ describe('AppsView 应用删除功能与交互边界', () => {
 
   it('删除成功后仅删除冻结目标并关闭弹窗；若后续刷新失败，独立页面级提示可见并可重试恢复', async () => {
     const { state } = await mountView()
-    state.promptDelete(mockApps[0])
+    state.promptDelete(deletableApp)
 
     vi.mocked(api.deleteApp).mockResolvedValueOnce()
     vi.mocked(api.listApps).mockRejectedValueOnce(new Error('网络超时刷新失败'))

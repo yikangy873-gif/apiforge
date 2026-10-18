@@ -4,14 +4,14 @@
 
 **Goal:** 用户能在应用列表、应用详情和接口列表明确找到删除功能，确认后调用现有 DELETE API。
 
-**Architecture:** 复用现有应用级联删除接口/SQL 资产和接口单独删除能力，不改变 DELETE 成功的 204 返回。前端确认对话框冻结删除目标、阻止重复提交、展示错误；路由切换后迟到响应不得改变当前页面。历史调用日志、共享数据源及业务表保留。
+**Architecture:** 复用现有应用删除 SQL 资产和接口单独删除能力，应用删除前必须先清空接口，不改变 DELETE 成功的 204 返回；有接口时管理 API 返回 409。前端确认对话框冻结删除目标、阻止重复提交、展示错误；路由切换后迟到响应不得改变当前页面。历史调用日志、共享数据源及业务表保留。
 
 **Tech Stack:** Vue 3 / TypeScript / Vitest；Java 21 / Spring Boot 及 JDK HTTP；隔离 PostgreSQL 16。
 
 ## 批次一：入口与交互
 
 - [ ] 实际 agy 先写测试并确认红灯：接口列表删除入口/取消/成功刷新/失败保留目标，应用详情删除返回首页，应用列表错误可见，删除中不能重复提交或切换目标。
-- [ ] agy 修改 `frontend/src/views/AppsView.vue`、`AppApisView.vue` 和必要的 `EditorView.vue`；明确名称、路径、应用删除范围、已发布接口停止新调用及日志保留，使用现有 DELETE API。
+- [x] 修改 `frontend/src/views/AppsView.vue`、`AppApisView.vue` 和必要的 `EditorView.vue`；应用有接口时禁用删除并提示先清空，空应用沿用现有 DELETE API，已发布接口停止新调用及日志保留。
 - [ ] 路由切换、卸载与迟到加载/删除响应使用目标和请求代次校验；错误留在对话框内，删除成功后才移除列表条目/跳转。
 - [ ] 独立运行 `cd frontend && npm test` 与 `npm run build`，根代理审查差异。
 
