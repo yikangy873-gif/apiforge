@@ -1,0 +1,294 @@
+{
+  "schemaVersion" : "resource-concurrency-benchmark.v1",
+  "label" : "after-cc8680a",
+  "startedAt" : "2026-10-18T07:35:07.306295Z",
+  "workDirectory" : "/tmp/lingye-http-log-20261018/benchmark/after-cc8680a-work",
+  "environment" : {
+    "javaVersion" : "21.0.12.1",
+    "javaVendor" : "Eclipse Adoptium",
+    "javaHome" : "/Users/yangyikang/Library/Java/JavaVirtualMachines/jdk-21.0.12.1+1/Contents/Home",
+    "vm" : "OpenJDK 64-Bit Server VM",
+    "jvmArguments" : [ "-Xms256m", "-Xmx1024m", "-Duser.language=en", "-Duser.country=US" ],
+    "os" : "Mac OS X 14.8.9 aarch64",
+    "availableProcessors" : 8,
+    "maxHeapBytes" : 1073741824,
+    "physicalMemoryBytes" : 17179869184,
+    "sysctlMemoryBytesLogicalCpuCpuModel" : [ "17179869184", "8", "Apple M1 Pro" ]
+  },
+  "model" : {
+    "mixedSql" : "UPDATE fixture_writes SET hits = hits + 1 WHERE id = 1; SELECT hits FROM fixture_writes WHERE id = 1",
+    "fastSql" : "SELECT id, payload FROM fixture_records WHERE id = :id",
+    "http" : "HTTP/1.1, one shared JDK HttpClient, synchronous send, one outstanding request per client",
+    "sampleIntervalMillis" : 10,
+    "concurrency" : "closed loop; fast=8, slow=16; no backoff, no application retry",
+    "seed" : 20261018,
+    "payloadBytesPerRow" : 64,
+    "rowsPerBusinessDatabase" : 10000,
+    "catalog" : "Platform.openPostgres; postgres database in the owned temporary cluster",
+    "latencyScope" : "HTTP request construction/send/full body consumption; success percentiles include only valid 2xx responses",
+    "warmupPerClient" : 20,
+    "samplerScope" : "this JVM includes server, clients and sampler; sampled peaks are lower bounds between samples",
+    "waitingMetric" : "sampled waiting threads integrated over monotonic time, in waiter-milliseconds; not connection borrow latency",
+    "slowSql" : "SELECT r.id, r.payload FROM fixture_records r CROSS JOIN pg_sleep(0.1) WHERE r.id = 1",
+    "throughputScope" : "successful requests divided by the common measured phase wall time",
+    "businessDatabases" : [ "resource_fast", "resource_slow" ],
+    "loopsPerClient" : 100
+  },
+  "cleanup" : {
+    "completed" : true,
+    "ownedPostgresStopped" : true,
+    "serverAndHttpClientClosed" : true,
+    "samplerAndClientWorkersStopped" : true
+  },
+  "ownedPostgresPort" : 52958,
+  "httpPort" : 52975,
+  "laneLimits" : {
+    "management" : 8,
+    "metadata" : 4,
+    "published" : 16,
+    "drainTimeoutMillis" : 10000,
+    "execution" : 4
+  },
+  "warmup" : {
+    "wallSeconds" : 2.215623708,
+    "total" : {
+      "requests" : 480,
+      "successes" : 132,
+      "successfulRequestsPerSecond" : 59.57690357048662,
+      "attemptedRequestsPerSecond" : 216.64328571086045,
+      "errorRateIncluding429" : 0.725,
+      "rejected429" : 348,
+      "rejected429Rate" : 0.725,
+      "otherErrors" : 0,
+      "otherErrorRate" : 0.0,
+      "successfulLatencyMillis" : {
+        "p50" : 60.861,
+        "p99" : 301.47875,
+        "p95" : 191.424125
+      },
+      "httpStatusCounts" : {
+        "200" : 132,
+        "429" : 348
+      },
+      "errorCategories" : {
+        "http_429_rejected" : 348
+      },
+      "errorExamples" : {
+        "http_429_rejected" : "PUBLISHED_BUSY"
+      }
+    },
+    "fast" : {
+      "requests" : 160,
+      "successes" : 71,
+      "successfulRequestsPerSecond" : 32.045152678064774,
+      "attemptedRequestsPerSecond" : 72.21442857028681,
+      "errorRateIncluding429" : 0.55625,
+      "rejected429" : 89,
+      "rejected429Rate" : 0.55625,
+      "otherErrors" : 0,
+      "otherErrorRate" : 0.0,
+      "successfulLatencyMillis" : {
+        "p50" : 26.771042,
+        "p99" : 76.297084,
+        "p95" : 65.560833
+      },
+      "httpStatusCounts" : {
+        "200" : 71,
+        "429" : 89
+      },
+      "errorCategories" : {
+        "http_429_rejected" : 89
+      },
+      "errorExamples" : {
+        "http_429_rejected" : "PUBLISHED_BUSY"
+      }
+    },
+    "slow" : {
+      "requests" : 320,
+      "successes" : 61,
+      "successfulRequestsPerSecond" : 27.531750892421847,
+      "attemptedRequestsPerSecond" : 144.42885714057363,
+      "errorRateIncluding429" : 0.809375,
+      "rejected429" : 259,
+      "rejected429Rate" : 0.809375,
+      "otherErrors" : 0,
+      "otherErrorRate" : 0.0,
+      "successfulLatencyMillis" : {
+        "p50" : 143.67875,
+        "p99" : 315.020458,
+        "p95" : 253.998792
+      },
+      "httpStatusCounts" : {
+        "200" : 61,
+        "429" : 259
+      },
+      "errorCategories" : {
+        "http_429_rejected" : 259
+      },
+      "errorExamples" : {
+        "http_429_rejected" : "PUBLISHED_BUSY"
+      }
+    }
+  },
+  "measurement" : {
+    "wallSeconds" : 4.172625167,
+    "total" : {
+      "requests" : 2400,
+      "successes" : 592,
+      "successfulRequestsPerSecond" : 141.87711004619936,
+      "attemptedRequestsPerSecond" : 575.1774731602677,
+      "errorRateIncluding429" : 0.7533333333333333,
+      "rejected429" : 1808,
+      "rejected429Rate" : 0.7533333333333333,
+      "otherErrors" : 0,
+      "otherErrorRate" : 0.0,
+      "successfulLatencyMillis" : {
+        "p50" : 24.644834,
+        "p99" : 233.224125,
+        "p95" : 202.128667
+      },
+      "httpStatusCounts" : {
+        "200" : 592,
+        "429" : 1808
+      },
+      "errorCategories" : {
+        "http_429_rejected" : 1808
+      },
+      "errorExamples" : {
+        "http_429_rejected" : "PUBLISHED_BUSY"
+      }
+    },
+    "fast" : {
+      "requests" : 800,
+      "successes" : 452,
+      "successfulRequestsPerSecond" : 108.3250907785171,
+      "attemptedRequestsPerSecond" : 191.7258243867559,
+      "errorRateIncluding429" : 0.435,
+      "rejected429" : 348,
+      "rejected429Rate" : 0.435,
+      "otherErrors" : 0,
+      "otherErrorRate" : 0.0,
+      "successfulLatencyMillis" : {
+        "p50" : 21.370666,
+        "p99" : 51.392958,
+        "p95" : 38.720458
+      },
+      "httpStatusCounts" : {
+        "200" : 452,
+        "429" : 348
+      },
+      "errorCategories" : {
+        "http_429_rejected" : 348
+      },
+      "errorExamples" : {
+        "http_429_rejected" : "PUBLISHED_BUSY"
+      }
+    },
+    "slow" : {
+      "requests" : 1600,
+      "successes" : 140,
+      "successfulRequestsPerSecond" : 33.55201926768228,
+      "attemptedRequestsPerSecond" : 383.4516487735118,
+      "errorRateIncluding429" : 0.9125,
+      "rejected429" : 1460,
+      "rejected429Rate" : 0.9125,
+      "otherErrors" : 0,
+      "otherErrorRate" : 0.0,
+      "successfulLatencyMillis" : {
+        "p50" : 144.356917,
+        "p99" : 253.07425,
+        "p95" : 230.949708
+      },
+      "httpStatusCounts" : {
+        "200" : 140,
+        "429" : 1460
+      },
+      "errorCategories" : {
+        "http_429_rejected" : 1460
+      },
+      "errorExamples" : {
+        "http_429_rejected" : "SOURCE_BUSY"
+      }
+    }
+  },
+  "resources" : {
+    "samples" : 419,
+    "sampleIntervalMillis" : 10,
+    "sampledHeapUsedPeakBytes" : 165020064,
+    "connectionTotals" : {
+      "sampledTotalPeak" : 19,
+      "sampledWaitingPeak" : 4,
+      "sampledActivePeak" : 12,
+      "waitingPersonMillis" : 89.597541
+    },
+    "pools" : {
+      "business_fast@1#test" : {
+        "sampledActivePeak" : 0,
+        "sampledWaitingPeak" : 0,
+        "sampledTotalPeak" : 1,
+        "waitingPersonMillis" : 0.0,
+        "configuredMaximum" : 2
+      },
+      "business_slow@1" : {
+        "sampledActivePeak" : 4,
+        "sampledWaitingPeak" : 0,
+        "sampledTotalPeak" : 4,
+        "waitingPersonMillis" : 0.0,
+        "configuredMaximum" : 8
+      },
+      "business_slow@1#test" : {
+        "sampledActivePeak" : 0,
+        "sampledWaitingPeak" : 0,
+        "sampledTotalPeak" : 1,
+        "waitingPersonMillis" : 0.0,
+        "configuredMaximum" : 2
+      },
+      "business_fast@1" : {
+        "sampledActivePeak" : 4,
+        "sampledWaitingPeak" : 0,
+        "sampledTotalPeak" : 4,
+        "waitingPersonMillis" : 0.0,
+        "configuredMaximum" : 8
+      },
+      "catalog_read" : {
+        "sampledActivePeak" : 7,
+        "sampledWaitingPeak" : 4,
+        "sampledTotalPeak" : 8,
+        "waitingPersonMillis" : 89.597541,
+        "configuredMaximum" : 8
+      },
+      "catalog_write" : {
+        "sampledActivePeak" : 0,
+        "sampledWaitingPeak" : 0,
+        "sampledTotalPeak" : 1,
+        "waitingPersonMillis" : 0.0,
+        "configuredMaximum" : 2
+      }
+    },
+    "gcDelta" : {
+      "G1 Young Generation" : {
+        "collections" : 5,
+        "collectionMillis" : 32
+      },
+      "G1 Concurrent GC" : {
+        "collections" : 2,
+        "collectionMillis" : 3
+      },
+      "G1 Old Generation" : {
+        "collections" : 0,
+        "collectionMillis" : 0
+      },
+      "totalCollections" : 7,
+      "totalCollectionMillis" : 35
+    },
+    "waitingPersonMillisDefinition" : "right-endpoint rectangular integration of sampled Hikari threadsAwaitingConnection; aggregate includes catalog and business pools; not borrow duration or average latency",
+    "poolMetricSource" : "reflect HikariDataSource and its MXBean directly; do not interpret the historical PoolStats.max field as total connections"
+  },
+  "mixedWriteQuery" : {
+    "testBeforePublishRolledBack" : true,
+    "httpInvocations" : 2,
+    "includedInMeasuredWorkload" : false,
+    "committedCounter" : 2
+  },
+  "finishedAt" : "2026-10-18T07:35:16.332706Z"
+}

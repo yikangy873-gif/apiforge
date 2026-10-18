@@ -1,0 +1,14 @@
+{
+  "backendCommit": "cc8680af3b07115b22f1ec6fe2e997cb81701430",
+  "mainSourceTree": "d069570197ea38fde2b3160a00686f08a781a11e",
+  "cleanVerifyTests": 533,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "durationSeconds": 291,
+  "jarSha256": "ed8789a9242030e3bd76526c2794e8c68aeec042e610acb1eda4110e2dec8c08",
+  "platformClassSha256": "66e2e106248e399166e2d486be2a7efc409be6b8ac1d8ca16aa938c57dbc12d5",
+  "compiledPaths": 237,
+  "compiledFiles": 214,
+  "compiledClassFiles": 208
+}
