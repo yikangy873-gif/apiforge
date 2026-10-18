@@ -925,6 +925,14 @@ export interface PublishedRouteCacheStatus {
   singleFlightWaiters?: number
   backendFailures?: number
   invalidations?: number
+  epochConflicts?: number
+  rebuilds?: number
+  rebuildFailures?: number
+  lastRebuildAt?: string | null
+  lastRebuildDurationMs?: number
+  lastRebuildRouteCount?: number
+  lastRebuildWritten?: number
+  lastRebuildFailed?: number
   lastFailureAt?: string
   [key: string]: unknown
 }

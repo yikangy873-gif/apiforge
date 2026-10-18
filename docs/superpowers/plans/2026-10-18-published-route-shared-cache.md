@@ -10,7 +10,7 @@
 
 ## 当前实施状态（2026-10-18）
 
-第一阶段代码已落地：后端 Redis store、加密 route bucket、严格 Redis-only 调用、发布后刷新、下线/删除失效、进程内单飞、Redis 路由租约、失效 tombstone、active namespace 全量重建、管理 API 与前端刷新入口均已实现。前端缓存专项 30 项与构建、后端缓存专项 9 项与打包通过。真实 Redis、跨进程共享、隔离 PostgreSQL 全链路和生产运行核对尚未执行：本机没有 Redis，且缺少 `/usr/lib/postgresql/16/bin/initdb`。压测、pipeline/连接池调优和生产 Redis 故障注入保留到第二阶段/上线前验收，不把本机 `disabled` 模式当作生产验证。
+第一阶段代码已落地：后端 Redis store、加密 route bucket、严格 Redis-only 调用、发布后刷新、下线/删除失效、进程内单飞、Redis 路由租约、失效 tombstone、active namespace 全量重建、管理 API 与独立缓存管理页均已实现。真实 Redis、跨进程共享、隔离 PostgreSQL 全链路和生产运行核对尚未执行：本机没有 Redis，且缺少 `/usr/lib/postgresql/16/bin/initdb`。压测、pipeline/连接池调优和生产 Redis 故障注入保留到第二阶段/上线前验收，不把本机 `disabled` 模式当作生产验证。
 
 ---
 
@@ -82,7 +82,7 @@ LINGYE_ROUTE_CACHE_LEASE_WAIT_MS=500
 LINGYE_ROUTE_CACHE_FAILURE_BACKOFF_MS=5000
 ```
 
-正式调用遇到缓存客户端建立失败、连接失败、命令超时、active namespace 不存在、key miss 或载荷解密/反序列化失败时，统一返回 `ROUTE_CACHE_UNAVAILABLE`（HTTP 503），不在请求线程回读元库。管理刷新接口仍可读取元库构建缓存；Redis 恢复后点击“刷新全部缓存”重新建立 active namespace。下线/删除失效失败必须记录并告警，直到全量刷新完成前保持对应接口不可用，避免继续使用旧发布配置。
+正式调用遇到缓存客户端建立失败、连接失败、命令超时、active namespace 不存在、key miss 或载荷解密/反序列化失败时，统一返回 `ROUTE_CACHE_UNAVAILABLE`（HTTP 503），不在请求线程回读元库。管理刷新接口仍可读取元库构建缓存；Redis 恢复后在独立缓存管理页执行全量刷新重新建立 active namespace。下线/删除失效失败必须记录并告警，直到全量刷新完成前保持对应接口不可用，避免继续使用旧发布配置。
 
 全量刷新和增量发布必须有并发围栏：刷新开始读取当前 `catalogEpoch` 并持有 Redis rebuild lease，构建期间发布/下线/删除每次提交后递增 epoch；准备切换 active namespace 前再次比较 epoch，发现变化就丢弃新 namespace 并重新读取，最多重试 2 次。单路由刷新、下线和删除使用同一路由 lease，并在写入前重新读取已提交路由，避免旧 refresh 覆盖新发布。
 
@@ -293,7 +293,7 @@ active namespace 额外保存 `knownPaths` 索引。请求路径不在索引中�
 
   预期专项全部 PASS，随后 `clean verify` 通过；若隔离 PostgreSQL 不可用，必须保留失败输出并先修复测试环境，不能把跳过写成通过。
 
-### Task 6: 增加旧平台风格的手工刷新入口和前端按钮
+### Task 6: 增加旧平台风格的手工刷新入口和独立缓存管理页
 
 前端文件由用户指定的实际 agy CLI 在工作目录 `/Users/yangyikang/lp/lingye/frontend` 实施；不使用普通子代理替代 agy。后端接口、合同和测试由本计划的后端步骤完成，前端完成后由主任务整合并统一验证。
 
@@ -301,10 +301,12 @@ active namespace 额外保存 `knownPaths` 索引。请求路径不在索引中�
 - Modify: `server/src/main/java/com/lingye/server/contract/Platform.java`
 - Modify: `server/src/main/java/com/lingye/server/contract/ContractServer.java`
 - Modify: `frontend/src/api/client.ts`
+- Create: `frontend/src/views/CacheManagementView.vue`
+- Create: `frontend/src/views/CacheManagementView.test.ts`
 - Modify: `frontend/src/views/EditorView.vue`
 - Modify: `frontend/src/views/AppApisView.vue`
-- Create: `frontend/src/views/EditorView.cache.test.ts`
-- Create: `frontend/src/views/AppApisView.cache.test.ts`
+- Modify: `frontend/src/views/EditorView.cache.test.ts`
+- Modify: `frontend/src/views/AppApisView.cache.test.ts`
 - Modify: `frontend/src/api/client.test.ts`
 
 - [ ] **Step 1: 先写后端管理入口测试。** 为已发布接口调用 `POST /api/apps/{appId}/endpoints/{endpointId}/cache/refresh`，断言只刷新对应完整路由路径，不修改草稿、revision、发布状态或业务 SQL；未发布接口返回 409。再调用 `POST /api/cache/published/refresh-all`，断言所有已发布 route bucket 写入新 namespace、active namespace 最后切换、数量一致；中途写入失败时旧 namespace 仍可读。生产 Redis 不可用时返回 `cacheReady=false`，不声称已恢复。
@@ -325,9 +327,9 @@ active namespace 额外保存 `knownPaths` 索引。请求路径不在索引中�
 
   在 `frontend/src/api/client.ts` 增加 `refreshPublishedRouteCache(appId, endpointId)` 和 `refreshAllPublishedRouteCache()`，使用 `POST`、无业务 body，并保留后端返回的 `cacheReady`、`activeNamespace`、`routeCount` 和 `message`。
 
-- [ ] **Step 4: 增加管理页按钮。** `AppApisView.vue` 在接口列表工具区增加“刷新全部缓存”，点击后显示进度/忙状态；`EditorView.vue` 仅在当前 endpoint `published === true` 且未有保存/测试/发布/删除操作进行时显示单接口“刷新缓存”。成功提示“已刷新 N 个已发布接口”；Redis 不可用或写入不完整时提示“缓存未恢复，请检查 Redis 后重试”，不得提示已经回源。
+- [x] **Step 4: 增加独立缓存管理页。** 新增 `/cache-management`，按应用、关键字和缓存状态筛选已发布接口，支持单接口、选中接口和全量刷新，摘要显示累计命中率与最近刷新；`AppApisView.vue` 和 `EditorView.vue` 不再展示刷新按钮。Redis 不可用或写入不完整时提示“缓存未恢复，请检查 Redis 后重试”，不得提示已经回源。
 
-- [ ] **Step 5: 写前端回归并运行。** `client.test.ts` 断言两个 POST 请求路径和方法；`EditorView.cache.test.ts` 断言未发布不显示、已发布显示、单接口点击只调用刷新 API、busy 防双击；`AppApisView.cache.test.ts` 断言全量按钮只触发一次、成功显示 route count、失败提示重试。运行：
+- [x] **Step 5: 写前端回归并运行。** `CacheManagementView.test.ts` 覆盖累计命中率/最近刷新口径、已发布接口筛选、单接口和全量刷新；`EditorView.cache.test.ts` 与 `AppApisView.cache.test.ts` 断言旧入口不再展示刷新按钮。`npm test` 已通过 55 个测试文件/673 项测试，`npm run build` 已通过。
 
   ```bash
   cd /Users/yangyikang/lp/lingye/frontend
@@ -387,7 +389,7 @@ active namespace 额外保存 `knownPaths` 索引。请求路径不在索引中�
 
 1. PostgreSQL 模式同一路径的 cache hit 不开启元库读事务；缓存 miss、Redis 故障或坏载荷返回 `ROUTE_CACHE_UNAVAILABLE`，不在请求链路形成元库回源。
 2. 发布事务提交成功后，旧路径被删除、新路径从已提交元库读取并预热；失败发布不改变旧缓存；下线和删除提交成功后 route key 失效。
-3. 管理页已发布接口显示“刷新缓存”按钮，手工刷新只作用于缓存，不改变草稿、测试、发布版本或业务 SQL；未发布接口不显示按钮。
+3. 独立缓存管理页按应用、关键字和缓存状态筛选已发布接口，支持单接口、选中接口和全量刷新；手工刷新只作用于缓存，不改变草稿、测试、发布版本或业务 SQL；应用接口列表和接口详情不显示刷新按钮。
 4. 同一共享后端的两个 `Platform` 看到相同 revision；缓存没有配置、不可达、超时、坏密文或写入失败时，正式调用快速返回 `ROUTE_CACHE_UNAVAILABLE`，管理端能通过全量刷新恢复；发布/下线结果明确带 `cacheReady`。
 5. 缓存命中返回的是深复制的发布路由根对象；在途请求继续执行已捕获快照；没有缓存业务 SQL 结果，也没有把明文数据库密码写进共享缓存。
 6. 现有 `PublishOnlySnapshotTest`、`PublishRevisionGuardTest`、`CustomRoutePostgresTest`、`NestedRequestPathTest`、`AppEndpointDeletionPostgresTest`、前端缓存按钮测试和完整 `mvn clean verify` 通过。
@@ -395,7 +397,7 @@ active namespace 额外保存 `knownPaths` 索引。请求路径不在索引中�
 
 ## 6. 自审结果
 
-- 需求覆盖：发布成功刷新在 Task 4；下线/删除失效在 Task 4；共享缓存和跨实例在 Task 1、3、5；并发刷新和严格失败在 Task 2、5；全量恢复和手工刷新接口、前端按钮在 Task 6；文档和运行核对在 Task 7、8。
+- 需求覆盖：发布成功刷新在 Task 4；下线/删除失效在 Task 4；共享缓存和跨实例在 Task 1、3、5；并发刷新和严格失败在 Task 2、5；全量恢复和手工刷新接口、独立缓存管理页在 Task 6；文档和运行核对在 Task 7、8。
 - 未复制旧平台的非原子全量回填、伪 NX 锁和无限递归重试；没有把查询结果加入缓存范围。
 - 类型一致性：`PublishedRouteCache.resolve/refreshAfterCommit/invalidateAfterCommit`、`PublishedRouteCacheStore` 方法、`RouteCacheMutationJournal` 和 `Platform` 提交后调用在所有任务中使用同一命名。
 - 已修改后端、前端和验收文档；未重启现有服务、未启动屏幕控制、未推送远端。生产 Redis 配置与真实业务 SQL 仍待上线前受保护环境验收。

@@ -20,6 +20,7 @@ describe('App.vue 左侧导航整合', () => {
     const html = await renderToString(app)
 
     expect(html).toContain('接口管理')
+    expect(html).toContain('缓存管理')
     expect(html).toContain('数据源管理')
     expect(html).toContain('调用日志')
     expect(html).toContain('SQL 规范')
