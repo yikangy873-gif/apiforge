@@ -247,7 +247,18 @@ public final class Platform implements AutoCloseable {
                 source.username, password, source.schema, businessSettings.maximumPoolSize(), businessSettings.minimumIdle(), businessSettings.connectionWaitMs());
             String key = source.id + "@" + source.configVersion;
             long connectionDeadline = Math.min(deadline, System.nanoTime() + businessSettings.connectionWaitMs() * 1_000_000L);
-            try { return new JdbcSqlSession(pools.getOrCreate(source.id, key, config).borrow(connectionDeadline), source.schema); }
+            try {
+                while (true) {
+                    if (Thread.currentThread().isInterrupted() || connectionDeadline - System.nanoTime() <= 0)
+                        throw new java.sql.SQLTimeoutException("等待业务连接超时或取消，尚未开始事务", "57014");
+                    try {
+                        return new JdbcSqlSession(pools.getOrCreate(source.id, key, config, connectionDeadline).borrow(connectionDeadline), source.schema);
+                    } catch (com.lingye.server.datasource.PoolRetiredException retired) {
+                        // Idle cache eviction may race with the lookup. No connection was
+                        // acquired and no SQL began; retry only within the original deadline.
+                    }
+                }
+            }
             finally { if (temporary) pools.evict(key); }
         } catch (RuleException error) {
             throw error;

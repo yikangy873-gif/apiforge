@@ -19,7 +19,8 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
     private final AtomicReference<ConnectOutcome> lastConnect = new AtomicReference<>();
     private int borrowers;
     private boolean retired;
-    private boolean physicallyClosed;
+    private boolean closeStarted;
+    private final java.util.concurrent.CompletableFuture<Void> closeCompleted = new java.util.concurrent.CompletableFuture<>();
 
     public HikariBusinessDataSourcePool(String key, PoolConfig config) {
         this(key, config, () -> {});
@@ -94,7 +95,7 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
     @Override
     public Connection borrow() throws SQLException {
         synchronized (this) {
-            if (retired) throw new SQLException("连接池已退役");
+            if (retired) throw new PoolRetiredException();
             borrowers++;
         }
         try {
@@ -120,7 +121,7 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
                 // empty wait expiration may continue; never retry a physical DB failure.
                 if (poolWait.getCause() != null || poolWait.getNextException() != null
                         || poolWait.getSQLState() != null || Thread.currentThread().isInterrupted()) throw poolWait;
-                synchronized (this) { if (retired) throw new SQLException("连接池已退役", poolWait); }
+                synchronized (this) { if (retired) throw new PoolRetiredException(poolWait); }
             } catch (SQLTimeoutException timeout) {
                 ConnectOutcome observed = lastConnect.get();
                 // Hikari waits its pool-wide timeout even after a physical connection was
@@ -168,8 +169,22 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
 
     @Override
     public void close() {
+        boolean drained;
+        synchronized (this) { retired = true; drained = borrowers == 0; }
+        closeIfDrained();
+        if (drained) closeCompleted.join();
+    }
+
+    private void retire() {
         synchronized (this) { retired = true; }
         closeIfDrained();
+    }
+
+    /** Counts pending acquisitions as borrowers, including before Hikari creates a connection. */
+    private synchronized boolean retireIfIdle() {
+        if (retired || borrowers != 0) return false;
+        retired = true;
+        return true;
     }
 
     private void returned() {
@@ -179,18 +194,49 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
 
     private void closeIfDrained() {
         synchronized (this) {
-            if (!retired || borrowers != 0 || physicallyClosed) return;
-            physicallyClosed = true;
+            if (!retired || borrowers != 0 || closeStarted) return;
+            closeStarted = true;
         }
-        // Pool shutdown and reservation callbacks never run under the pool monitor.
-        try { ds.close(); } finally { afterClose.run(); }
+        // A cancelled borrower must not interrupt Hikari halfway through shutdown and
+        // release a reservation while its physical connections are still closing.
+        Thread.ofVirtual().name("lingye-business-pool-close").start(() -> {
+            try {
+                ds.close();
+                afterClose.run();
+                closeCompleted.complete(null);
+            } catch (Throwable error) { closeCompleted.completeExceptionally(error); }
+        });
+    }
+
+    private void awaitClose(long deadlineNanos) throws SQLTimeoutException {
+        try {
+            long remaining = deadlineNanos - System.nanoTime();
+            if (remaining <= 0) throw new java.util.concurrent.TimeoutException();
+            closeCompleted.get(remaining, java.util.concurrent.TimeUnit.NANOSECONDS);
+        } catch (java.util.concurrent.TimeoutException | InterruptedException timeout) {
+            if (timeout instanceof InterruptedException) Thread.currentThread().interrupt();
+            throw new SQLTimeoutException("等待业务连接池回收超时或取消，尚未开始事务", "57014", timeout);
+        } catch (java.util.concurrent.ExecutionException error) {
+            throw new IllegalStateException("无法关闭业务连接池", error.getCause());
+        }
     }
 
     public static final class SimpleRegistry implements Registry {
-        private final Map<String, BusinessDataSourcePool> pools = new ConcurrentHashMap<>();
+        private final Map<String, RegisteredPool> pools = new ConcurrentHashMap<>();
+        private final Map<Object, HikariBusinessDataSourcePool> ownedPools = new java.util.HashMap<>();
         private final Map<String, Integer> reserved = new java.util.HashMap<>();
         private final int sourceRevisionCapacity;
         private boolean closed;
+        private long accessSequence;
+
+        private static final class RegisteredPool {
+            final String sourceId;
+            final HikariBusinessDataSourcePool pool;
+            long lastUsed;
+            RegisteredPool(String sourceId, HikariBusinessDataSourcePool pool, long lastUsed) {
+                this.sourceId = sourceId; this.pool = pool; this.lastUsed = lastUsed;
+            }
+        }
 
         public SimpleRegistry() { this(BusinessExecutionSettings.configured().sourceRevisionCapacity()); }
         public SimpleRegistry(int sourceRevisionCapacity) {
@@ -199,27 +245,60 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
         }
 
         @Override
-        public synchronized BusinessDataSourcePool getOrCreate(String key, PoolConfig config) {
+        public BusinessDataSourcePool getOrCreate(String key, PoolConfig config) {
             int revisionSeparator = key.lastIndexOf('@');
             return getOrCreate(revisionSeparator < 0 ? key : key.substring(0, revisionSeparator), key, config);
         }
 
-        public synchronized BusinessDataSourcePool getOrCreate(String sourceId, String key, PoolConfig config) {
-            if (closed) throw new IllegalStateException("连接池注册表已关闭");
-            BusinessDataSourcePool existing = pools.get(key);
-            if (existing != null) return existing;
-            int capacity = Math.max(1, config.maximumPoolSize());
-            int used = reserved.getOrDefault(sourceId, 0);
-            if (capacity > sourceRevisionCapacity - used) throw SourceAdmission.busy();
-            reserved.put(sourceId, used + capacity);
+        public BusinessDataSourcePool getOrCreate(String sourceId, String key, PoolConfig config) {
             try {
-                var pool = new HikariBusinessDataSourcePool(key, config, () -> releaseCapacity(sourceId, capacity));
-                pools.put(key, pool);
-                return pool;
-            } catch (RuntimeException | Error error) { releaseCapacity(sourceId, capacity); throw error; }
+                return getOrCreate(sourceId, key, config,
+                        System.nanoTime() + Math.max(1000L, config.connectionTimeoutMs()) * 1_000_000L);
+            } catch (SQLTimeoutException timeout) { throw SourceAdmission.busy(); }
         }
 
-        private synchronized void releaseCapacity(String sourceId, int capacity) {
+        public BusinessDataSourcePool getOrCreate(String sourceId, String key, PoolConfig config, long deadlineNanos) throws SQLTimeoutException {
+            int capacity = Math.max(1, config.maximumPoolSize());
+            while (true) {
+                HikariBusinessDataSourcePool retiring = null;
+                synchronized (this) {
+                    if (closed) throw new IllegalStateException("连接池注册表已关闭");
+                    if (Thread.currentThread().isInterrupted() || deadlineNanos - System.nanoTime() <= 0)
+                        throw new SQLTimeoutException("等待业务连接池超时或取消，尚未开始事务", "57014");
+                    RegisteredPool existing = pools.get(key);
+                    if (existing != null) { existing.lastUsed = ++accessSequence; return existing.pool; }
+                    int used = reserved.getOrDefault(sourceId, 0);
+                    if (capacity <= sourceRevisionCapacity - used) {
+                        reserved.put(sourceId, used + capacity);
+                        Object ownership = new Object();
+                        try {
+                            var pool = new HikariBusinessDataSourcePool(key, config, () -> releaseCapacity(sourceId, capacity, ownership));
+                            ownedPools.put(ownership, pool);
+                            pools.put(key, new RegisteredPool(sourceId, pool, ++accessSequence));
+                            return pool;
+                        } catch (RuntimeException | Error error) { releaseCapacity(sourceId, capacity, ownership); throw error; }
+                    }
+                    if (capacity > sourceRevisionCapacity) throw SourceAdmission.busy();
+                    var candidates = pools.entrySet().stream().filter(entry -> entry.getValue().sourceId.equals(sourceId))
+                            .sorted(java.util.Comparator.comparingLong(entry -> entry.getValue().lastUsed)).toList();
+                    for (var candidate : candidates) {
+                        if (candidate.getValue().pool.retireIfIdle()) {
+                            pools.remove(candidate.getKey());
+                            retiring = candidate.getValue().pool;
+                            break;
+                        }
+                    }
+                    if (retiring == null) throw SourceAdmission.busy();
+                }
+                // A live frozen revision may be recreated later. Its reservation remains
+                // charged until shutdown actually completes, without holding the registry lock.
+                retiring.closeIfDrained();
+                retiring.awaitClose(deadlineNanos);
+            }
+        }
+
+        private synchronized void releaseCapacity(String sourceId, int capacity, Object ownership) {
+            ownedPools.remove(ownership);
             int remaining = reserved.getOrDefault(sourceId, 0) - capacity;
             if (remaining == 0) reserved.remove(sourceId); else reserved.put(sourceId, remaining);
         }
@@ -230,22 +309,26 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
 
         @Override
         public Optional<BusinessDataSourcePool> get(String key) {
-            return Optional.ofNullable(pools.get(key));
+            RegisteredPool entry = pools.get(key);
+            return entry == null ? Optional.empty() : Optional.of(entry.pool);
         }
 
         @Override
         public void evict(String key) {
-            BusinessDataSourcePool removed = pools.remove(key);
-            if (removed != null) {
-                removed.close();
-            }
+            RegisteredPool removed;
+            synchronized (this) { removed = pools.remove(key); }
+            if (removed != null) removed.pool.retire();
         }
 
         /** Retire unreferenced pools; in-flight borrowers close the pool when the final lease returns. */
         public void retainKeys(java.util.Set<String> liveKeys) {
-            for (var entry : pools.entrySet()) {
-                if (!liveKeys.contains(entry.getKey()) && pools.remove(entry.getKey(), entry.getValue())) entry.getValue().close();
+            java.util.List<HikariBusinessDataSourcePool> retiring = new java.util.ArrayList<>();
+            synchronized (this) {
+                for (var entry : pools.entrySet()) {
+                    if (!liveKeys.contains(entry.getKey()) && pools.remove(entry.getKey(), entry.getValue())) retiring.add(entry.getValue().pool);
+                }
             }
+            retiring.forEach(HikariBusinessDataSourcePool::retire);
         }
 
         @Override
@@ -254,10 +337,15 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
             synchronized (this) {
                 if (closed) return;
                 closed = true;
-                retiring = java.util.List.copyOf(pools.values());
+                retiring = new java.util.ArrayList<>(ownedPools.values());
                 pools.clear();
             }
-            retiring.forEach(BusinessDataSourcePool::close);
+            RuntimeException failure = null;
+            for (BusinessDataSourcePool pool : retiring) {
+                try { pool.close(); }
+                catch (RuntimeException error) { if (failure == null) failure = error; else failure.addSuppressed(error); }
+            }
+            if (failure != null) throw failure;
         }
     }
 }
