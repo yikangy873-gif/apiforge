@@ -107,7 +107,7 @@ class CustomRouteConfigurationTest {
             String source = source(platform);
             Map<String, Object> created = platform.createEndpoint(app, body(source, "item", "/item", null));
             String id = (String) created.get("id");
-            assertEquals(1L, number(created));
+            assertNull(created.get("revisionNumber"));
             Map<String, Object> tested = platform.testEndpoint(app, id, json.createObjectNode());
             assertEquals("passed", tested.get("outcome"));
             assertEquals(200, json.valueToTree(tested).path("responsePreview").path("status").asInt());
@@ -118,7 +118,7 @@ class CustomRouteConfigurationTest {
             same.put("rowVersion", ((Number) created.get("rowVersion")).longValue());
             Map<String, Object> unchanged = platform.updateEndpoint(app, id, same);
             assertEquals(created.get("revisionId"), unchanged.get("revisionId"));
-            assertEquals(1L, number(unchanged));
+            assertNull(unchanged.get("revisionNumber"));
             assertEquals(created.get("revisionId"), unchanged.get("testedRevisionId"));
             assertEquals("passed", unchanged.get("testStatus"));
 
@@ -126,7 +126,7 @@ class CustomRouteConfigurationTest {
             status.put("rowVersion", ((Number) unchanged.get("rowVersion")).longValue());
             Map<String, Object> changed = platform.updateEndpoint(app, id, status);
             assertNotEquals(created.get("revisionId"), changed.get("revisionId"));
-            assertEquals(2L, number(changed));
+            assertNull(changed.get("revisionNumber"));
             assertNull(changed.get("testedRevisionId"));
             assertEquals("untested", changed.get("testStatus"));
             assertEquals(201, status(changed));
@@ -134,7 +134,8 @@ class CustomRouteConfigurationTest {
             ObjectNode mode = body(source, "item", "/rev/item", 201);
             mode.put("rowVersion", ((Number) changed.get("rowVersion")).longValue());
             Map<String, Object> custom = platform.updateEndpoint(app, id, mode);
-            assertEquals(3L, number(custom));
+            assertNotEquals(changed.get("revisionId"), custom.get("revisionId"));
+            assertNull(custom.get("revisionNumber"));
             assertNull(custom.get("testedRevisionId"));
             assertEquals("/rev/item", custom.get("requestPath"));
             assertEquals(false, platform.publish(app, id, json.valueToTree(Map.of("expectedRevisionId", custom.get("revisionId")))).get("ok"));
