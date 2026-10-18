@@ -97,7 +97,7 @@ public final class Platform implements AutoCloseable {
         this.repository = repository;
         this.businessSettings = businessSettings;
         this.sourceAdmission = new SourceAdmission(businessSettings.admission());
-        this.pools = new com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry(businessSettings.sourceRevisionCapacity());
+        this.pools = new com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry(businessSettings.sourceRevisionCapacity(), businessSettings.testRevisionCapacity());
         if (repository != null) repository.retain();
         try {
             Files.createDirectories(dataDir);
@@ -226,7 +226,7 @@ public final class Platform implements AutoCloseable {
             catch (com.lingye.server.sql.SqlFault error) { throw executionTimeout(); }
             if (!pooledSessions) return sessions.open(source, secrets, remaining);
             Platform owner = callOwner == null ? this : callOwner;
-            return owner.openPooled(source, deadline, !livePoolKeys().contains(source.id + "@" + source.configVersion));
+            return owner.openPooled(source, deadline, !livePoolKeys().contains(source.id + "@" + source.configVersion), kind);
         });
     }
 
@@ -238,21 +238,27 @@ public final class Platform implements AutoCloseable {
         return new RuleException(504, "超过总执行超时", null, "超时", null, RuleException.newErrorId(), "TIMEOUT");
     }
 
-    private SqlSession openPooled(Source source, long deadline, boolean temporary) {
+    private SqlSession openPooled(Source source, long deadline, boolean temporary, SourceAdmission.Kind kind) {
         String password = secrets.decrypt(source.passwordCipher);
         try {
             PgConnections.requireSafe(source.host, source.port, source.database, source.schema, source.username);
+            boolean temporaryTest = temporary && kind == SourceAdmission.Kind.TEST;
             var config = new com.lingye.server.datasource.BusinessDataSourcePool.PoolConfig(
                 PgConnections.jdbcUrl(source.host, source.port, source.database, parseOptions(source.options)),
-                source.username, password, source.schema, businessSettings.maximumPoolSize(), businessSettings.minimumIdle(), businessSettings.connectionWaitMs());
-            String key = source.id + "@" + source.configVersion;
+                source.username, password, source.schema,
+                kind == SourceAdmission.Kind.TEST ? (temporaryTest ? 1 : businessSettings.testPoolSize()) : businessSettings.maximumPoolSize(),
+                kind == SourceAdmission.Kind.TEST ? 0 : businessSettings.minimumIdle(), businessSettings.connectionWaitMs());
+            String key = source.id + "@" + source.configVersion + (kind == SourceAdmission.Kind.TEST ? "#test" : "");
+            // Each historical session retires its pool immediately after borrowing. A
+            // unique single-connection pool prevents concurrent trials sharing that window.
+            if (temporaryTest) key += ":" + java.util.UUID.randomUUID();
             long connectionDeadline = Math.min(deadline, System.nanoTime() + businessSettings.connectionWaitMs() * 1_000_000L);
             try {
                 while (true) {
                     if (Thread.currentThread().isInterrupted() || connectionDeadline - System.nanoTime() <= 0)
                         throw new java.sql.SQLTimeoutException("等待业务连接超时或取消，尚未开始事务", "57014");
                     try {
-                        return new JdbcSqlSession(pools.getOrCreate(source.id, key, config, connectionDeadline).borrow(connectionDeadline), source.schema);
+                        return new JdbcSqlSession(pools.getOrCreate(source.id, key, config, kind, connectionDeadline).borrow(connectionDeadline), source.schema);
                     } catch (com.lingye.server.datasource.PoolRetiredException retired) {
                         // Idle cache eviction may race with the lookup. No connection was
                         // acquired and no SQL began; retry only within the original deadline.
@@ -2928,6 +2934,7 @@ public final class Platform implements AutoCloseable {
             JsonNode frozen = endpoint.publishedSnapshot.frozenSource;
             keys.add(frozen.path("id").asString() + "@" + frozen.path("configVersion").asLong(1));
         }
+        for (String key : List.copyOf(keys)) keys.add(key + "#test");
         return keys;
     }
 

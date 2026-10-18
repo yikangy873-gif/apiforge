@@ -225,23 +225,34 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
         private final Map<String, RegisteredPool> pools = new ConcurrentHashMap<>();
         private final Map<Object, HikariBusinessDataSourcePool> ownedPools = new java.util.HashMap<>();
         private final Map<String, Integer> reserved = new java.util.HashMap<>();
+        private final Map<String, Integer> testReserved = new java.util.HashMap<>();
         private final int sourceRevisionCapacity;
+        private final int testRevisionCapacity;
         private boolean closed;
         private long accessSequence;
 
         private static final class RegisteredPool {
             final String sourceId;
             final HikariBusinessDataSourcePool pool;
+            final SourceAdmission.Kind kind;
             long lastUsed;
-            RegisteredPool(String sourceId, HikariBusinessDataSourcePool pool, long lastUsed) {
-                this.sourceId = sourceId; this.pool = pool; this.lastUsed = lastUsed;
+            RegisteredPool(String sourceId, HikariBusinessDataSourcePool pool, SourceAdmission.Kind kind, long lastUsed) {
+                this.sourceId = sourceId; this.pool = pool; this.kind = kind; this.lastUsed = lastUsed;
             }
         }
 
-        public SimpleRegistry() { this(BusinessExecutionSettings.configured().sourceRevisionCapacity()); }
+        public SimpleRegistry() { this(BusinessExecutionSettings.configured()); }
+        private SimpleRegistry(BusinessExecutionSettings settings) {
+            this(settings.sourceRevisionCapacity(), settings.testRevisionCapacity());
+        }
         public SimpleRegistry(int sourceRevisionCapacity) {
-            if (sourceRevisionCapacity < 1) throw new IllegalArgumentException("Source revision pool capacity must be positive");
+            this(sourceRevisionCapacity, 0);
+        }
+        public SimpleRegistry(int sourceRevisionCapacity, int testRevisionCapacity) {
+            if (sourceRevisionCapacity < 1 || testRevisionCapacity < 0 || testRevisionCapacity >= sourceRevisionCapacity)
+                throw new IllegalArgumentException("Invalid source revision or test pool capacity");
             this.sourceRevisionCapacity = sourceRevisionCapacity;
+            this.testRevisionCapacity = testRevisionCapacity;
         }
 
         @Override
@@ -258,7 +269,14 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
         }
 
         public BusinessDataSourcePool getOrCreate(String sourceId, String key, PoolConfig config, long deadlineNanos) throws SQLTimeoutException {
+            return getOrCreate(sourceId, key, config, SourceAdmission.Kind.PUBLISHED, deadlineNanos);
+        }
+
+        public BusinessDataSourcePool getOrCreate(String sourceId, String key, PoolConfig config, SourceAdmission.Kind kind, long deadlineNanos) throws SQLTimeoutException {
+            java.util.Objects.requireNonNull(kind, "Pool purpose is required");
             int capacity = Math.max(1, config.maximumPoolSize());
+            if (capacity > sourceRevisionCapacity || kind == SourceAdmission.Kind.TEST && capacity > testRevisionCapacity)
+                throw SourceAdmission.busy();
             while (true) {
                 HikariBusinessDataSourcePool retiring = null;
                 synchronized (this) {
@@ -266,20 +284,27 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
                     if (Thread.currentThread().isInterrupted() || deadlineNanos - System.nanoTime() <= 0)
                         throw new SQLTimeoutException("等待业务连接池超时或取消，尚未开始事务", "57014");
                     RegisteredPool existing = pools.get(key);
-                    if (existing != null) { existing.lastUsed = ++accessSequence; return existing.pool; }
+                    if (existing != null) {
+                        if (!existing.sourceId.equals(sourceId) || existing.kind != kind)
+                            throw new IllegalArgumentException("A pool key cannot mix source identities or execution purposes");
+                        existing.lastUsed = ++accessSequence; return existing.pool;
+                    }
                     int used = reserved.getOrDefault(sourceId, 0);
-                    if (capacity <= sourceRevisionCapacity - used) {
+                    int testUsed = testReserved.getOrDefault(sourceId, 0);
+                    boolean testFull = kind == SourceAdmission.Kind.TEST && capacity > testRevisionCapacity - testUsed;
+                    if (capacity <= sourceRevisionCapacity - used && !testFull) {
                         reserved.put(sourceId, used + capacity);
+                        if (kind == SourceAdmission.Kind.TEST) testReserved.put(sourceId, testUsed + capacity);
                         Object ownership = new Object();
                         try {
-                            var pool = new HikariBusinessDataSourcePool(key, config, () -> releaseCapacity(sourceId, capacity, ownership));
+                            var pool = new HikariBusinessDataSourcePool(key, config, () -> releaseCapacity(sourceId, capacity, kind, ownership));
                             ownedPools.put(ownership, pool);
-                            pools.put(key, new RegisteredPool(sourceId, pool, ++accessSequence));
+                            pools.put(key, new RegisteredPool(sourceId, pool, kind, ++accessSequence));
                             return pool;
-                        } catch (RuntimeException | Error error) { releaseCapacity(sourceId, capacity, ownership); throw error; }
+                        } catch (RuntimeException | Error error) { releaseCapacity(sourceId, capacity, kind, ownership); throw error; }
                     }
-                    if (capacity > sourceRevisionCapacity) throw SourceAdmission.busy();
                     var candidates = pools.entrySet().stream().filter(entry -> entry.getValue().sourceId.equals(sourceId))
+                            .filter(entry -> !testFull || entry.getValue().kind == SourceAdmission.Kind.TEST)
                             .sorted(java.util.Comparator.comparingLong(entry -> entry.getValue().lastUsed)).toList();
                     for (var candidate : candidates) {
                         if (candidate.getValue().pool.retireIfIdle()) {
@@ -297,14 +322,22 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
             }
         }
 
-        private synchronized void releaseCapacity(String sourceId, int capacity, Object ownership) {
+        private synchronized void releaseCapacity(String sourceId, int capacity, SourceAdmission.Kind kind, Object ownership) {
             ownedPools.remove(ownership);
             int remaining = reserved.getOrDefault(sourceId, 0) - capacity;
             if (remaining == 0) reserved.remove(sourceId); else reserved.put(sourceId, remaining);
+            if (kind == SourceAdmission.Kind.TEST) {
+                int testRemaining = testReserved.getOrDefault(sourceId, 0) - capacity;
+                if (testRemaining == 0) testReserved.remove(sourceId); else testReserved.put(sourceId, testRemaining);
+            }
         }
 
         public synchronized int reservedCapacity(String sourceId) {
             return reserved.getOrDefault(sourceId, 0);
+        }
+
+        public synchronized int reservedTestCapacity(String sourceId) {
+            return testReserved.getOrDefault(sourceId, 0);
         }
 
         @Override

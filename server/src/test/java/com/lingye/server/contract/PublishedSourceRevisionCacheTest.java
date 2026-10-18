@@ -67,6 +67,8 @@ class PublishedSourceRevisionCacheTest {
             String id = (String) endpoint.get("id");
             assertEquals("passed", platform.testEndpoint(app, id, json.createObjectNode()).get("outcome"));
             assertEquals(true, platform.publish(app, id, json.createObjectNode().put("expectedRevisionId", (String) endpoint.get("revisionId"))).get("ok"));
+            platform.openInvoke("POST", "retirement/once", json.createObjectNode());
+            try (var connection = pg.connection()) { connection.createStatement().execute("TRUNCATE retirement_calls"); }
             var field = Platform.class.getDeclaredField("pools"); field.setAccessible(true);
             var registry = (HikariBusinessDataSourcePool.SimpleRegistry) field.get(platform);
             var sequence = HikariBusinessDataSourcePool.SimpleRegistry.class.getDeclaredField("accessSequence"); sequence.setAccessible(true);
@@ -116,9 +118,9 @@ class PublishedSourceRevisionCacheTest {
                     catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }
                 }
             });
-            var open = Platform.class.getDeclaredMethod("openPooled", Platform.Source.class, long.class, boolean.class); open.setAccessible(true);
+            var open = Platform.class.getDeclaredMethod("openPooled", Platform.Source.class, long.class, boolean.class, com.lingye.server.datasource.SourceAdmission.Kind.class); open.setAccessible(true);
             var request = executor.submit(() -> {
-                try { open.invoke(platform, savedSource, System.nanoTime() + 2_000_000_000L, true); throw new AssertionError("The connection must fail before SQL"); }
+                try { open.invoke(platform, savedSource, System.nanoTime() + 2_000_000_000L, true, com.lingye.server.datasource.SourceAdmission.Kind.PUBLISHED); throw new AssertionError("The connection must fail before SQL"); }
                 catch (java.lang.reflect.InvocationTargetException error) { return error.getCause(); }
             });
             try {

@@ -20,6 +20,9 @@ class BusinessExecutionSettingsTest {
         assertThrows(IllegalArgumentException.class, () -> new BusinessExecutionSettings(limits, 4, 0, 1000, 16));
         assertThrows(IllegalArgumentException.class, () -> new BusinessExecutionSettings(limits, 8, 0, 0, 16));
         assertThrows(IllegalArgumentException.class, () -> new BusinessExecutionSettings(limits, 8, 0, 1000, 4));
+        assertThrows(IllegalArgumentException.class, () -> new BusinessExecutionSettings(limits, 8, 0, 1000, 8));
+        assertThrows(IllegalArgumentException.class, () -> new BusinessExecutionSettings(limits, 8, 0, 1000, 9));
+        assertDoesNotThrow(() -> new BusinessExecutionSettings(limits, 8, 0, 1000, 10));
         assertDoesNotThrow(() -> new BusinessExecutionSettings(limits, 8, 0, 1000, 16));
     }
 }
