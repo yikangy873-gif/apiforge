@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onServerPrefetch, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Plus, Trash2, Layers, Search, FolderKanban, FolderPlus,
-  ArrowRight, AlertTriangle, X, Database
+  ArrowRight, AlertTriangle, AlertCircle, X, Database
 } from 'lucide-vue-next'
 import * as api from '../api/client'
 import type { App } from '../types'
@@ -12,14 +12,23 @@ const router = useRouter()
 const apps = ref<App[]>([])
 const loading = ref(true)
 const open = ref(false)
+const props = defineProps<{
+  initialAppToDelete?: App | null
+  initialDeleting?: boolean
+  initialDeleteError?: string
+  initialRefreshError?: string
+}>()
+
 const name = ref('')
 const code = ref('')
 const error = ref('')
+const refreshError = ref(props.initialRefreshError || '')
 const search = ref('')
 
 // Deletion modal state
-const appToDelete = ref<App | null>(null)
-const deleting = ref(false)
+const appToDelete = ref<App | null>(props.initialAppToDelete || null)
+const deleting = ref(props.initialDeleting || false)
+const deleteError = ref(props.initialDeleteError || '')
 
 async function reload() {
   loading.value = true
@@ -31,6 +40,7 @@ async function reload() {
 }
 
 onMounted(reload)
+onServerPrefetch(reload)
 
 const filteredApps = computed(() => {
   const q = search.value.trim().toLowerCase()
@@ -71,22 +81,75 @@ async function create() {
 }
 
 function promptDelete(app: App) {
+  if (deleting.value) return
+  deleteError.value = ''
   appToDelete.value = app
 }
 
+function cancelDelete() {
+  if (deleting.value) return
+  appToDelete.value = null
+  deleteError.value = ''
+}
+
 async function confirmDelete() {
-  if (!appToDelete.value || deleting.value) return
+  const target = appToDelete.value
+  if (!target || deleting.value) return
   deleting.value = true
+  deleteError.value = ''
   try {
-    await api.deleteApp(appToDelete.value.id)
-    appToDelete.value = null
+    await api.deleteApp(target.id)
+  } catch (err) {
+    deleteError.value = err instanceof Error ? err.message : '删除失败'
+    deleting.value = false
+    return
+  }
+
+  // 仅在成功删除后关闭对话框，先行移除本地已删除目标以避免误导用户重复删除
+  appToDelete.value = null
+  deleting.value = false
+  apps.value = apps.value.filter(a => a.id !== target.id)
+  refreshError.value = ''
+
+  try {
     await reload()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '删除失败'
-  } finally {
-    deleting.value = false
+    const refreshMsg = err instanceof Error ? err.message : '网络异常'
+    refreshError.value = `应用「${target.name}」已成功删除，但刷新应用列表失败（${refreshMsg}）。`
   }
 }
+
+async function retryRefresh() {
+  refreshError.value = ''
+  try {
+    await reload()
+  } catch (err) {
+    const refreshMsg = err instanceof Error ? err.message : '网络异常'
+    refreshError.value = `刷新应用列表仍失败（${refreshMsg}）。`
+  }
+}
+
+const appDeletePromptText = computed(() => {
+  if (!appToDelete.value) return ''
+  return `确定删除应用「${appToDelete.value.name}」（${appToDelete.value.code}）？此操作不可撤销。删除后将一并移除该应用及其包含的所有接口配置、SQL 资产与历史版本修订；所属已发布接口将停止新请求调用，在途请求可执行完成；业务数据库数据、共享数据源与历史调用日志将保留。`
+})
+
+defineExpose({
+  apps,
+  loading,
+  error,
+  refreshError,
+  search,
+  appToDelete,
+  appDeletePromptText,
+  deleting,
+  deleteError,
+  promptDelete,
+  cancelDelete,
+  confirmDelete,
+  retryRefresh,
+  reload,
+})
 </script>
 
 <template>
@@ -138,6 +201,20 @@ async function confirmDelete() {
       </div>
     </div>
 
+    <!-- Page Refresh Alert Banner -->
+    <div v-if="refreshError" class="badbox page-refresh-alert" role="alert">
+      <div class="alert-content">
+        <AlertCircle :size="16" class="alert-ico" />
+        <span>{{ refreshError }}</span>
+      </div>
+      <div class="alert-actions">
+        <button type="button" class="btn btn-sm ghost alert-retry-btn" @click="retryRefresh">重试刷新</button>
+        <button type="button" class="alert-close-btn" aria-label="关闭提示" @click="refreshError = ''">
+          <X :size="14" />
+        </button>
+      </div>
+    </div>
+
     <!-- Application Cards Grid -->
     <div v-if="loading" class="empty-loading">
       <p>正在加载应用列表…</p>
@@ -163,7 +240,8 @@ async function confirmDelete() {
             aria-label="删除应用"
             @click.stop="promptDelete(app)"
           >
-            <Trash2 :size="14" />
+            <Trash2 :size="13" />
+            <span>删除</span>
           </button>
         </div>
 
@@ -249,7 +327,7 @@ async function confirmDelete() {
     </div>
 
     <!-- Confirm Delete Modal Dialog -->
-    <div v-if="appToDelete" class="modal-shade confirm-modal-shade" @click.self="appToDelete = null">
+    <div v-if="appToDelete" class="modal-shade confirm-modal-shade" @click.self="cancelDelete">
       <section class="modal-dialog confirm-dialog" role="dialog" aria-modal="true" aria-label="确认删除应用">
         <div class="confirm-dialog-header">
           <div class="confirm-icon-wrap danger">
@@ -259,7 +337,7 @@ async function confirmDelete() {
             <h3 class="confirm-title">确认删除应用</h3>
             <span class="confirm-sub">高危操作：此操作不可撤销</span>
           </div>
-          <button type="button" class="dialog-close-btn" aria-label="关闭" @click="appToDelete = null">
+          <button type="button" class="dialog-close-btn" aria-label="关闭" :disabled="deleting" @click="cancelDelete">
             <X :size="16" />
           </button>
         </div>
@@ -268,13 +346,17 @@ async function confirmDelete() {
           <p class="confirm-dialog-text">
             确定删除应用 <strong>「{{ appToDelete.name }}」</strong>（<code>{{ appToDelete.code }}</code>）？
           </p>
-          <p v-if="appToDelete.endpointCount" class="del-warn-note">
-            ⚠️ 注意：该应用下包含 <strong>{{ appToDelete.endpointCount }}</strong> 个已配置的接口，删除应用将一并彻底移除它们！
+          <p class="del-scope-note">
+            此操作不可撤销。删除后将一并移除该应用及其包含的所有接口配置、SQL 资产与历史版本修订；所属已发布接口将停止新请求调用，在途请求可执行完成；业务数据库数据、共享数据源与历史调用日志将保留。
           </p>
+          <p v-if="appToDelete.endpointCount" class="del-warn-note">
+            ⚠️ 注意：该应用当前挂载有 <strong>{{ appToDelete.endpointCount }}</strong> 个已配置的接口，删除应用将一并彻底移除它们！
+          </p>
+          <p v-if="deleteError" class="badbox del-error" role="alert">{{ deleteError }}</p>
         </div>
 
         <div class="confirm-dialog-footer">
-          <button type="button" class="btn ghost btn-sm" :disabled="deleting" @click="appToDelete = null">
+          <button type="button" class="btn ghost btn-sm" :disabled="deleting" @click="cancelDelete">
             取消
           </button>
           <button
@@ -527,20 +609,23 @@ async function confirmDelete() {
 }
 
 .app-card-del-btn {
-  border: none;
-  background: transparent;
-  color: #94a3b8;
+  border: 1px solid #fee2e2;
+  background: #fff5f5;
+  color: #dc2626;
   cursor: pointer;
-  padding: 6px;
+  padding: 4px 8px;
   border-radius: 6px;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
   transition: all 0.15s;
 }
 
 .app-card-del-btn:hover {
   background: #fee2e2;
-  color: #dc2626;
+  color: #b91c1c;
 }
 
 .app-card-middle {
@@ -680,5 +765,60 @@ async function confirmDelete() {
   padding: 8px 10px;
   border-radius: 6px;
   line-height: 1.5;
+}
+
+.del-scope-note {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.5;
+}
+
+.del-error {
+  margin-top: 10px;
+}
+
+.page-refresh-alert {
+  margin: 16px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+}
+
+.alert-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.alert-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.alert-retry-btn {
+  padding: 3px 8px;
+  font-size: 12px;
+  height: auto;
+}
+
+.alert-close-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 2px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+
+.alert-close-btn:hover {
+  color: #64748b;
+  background: rgba(0, 0, 0, 0.05);
 }
 </style>

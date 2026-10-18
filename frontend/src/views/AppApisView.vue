@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, onServerPrefetch, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Plus, Database, ArrowLeft, CheckCircle2, XCircle, Clock,
-  AlertCircle, Search, Layers, FileCode2, ArrowRight
+  AlertCircle, AlertTriangle, Search, Layers, FileCode2, ArrowRight, Trash2, X
 } from 'lucide-vue-next'
 import * as api from '../api/client'
 import { summaryIsPublished, summaryResponseFormatLabel } from '../open/call'
@@ -18,15 +18,51 @@ const methodOptions = [
   { label: 'DELETE', value: 'DELETE', badge: 'DELETE' },
 ]
 
+const props = defineProps<{
+  initialApp?: App | null
+  initialRows?: EndpointSummary[]
+  initialAppToDelete?: App | null
+  initialDeletingApp?: boolean
+  initialDeleteAppError?: string
+  initialEndpointToDelete?: EndpointSummary | null
+  initialDeletingEndpoint?: boolean
+  initialDeleteEndpointError?: string
+  initialRefreshError?: string
+  initialLoading?: boolean
+}>()
+
 const route = useRoute()
 const router = useRouter()
-const app = ref<App | null>(null)
-const rows = ref<EndpointSummary[]>([])
-const loading = ref(true)
+const app = ref<App | null>(props.initialApp || null)
+const rows = ref<EndpointSummary[]>(props.initialRows || [])
+const loading = ref(props.initialLoading !== undefined ? props.initialLoading : true)
 const error = ref('')
+const refreshError = ref(props.initialRefreshError || '')
 const search = ref('')
 const filterStatus = ref<'all' | 'published' | 'draft'>('all')
 const filterMethod = ref<string>('all')
+
+// Deletion modal states
+const appToDelete = ref<App | null>(props.initialAppToDelete || null)
+const deletingApp = ref(props.initialDeletingApp || false)
+const deleteAppError = ref(props.initialDeleteAppError || '')
+
+const endpointToDelete = ref<EndpointSummary | null>(props.initialEndpointToDelete || null)
+const deletingEndpoint = ref(props.initialDeletingEndpoint || false)
+const deleteEndpointError = ref(props.initialDeleteEndpointError || '')
+
+// Generation/lifecycle guards
+let activeSeq = 0
+let deletionGeneration = 0
+const isUnmounted = ref(false)
+
+function currentDeletion(generation: number, appId: string): boolean {
+  return (
+    !isUnmounted.value &&
+    generation === deletionGeneration &&
+    String(route.params.appId || '') === appId
+  )
+}
 
 function statusText(status: TestStatus): string {
   if (status === 'passed') return '测试通过'
@@ -44,23 +80,58 @@ function formatLabel(row: EndpointSummary): string {
 }
 
 async function reload() {
+  activeSeq++
+  const seq = activeSeq
+  const targetAppId = String(route.params.appId || '')
+  if (!targetAppId) return
+
   error.value = ''
   loading.value = true
-  const appId = String(route.params.appId || '')
+
   try {
-    app.value = await api.getApp(appId)
-    const list = await api.listEndpoints(appId)
+    const appData = await api.getApp(targetAppId)
+    const list = await api.listEndpoints(targetAppId)
+    if (isUnmounted.value || seq !== activeSeq || String(route.params.appId || '') !== targetAppId) {
+      return
+    }
+    app.value = appData
     rows.value = Array.isArray(list) ? list : []
   } catch (err) {
+    if (isUnmounted.value || seq !== activeSeq || String(route.params.appId || '') !== targetAppId) {
+      return
+    }
     app.value = null
     error.value = err instanceof Error ? err.message : '加载失败'
   } finally {
-    loading.value = false
+    if (!isUnmounted.value && seq === activeSeq && String(route.params.appId || '') === targetAppId) {
+      loading.value = false
+    }
   }
 }
 
-onMounted(reload)
-watch(() => route.params.appId, reload)
+onMounted(() => {
+  reload()
+})
+
+onServerPrefetch(reload)
+
+onBeforeUnmount(() => {
+  isUnmounted.value = true
+  activeSeq++
+})
+
+watch(() => route.params.appId, (newId, oldId) => {
+  if (newId !== oldId) {
+    deletionGeneration++
+    appToDelete.value = null
+    endpointToDelete.value = null
+    deleteAppError.value = ''
+    deleteEndpointError.value = ''
+    deletingApp.value = false
+    deletingEndpoint.value = false
+    reload()
+  }
+})
 
 const publishedCount = computed(() => rows.value.filter(r => summaryIsPublished(r)).length)
 const draftCount = computed(() => rows.value.filter(r => !summaryIsPublished(r)).length)
@@ -88,6 +159,189 @@ const filteredRows = computed(() => {
 function openRow(row: EndpointSummary) {
   router.push(`/apps/${row.appId}/endpoints/${row.id}`)
 }
+
+// Application Deletion Handlers
+function promptDeleteApp() {
+  if (deletingApp.value || deletingEndpoint.value) return
+  deleteAppError.value = ''
+  appToDelete.value = app.value ? { ...app.value } : null
+}
+
+function cancelDeleteApp() {
+  if (deletingApp.value) return
+  appToDelete.value = null
+  deleteAppError.value = ''
+}
+
+async function confirmDeleteApp() {
+  const target = appToDelete.value
+  if (!target || deletingApp.value) return
+  deletionGeneration++
+  const gen = deletionGeneration
+  deletingApp.value = true
+  deleteAppError.value = ''
+  const currentAppId = target.id
+
+  try {
+    await api.deleteApp(currentAppId)
+  } catch (err) {
+    if (!currentDeletion(gen, currentAppId)) {
+      return
+    }
+    deleteAppError.value = err instanceof Error ? err.message : '删除应用失败'
+    deletingApp.value = false
+    return
+  }
+
+  if (!currentDeletion(gen, currentAppId)) {
+    return
+  }
+  appToDelete.value = null
+  deletingApp.value = false
+
+  await router.push('/')
+}
+
+const appDeletePromptText = computed(() => {
+  if (!appToDelete.value) return ''
+  return `确定删除应用「${appToDelete.value.name}」（${appToDelete.value.code}）？此操作不可撤销。删除后将一并移除该应用及其包含的所有接口配置、SQL 资产与历史版本修订；所属已发布接口将停止新请求调用，在途请求可执行完成；业务数据库数据、共享数据源与历史调用日志将保留。`
+})
+
+// Endpoint Deletion Handlers
+function promptDeleteEndpoint(row: EndpointSummary) {
+  if (deletingEndpoint.value || deletingApp.value) return
+  deleteEndpointError.value = ''
+  endpointToDelete.value = { ...row }
+}
+
+function cancelDeleteEndpoint() {
+  if (deletingEndpoint.value) return
+  endpointToDelete.value = null
+  deleteEndpointError.value = ''
+}
+
+async function confirmDeleteEndpoint() {
+  const target = endpointToDelete.value
+  if (!target || deletingEndpoint.value) return
+  deletionGeneration++
+  const gen = deletionGeneration
+  deletingEndpoint.value = true
+  deleteEndpointError.value = ''
+  const targetAppId = target.appId
+  const targetEndpointId = target.id
+
+  try {
+    await api.deleteEndpoint(targetAppId, targetEndpointId)
+  } catch (err) {
+    if (!currentDeletion(gen, targetAppId)) {
+      return
+    }
+    deleteEndpointError.value = err instanceof Error ? err.message : '删除接口失败'
+    deletingEndpoint.value = false
+    return
+  }
+
+  if (!currentDeletion(gen, targetAppId)) {
+    return
+  }
+
+  // 成功删除后关闭弹窗并清除状态
+  endpointToDelete.value = null
+  deletingEndpoint.value = false
+
+  // 先行从本地视图中剔除已删除接口以提供即时反馈，同时更新计数
+  rows.value = rows.value.filter(r => r.id !== targetEndpointId)
+  if (app.value) {
+    app.value = {
+      ...app.value,
+      endpointCount: Math.max(0, (app.value.endpointCount || 0) - 1),
+    }
+  }
+  refreshError.value = ''
+
+  // 刷新本应用统计与列表
+  try {
+    const [freshApp, freshList] = await Promise.all([
+      api.getApp(targetAppId),
+      api.listEndpoints(targetAppId),
+    ])
+    if (!currentDeletion(gen, targetAppId)) {
+      return
+    }
+    app.value = freshApp
+    rows.value = Array.isArray(freshList) ? freshList : []
+  } catch (err) {
+    if (!currentDeletion(gen, targetAppId)) {
+      return
+    }
+    const refreshMsg = err instanceof Error ? err.message : '网络异常'
+    refreshError.value = `接口「${target.name || target.path}」已成功删除，但刷新接口列表失败（${refreshMsg}）。`
+  }
+}
+
+async function retryRefresh() {
+  refreshError.value = ''
+  const targetAppId = String(route.params.appId || '')
+  if (!targetAppId) return
+  try {
+    const [freshApp, freshList] = await Promise.all([
+      api.getApp(targetAppId),
+      api.listEndpoints(targetAppId),
+    ])
+    if (isUnmounted.value || String(route.params.appId || '') !== targetAppId) {
+      return
+    }
+    app.value = freshApp
+    rows.value = Array.isArray(freshList) ? freshList : []
+  } catch (err) {
+    if (isUnmounted.value || String(route.params.appId || '') !== targetAppId) {
+      return
+    }
+    const refreshMsg = err instanceof Error ? err.message : '网络异常'
+    refreshError.value = `刷新接口列表仍失败（${refreshMsg}）。`
+  }
+}
+
+const endpointDeletePromptText = computed(() => {
+  if (!endpointToDelete.value) return ''
+  const isPub = summaryIsPublished(endpointToDelete.value)
+  const name = endpointToDelete.value.name || '未命名接口'
+  const methodPath = `${endpointToDelete.value.method} ${endpointToDelete.value.path || '—'}`
+  if (isPub) {
+    return `确定删除接口「${name}」（${methodPath}）？该接口当前处于线上运行状态，删除后将立即下线并停止后续新请求调用（已捕获执行快照的在途请求可继续完成）；历史版本配置将被移除，不可撤销；历史调用日志将保留。`
+  }
+  return `确定删除接口「${name}」（${methodPath}）？此操作不可撤销，接口草稿与历史版本配置将被移除；历史调用日志将保留。`
+})
+
+defineExpose({
+  app,
+  rows,
+  loading,
+  error,
+  refreshError,
+  search,
+  filterStatus,
+  filterMethod,
+  publishedCount,
+  draftCount,
+  filteredRows,
+  appToDelete,
+  deletingApp,
+  deleteAppError,
+  appDeletePromptText,
+  promptDeleteApp,
+  cancelDeleteApp,
+  confirmDeleteApp,
+  endpointToDelete,
+  deletingEndpoint,
+  deleteEndpointError,
+  endpointDeletePromptText,
+  promptDeleteEndpoint,
+  cancelDeleteEndpoint,
+  confirmDeleteEndpoint,
+  retryRefresh,
+  reload,
+})
 </script>
 
 <template>
@@ -124,8 +378,32 @@ function openRow(row: EndpointSummary) {
           <button class="btn btn-primary" @click="router.push(`/apps/${app.id}/endpoints/new`)">
             <Plus :size="15" /> 新建接口
           </button>
+          <button
+            class="btn danger btn-del-app"
+            title="删除应用"
+            aria-label="删除应用"
+            :disabled="deletingApp"
+            @click="promptDeleteApp"
+          >
+            <Trash2 :size="14" />
+            <span>删除应用</span>
+          </button>
         </div>
       </header>
+
+      <!-- Refresh Alert Banner -->
+      <div v-if="refreshError" class="badbox page-refresh-alert" role="alert">
+        <div class="alert-content">
+          <AlertCircle :size="16" class="alert-ico" />
+          <span>{{ refreshError }}</span>
+        </div>
+        <div class="alert-actions">
+          <button type="button" class="btn btn-sm ghost alert-retry-btn" @click="retryRefresh">重试刷新</button>
+          <button type="button" class="alert-close-btn" aria-label="关闭提示" @click="refreshError = ''">
+            <X :size="14" />
+          </button>
+        </div>
+      </div>
 
       <!-- Table Section Card -->
       <section class="endpoints-container-card">
@@ -231,10 +509,21 @@ function openRow(row: EndpointSummary) {
                   </div>
                 </td>
                 <td style="text-align: right; white-space: nowrap">
-                  <button class="row-enter-btn" title="进入编辑配置" @click.stop="openRow(row)">
-                    <span>编辑</span>
-                    <ArrowRight :size="12" class="btn-arrow" />
-                  </button>
+                  <div class="row-actions-group">
+                    <button class="row-enter-btn" title="进入编辑配置" @click.stop="openRow(row)">
+                      <span>编辑</span>
+                      <ArrowRight :size="12" class="btn-arrow" />
+                    </button>
+                    <button
+                      class="row-del-btn"
+                      title="删除接口"
+                      aria-label="删除接口"
+                      @click.stop="promptDeleteEndpoint(row)"
+                    >
+                      <Trash2 :size="12" />
+                      <span>删除</span>
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -263,6 +552,100 @@ function openRow(row: EndpointSummary) {
         </div>
       </section>
     </template>
+
+    <!-- Confirm Delete App Modal Dialog -->
+    <div v-if="appToDelete" class="modal-shade confirm-modal-shade" @click.self="cancelDeleteApp">
+      <section class="modal-dialog confirm-dialog" role="dialog" aria-modal="true" aria-label="确认删除应用">
+        <div class="confirm-dialog-header">
+          <div class="confirm-icon-wrap danger">
+            <AlertTriangle :size="20" />
+          </div>
+          <div class="confirm-title-box">
+            <h3 class="confirm-title">确认删除应用</h3>
+            <span class="confirm-sub">高危操作：此操作不可撤销</span>
+          </div>
+          <button type="button" class="dialog-close-btn" aria-label="关闭" :disabled="deletingApp" @click="cancelDeleteApp">
+            <X :size="16" />
+          </button>
+        </div>
+
+        <div class="confirm-dialog-body">
+          <p class="confirm-dialog-text">
+            确定删除应用 <strong>「{{ appToDelete.name }}」</strong>（<code>{{ appToDelete.code }}</code>）？
+          </p>
+          <p class="del-scope-note">
+            此操作不可撤销。删除后将一并移除该应用及其包含的所有接口配置、SQL 资产与历史版本修订；所属已发布接口将停止新请求调用，在途请求可执行完成；业务数据库数据、共享数据源与历史调用日志将保留。
+          </p>
+          <p v-if="appToDelete.endpointCount" class="del-warn-note">
+            ⚠️ 注意：该应用当前挂载有 <strong>{{ appToDelete.endpointCount }}</strong> 个已配置的接口，删除应用将一并彻底移除它们！
+          </p>
+          <p v-if="deleteAppError" class="badbox del-error" role="alert">{{ deleteAppError }}</p>
+        </div>
+
+        <div class="confirm-dialog-footer">
+          <button type="button" class="btn ghost btn-sm" :disabled="deletingApp" @click="cancelDeleteApp">
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm danger"
+            :disabled="deletingApp"
+            @click="confirmDeleteApp"
+          >
+            {{ deletingApp ? '删除中…' : '确认删除' }}
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- Confirm Delete Endpoint Modal Dialog -->
+    <div v-if="endpointToDelete" class="modal-shade confirm-modal-shade" @click.self="cancelDeleteEndpoint">
+      <section class="modal-dialog confirm-dialog" role="dialog" aria-modal="true" aria-label="确认删除接口">
+        <div class="confirm-dialog-header">
+          <div class="confirm-icon-wrap danger">
+            <AlertTriangle :size="20" />
+          </div>
+          <div class="confirm-title-box">
+            <h3 class="confirm-title">确认删除接口</h3>
+            <span class="confirm-sub">此操作不可撤销</span>
+          </div>
+          <button type="button" class="dialog-close-btn" aria-label="关闭" :disabled="deletingEndpoint" @click="cancelDeleteEndpoint">
+            <X :size="16" />
+          </button>
+        </div>
+
+        <div class="confirm-dialog-body">
+          <p class="confirm-dialog-text">
+            确定删除接口 <strong>「{{ endpointToDelete.name || '未命名接口' }}」</strong>？
+          </p>
+          <div class="target-endpoint-spec">
+            <span class="method-tag" :class="endpointToDelete.method.toLowerCase()">{{ endpointToDelete.method }}</span>
+            <code class="path-code">{{ endpointToDelete.path || '—' }}</code>
+          </div>
+          <p v-if="summaryIsPublished(endpointToDelete)" class="del-warn-note">
+            ⚠️ 该接口当前处于线上运行状态，删除后将立即下线并停止后续新请求调用（已捕获执行快照的在途请求可继续完成）。
+          </p>
+          <p class="del-scope-note">
+            此操作不可撤销，接口草稿与历史版本配置将被移除；历史调用日志将保留。
+          </p>
+          <p v-if="deleteEndpointError" class="badbox del-error" role="alert">{{ deleteEndpointError }}</p>
+        </div>
+
+        <div class="confirm-dialog-footer">
+          <button type="button" class="btn ghost btn-sm" :disabled="deletingEndpoint" @click="cancelDeleteEndpoint">
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm danger"
+            :disabled="deletingEndpoint"
+            @click="confirmDeleteEndpoint"
+          >
+            {{ deletingEndpoint ? '删除中…' : '确认删除' }}
+          </button>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -717,5 +1100,209 @@ function openRow(row: EndpointSummary) {
   text-align: center;
   color: #64748b;
   font-size: 13px;
+}
+
+/* Delete Buttons & Group */
+.btn-del-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.row-actions-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.row-del-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #fee2e2;
+  background: #fff5f5;
+  color: #dc2626;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.15s ease;
+}
+
+.row-del-btn:hover {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+/* Page Refresh Alert */
+.page-refresh-alert {
+  margin: 14px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+}
+
+.alert-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.alert-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.alert-retry-btn {
+  padding: 3px 8px;
+  font-size: 12px;
+  height: auto;
+}
+
+.alert-close-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 2px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+
+.alert-close-btn:hover {
+  color: #64748b;
+  background: rgba(0, 0, 0, 0.05);
+}
+
+/* Modal Dialogs */
+.modal-shade {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
+  display: grid;
+  place-items: center;
+  z-index: 999;
+}
+
+.modal-dialog {
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+  max-width: 480px;
+  width: 90%;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+}
+
+.confirm-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px 12px;
+}
+
+.confirm-icon-wrap {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.confirm-icon-wrap.danger {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.confirm-title-box {
+  flex: 1;
+}
+
+.confirm-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.confirm-sub {
+  font-size: 12px;
+  color: #dc2626;
+  font-weight: 500;
+}
+
+.dialog-close-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+}
+
+.dialog-close-btn:hover:not(:disabled) {
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.confirm-dialog-body {
+  padding: 0 20px 18px;
+}
+
+.confirm-dialog-text {
+  margin: 0;
+  font-size: 13.5px;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.target-endpoint-spec {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  margin: 8px 0;
+}
+
+.del-scope-note {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.5;
+}
+
+.del-warn-note {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fef3c7;
+  padding: 8px 10px;
+  border-radius: 6px;
+  line-height: 1.5;
+}
+
+.del-error {
+  margin-top: 10px;
+}
+
+.confirm-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 20px;
+  background: #f8fafc;
+  border-top: 1px solid #f1f5f9;
 }
 </style>

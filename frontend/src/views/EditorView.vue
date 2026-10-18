@@ -1269,19 +1269,49 @@ async function rollback(id: string) {
 }
 
 async function remove() {
-  if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value || !await confirmAction('确定删除此接口？')) return
-  const token = session
+  if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value) return
+
+  // 1. 冻结删除目标快照与当前会话 token
+  const frozenSession = session
+  const frozenAppId = app.value.id
+  const frozenEndpointId = endpoint.value.id
+  const frozenName = endpoint.value.name || form.value.name || '未命名接口'
+  const frozenMethod = endpoint.value.method || form.value.method || 'GET'
+  const frozenPath = endpoint.value.path || form.value.path || ''
+
+  const promptText = `确定删除接口「${frozenName}」（${frozenMethod} ${frozenPath}）？此操作不可撤销，历史版本配置将被移除；历史调用日志将保留。`
+  const confirmed = await confirmAction(promptText)
+  if (!confirmed) return
+
+  // 2. 确认后校验仍处于同一页面会话、未处于忙碌状态且删除目标未被切换
+  if (
+    frozenSession !== session ||
+    busy.value ||
+    refreshStateBusy.value ||
+    !endpoint.value ||
+    endpoint.value.id !== frozenEndpointId ||
+    !app.value ||
+    app.value.id !== frozenAppId
+  ) {
+    return
+  }
+
   busy.value = 'delete'
   try {
-    await api.deleteEndpoint(app.value.id, endpoint.value.id)
-    if (token === session) {
+    await api.deleteEndpoint(frozenAppId, frozenEndpointId)
+    if (frozenSession === session) {
       savedStamp.value = stamp.value
-      await router.push(`/apps/${app.value.id}`)
+      await router.push(`/apps/${frozenAppId}`)
     }
   } catch (e) {
-    if (token === session) errors.value = [capture(e)]
+    if (frozenSession === session) {
+      errors.value = [capture(e)]
+      errorModalOpen.value = true
+    }
   } finally {
-    if (token === session) busy.value = ''
+    if (frozenSession === session && busy.value === 'delete') {
+      busy.value = ''
+    }
   }
 }
 
@@ -1341,6 +1371,9 @@ defineExpose({
   saveAndRun,
   runTest,
   rollback,
+  remove,
+  busy,
+  dirty,
   load,
   refreshOnlineState,
   publish,
