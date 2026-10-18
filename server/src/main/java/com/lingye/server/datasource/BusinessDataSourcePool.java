@@ -55,7 +55,9 @@ public interface BusinessDataSourcePool extends AutoCloseable {
     @Override
     void close();
 
-    record PoolStats(int active, int idle, int waiting, int max) {}
+    record PoolStats(int active, int idle, int waiting, int max, int total) {
+        public PoolStats(int active, int idle, int waiting, int max) { this(active, idle, waiting, max, active + idle); }
+    }
 
     /** 注册表：按数据源键获取或创建池。 */
     interface Registry {

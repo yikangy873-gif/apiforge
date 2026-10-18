@@ -99,6 +99,48 @@ class BootHttpConcurrencyTest {
         }
     }
 
+    @Test void slowSourceIsClampedToThreeSlotsSoAnotherSourceRemainsAvailable() throws Exception {
+        try (var pg = new IsolatedPostgres(dir); var platform = Platform.open(dir.resolve("source-catalog"))) {
+            var source = json.valueToTree(Map.of("name", "source-a", "host", "127.0.0.1", "port", pg.port,
+                    "database", "postgres", "schema", "public", "username", "lingye", "password", "fixture-password",
+                    "options", "ApplicationName=boot-source-a"));
+            assertEquals(true, platform.testConnection(source).get("ok"));
+            String first = (String) platform.createSource(source).get("id");
+            source = json.valueToTree(Map.of("name", "source-b", "host", "127.0.0.1", "port", pg.port,
+                    "database", "postgres", "schema", "public", "username", "lingye", "password", "fixture-password",
+                    "options", "ApplicationName=boot-source-b"));
+            assertEquals(true, platform.testConnection(source).get("ok"));
+            String second = (String) platform.createSource(source).get("id");
+            String app = (String) platform.createApp(json.valueToTree(Map.of("name", "boot-source-isolation", "code", "boot-source-isolation"))).get("id");
+            publish(platform, app, first, "/partner/source-a", "custom");
+            String fast = (String) platform.createEndpoint(app, json.valueToTree(Map.of("name", "fast", "path", "/partner/source-b", "pathMode", "custom", "method", "POST", "datasourceId", second, "sql", "SELECT 2 AS n"))).get("id");
+            assertEquals("passed", platform.testEndpoint(app, fast, json.createObjectNode()).get("outcome"));
+            assertEquals(true, platform.publish(app, fast).get("ok"));
+            try (var boot = SpringApplication.run(LingyeApplication.class,
+                    "--server.port=0", "--server.address=127.0.0.1", "--spring.main.banner-mode=off",
+                    "--lingye.data=" + dir.resolve("source-catalog").toAbsolutePath(),
+                    "--spring.datasource.url=jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres",
+                    "--spring.datasource.username=lingye", "--spring.datasource.password=fixture-password",
+                    "--spring.flyway.enabled=false", "--lingye.http.published-limit=4"); var blocker = pg.connection()) {
+                int port = ((WebServerApplicationContext) boot).getWebServer().getPort();
+                blocker.createStatement().execute("SELECT pg_advisory_lock(784249)");
+                var held = new java.util.ArrayList<CompletableFuture<HttpResponse<String>>>();
+                try {
+                    for (int i = 0; i < 3; i++) held.add(call(port, "/partner/source-a", "POST", "{}"));
+                    awaitBlocked(pg, 3);
+                    assertBusy(prompt(call(port, "/partner/source-a", "POST", "{}")), "SOURCE_BUSY");
+                    assertEquals(3, blocked(pg), "The fourth source request must not start SQL or wait in the published HTTP lane");
+                    assertEquals(200, prompt(call(port, "/partner/source-b", "POST", "{}")).statusCode());
+                    assertEquals(200, prompt(call(port, "/api/apps", "GET", null)).statusCode());
+                } finally {
+                    blocker.createStatement().execute("SELECT pg_advisory_unlock_all()");
+                    for (var request : held) assertEquals(200, request.get(3, TimeUnit.SECONDS).statusCode());
+                }
+                assertEquals(200, prompt(call(port, "/partner/source-a", "POST", "{}")).statusCode());
+            }
+        }
+    }
+
     private String publish(Platform platform, String app, String source, String path, String pathMode) {
         String id = (String) platform.createEndpoint(app, json.valueToTree(Map.of("name", pathMode, "path", path,
                 "pathMode", pathMode, "method", "POST", "datasourceId", source,

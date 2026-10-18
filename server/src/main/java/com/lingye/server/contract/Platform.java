@@ -4,6 +4,8 @@ import com.lingye.server.RuleException;
 import com.lingye.server.workflow.WorkflowEngine;
 import com.lingye.server.sqlasset.SqlAssetLibrary;
 import com.lingye.server.datasource.AuditLog;
+import com.lingye.server.datasource.BusinessExecutionSettings;
+import com.lingye.server.datasource.SourceAdmission;
 import com.lingye.server.engine.ParamBinder;
 import com.lingye.server.engine.RequestPath;
 import com.lingye.server.engine.TransactionStatus;
@@ -58,7 +60,9 @@ public final class Platform implements AutoCloseable {
     private final com.lingye.server.store.CatalogRepository repository;
     private com.lingye.server.store.CatalogRepository.Session catalogSession;
     private ObjectNode catalogExtras;
-    private final com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry pools = new com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry();
+    private final com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry pools;
+    private final BusinessExecutionSettings businessSettings;
+    private final SourceAdmission sourceAdmission;
     private final Path file;
     private final SecretBox secrets;
     private final AuditLog audit;
@@ -86,7 +90,14 @@ public final class Platform implements AutoCloseable {
     }
 
     public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions, com.lingye.server.store.CatalogRepository repository) {
+        this(dataDir, connections, versions, sessions, repository, BusinessExecutionSettings.configured());
+    }
+
+    public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions, com.lingye.server.store.CatalogRepository repository, BusinessExecutionSettings businessSettings) {
         this.repository = repository;
+        this.businessSettings = businessSettings;
+        this.sourceAdmission = new SourceAdmission(businessSettings.admission());
+        this.pools = new com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry(businessSettings.sourceRevisionCapacity());
         if (repository != null) repository.retain();
         try {
             Files.createDirectories(dataDir);
@@ -115,6 +126,7 @@ public final class Platform implements AutoCloseable {
     /** Lightweight immutable request state; the owner keeps credentials, pools and call-log lifecycle. */
     private Platform(Platform owner, ObjectNode root, long started) {
         this.repository = owner.repository;
+        this.businessSettings = owner.businessSettings; this.sourceAdmission = owner.sourceAdmission; this.pools = owner.pools;
         this.dataDir = owner.dataDir; this.file = owner.file; this.callLogs = owner.callLogs;
         this.errorLog = owner.errorLog; this.callLogMax = owner.callLogMax;
         this.secrets = owner.secrets; this.audit = owner.audit;
@@ -145,6 +157,7 @@ public final class Platform implements AutoCloseable {
 
     @Override public void close() {
         if (callOwner == null && closed.compareAndSet(false, true)) {
+            sourceAdmission.close();
             try { pools.closeAll(); }
             finally {
                 try { callLogs.close(); }
@@ -203,12 +216,22 @@ public final class Platform implements AutoCloseable {
     }
 
     private SqlSession openSession(Source source, int timeoutSec, long deadline) {
-        int remaining;
-        try { remaining = ExecutionDeadline.remainingSeconds(deadline); }
-        catch (com.lingye.server.sql.SqlFault e) { throw executionTimeout(); }
-        if (!pooledSessions) return sessions.open(source, secrets, remaining);
-        Platform owner = callOwner == null ? this : callOwner;
-        return owner.openPooled(source, deadline, !livePoolKeys().contains(source.id + "@" + source.configVersion));
+        return openSession(source, timeoutSec, deadline, SourceAdmission.Kind.TEST);
+    }
+
+    private SqlSession openSession(Source source, int timeoutSec, long deadline, SourceAdmission.Kind kind) {
+        return sourceAdmission.open(source.id, kind, deadline, () -> {
+            int remaining;
+            try { remaining = ExecutionDeadline.remainingSeconds(deadline); }
+            catch (com.lingye.server.sql.SqlFault error) { throw executionTimeout(); }
+            if (!pooledSessions) return sessions.open(source, secrets, remaining);
+            Platform owner = callOwner == null ? this : callOwner;
+            return owner.openPooled(source, deadline, !livePoolKeys().contains(source.id + "@" + source.configVersion));
+        });
+    }
+
+    public void configurePublishedCapacity(int capacity) {
+        sourceAdmission.setPublishedHttpCapacity(capacity);
     }
 
     private static RuleException executionTimeout() {
@@ -221,10 +244,13 @@ public final class Platform implements AutoCloseable {
             PgConnections.requireSafe(source.host, source.port, source.database, source.schema, source.username);
             var config = new com.lingye.server.datasource.BusinessDataSourcePool.PoolConfig(
                 PgConnections.jdbcUrl(source.host, source.port, source.database, parseOptions(source.options)),
-                source.username, password, source.schema, 8, 0, 5000L);
+                source.username, password, source.schema, businessSettings.maximumPoolSize(), businessSettings.minimumIdle(), businessSettings.connectionWaitMs());
             String key = source.id + "@" + source.configVersion;
-            try { return new JdbcSqlSession(pools.getOrCreate(key, config).borrow(deadline), source.schema); }
+            long connectionDeadline = Math.min(deadline, System.nanoTime() + businessSettings.connectionWaitMs() * 1_000_000L);
+            try { return new JdbcSqlSession(pools.getOrCreate(source.id, key, config).borrow(connectionDeadline), source.schema); }
             finally { if (temporary) pools.evict(key); }
+        } catch (RuleException error) {
+            throw error;
         } catch (java.sql.SQLTimeoutException e) {
             throw executionTimeout();
         } catch (Exception e) {
@@ -521,7 +547,11 @@ public final class Platform implements AutoCloseable {
         });
         Draft draft = candidate.draft;
         String label = draft.name.isBlank() ? draft.host : draft.name;
-        ConnectionTester.Probe probe = connections.test(new ConnectionTester.Request(draft.host, draft.port, draft.database, draft.schema, draft.username, draft.password, parseOptions(draft.options)));
+        ConnectionTester.Probe probe;
+        String admissionId = existingId.isBlank() ? "probe:" + fingerprint(draft) : existingId;
+        try (var lease = sourceAdmission.acquire(admissionId, SourceAdmission.Kind.TEST, System.nanoTime() + 5_000_000_000L)) {
+            probe = connections.test(new ConnectionTester.Request(draft.host, draft.port, draft.database, draft.schema, draft.username, draft.password, parseOptions(draft.options)));
+        }
         if (!probe.ok() || !probe.live()) {
             note("datasource.test", label, "failed");
             String reason = probe.error() == null || probe.error().isBlank() ? "连接失败" : probe.error();
@@ -787,6 +817,7 @@ public final class Platform implements AutoCloseable {
             if (!"connected".equals(source.status)) throw RuleException.bad("数据源还没连接成功，不能测");
             result = execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, routeStatus);
         } catch (RuleException e) {
+            if (sourceBusy(e)) throw e;
             result = failedBody(sql, method, e.getMessage());
             result.put("responsePreview", failurePreview(response, e));
             result.put("code", e.resolvedCode()); result.put("limitExceeded", "超时".equals(e.limit) ? "timeout" : e.limit);
@@ -1141,6 +1172,7 @@ public final class Platform implements AutoCloseable {
         RollbackProbe probe;
         try { probe = new RollbackProbe(openSession(trial.source, trial.timeoutSec, deadline)); }
         catch (RuleException error) {
+            if (sourceBusy(error)) throw error;
             var result = failedTrial(trial, error.getMessage());
             result.put("code", error.resolvedCode()); result.put("limitExceeded", "超时".equals(error.limit) ? "timeout" : error.limit);
             result.put("responsePreview", failurePreview(trial.response, error));
@@ -1256,7 +1288,7 @@ public final class Platform implements AutoCloseable {
             Map<String, Object> safeHeaders = headers == null ? Map.of() : headers;
             if ("workflow".equals(snap.mode)) {
                 long deadline = operationDeadline(snap.timeoutSec);
-                var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), openSession(source, snap.timeoutSec, deadline), true, snap.responseEncoding, deadline);
+                var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), openSession(source, snap.timeoutSec, deadline, SourceAdmission.Kind.PUBLISHED), true, snap.responseEncoding, deadline);
                 if (!result.ok()) throw new RuleException("TIMEOUT".equals(result.code()) ? 504 : "unknown".equals(result.transactionStatus()) ? 500 : 400, result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
                 recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, result.body());
                 return new InvocationResponse(snap.successHttpStatus, result.body());
@@ -1271,7 +1303,7 @@ public final class Platform implements AutoCloseable {
                 ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(snap.sql, snap.method, secrets.decrypt(source.passwordCipher));
                 requireReliableAffectedCount(prepared);
                 ParameterPolicy.validate(snap.sql, snap.method, snap.params);
-                try (SqlSession session = openSession(source, snap.timeoutSec, deadline)) {
+                try (SqlSession session = openSession(source, snap.timeoutSec, deadline, SourceAdmission.Kind.PUBLISHED)) {
                     session.setResponseEncoding(snap.responseEncoding);
                     Object[] rendered = new Object[1];
                     ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> rendered[0] = renderer.render(responseConfig(snap), ResultSelector.select(r).rows()), deadline);
@@ -1833,6 +1865,7 @@ public final class Platform implements AutoCloseable {
                 return result;
             }
         } catch (RuleException e) {
+            if (sourceBusy(e)) throw e;
             Map<String, Object> result = failedBody(sql, method, e.getMessage());
             result.put("responsePreview", failurePreview(response, e));
             result.put("code", e.resolvedCode()); result.put("limitExceeded", "超时".equals(e.limit) ? "timeout" : e.limit);
@@ -1851,6 +1884,10 @@ public final class Platform implements AutoCloseable {
             body = failure;
         }
         return renderer.preview(error.status, body);
+    }
+
+    private static boolean sourceBusy(RuleException error) {
+        return error.status == 429 && "SOURCE_BUSY".equals(error.resolvedCode());
     }
 
     private Map<String, Object> toTestResponse(ScriptPolicy.Prepared prepared, ExecutionReport report) {
@@ -2872,7 +2909,7 @@ public final class Platform implements AutoCloseable {
     private WorkflowEngine.Result executeWorkflowTest(JsonNode plan, WorkflowEngine.Request request, ScriptExecutor.Limits limits, Source source, String encoding, long deadline) {
         SqlSession session;
         try { session = openSession(source, limits.timeoutSeconds(), deadline); }
-        catch (RuleException error) { return new WorkflowEngine.Result(false, false, false, "not_started", null, List.of(), null, error.getMessage(), error.resolvedCode()); }
+        catch (RuleException error) { if (sourceBusy(error)) throw error; return new WorkflowEngine.Result(false, false, false, "not_started", null, List.of(), null, error.getMessage(), error.resolvedCode()); }
         return WorkflowEngine.execute(plan, request, limits, session, false, encoding, deadline);
     }
     private Map<String,Object> testWorkflow(String appId,String id,JsonNode body,Endpoint saved,String requestId) {

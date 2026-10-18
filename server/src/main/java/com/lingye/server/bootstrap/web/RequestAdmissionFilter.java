@@ -25,7 +25,7 @@ public final class RequestAdmissionFilter extends OncePerRequestFilter {
     private final RequestAdmission admission;
     private final ObjectMapper json = new ObjectMapper();
 
-    public RequestAdmissionFilter(Environment environment) {
+    public RequestAdmissionFilter(Environment environment, com.lingye.server.contract.Platform platform) {
         RequestAdmission.Limits defaults = RequestAdmission.Limits.configured();
         admission = new RequestAdmission(new RequestAdmission.Limits(
                 environment.getProperty("lingye.http.management-limit", Integer.class, defaults.management()),
@@ -33,6 +33,7 @@ public final class RequestAdmissionFilter extends OncePerRequestFilter {
                 environment.getProperty("lingye.http.published-limit", Integer.class, defaults.published()),
                 environment.getProperty("lingye.http.metadata-limit", Integer.class, defaults.metadata()),
                 Duration.ofMillis(environment.getProperty("lingye.http.drain-timeout-ms", Long.class, defaults.drainTimeout().toMillis()))));
+        platform.configurePublishedCapacity(admission.limits().published());
     }
 
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)

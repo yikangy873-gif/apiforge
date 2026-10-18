@@ -14,12 +14,21 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class HikariBusinessDataSourcePool implements BusinessDataSourcePool {
     private final String key;
     private final HikariDataSource ds;
+    private final int maximumPoolSize;
+    private final Runnable afterClose;
     private final AtomicReference<ConnectOutcome> lastConnect = new AtomicReference<>();
     private int borrowers;
     private boolean retired;
+    private boolean physicallyClosed;
 
     public HikariBusinessDataSourcePool(String key, PoolConfig config) {
+        this(key, config, () -> {});
+    }
+
+    private HikariBusinessDataSourcePool(String key, PoolConfig config, Runnable afterClose) {
         this.key = key;
+        this.maximumPoolSize = Math.max(1, config.maximumPoolSize());
+        this.afterClose = afterClose;
         HikariConfig hc = new HikariConfig();
         hc.setPoolName("lingye-biz-" + key);
         var physicalConnections = new org.postgresql.ds.PGSimpleDataSource() {
@@ -42,7 +51,7 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
         hc.setDataSource(physicalConnections);
         hc.setUsername(config.username());
         hc.setPassword(config.password());
-        hc.setMaximumPoolSize(Math.max(1, config.maximumPoolSize()));
+        hc.setMaximumPoolSize(maximumPoolSize);
         hc.setMinimumIdle(Math.max(0, config.minimumIdle()));
         hc.setConnectionTimeout(Math.max(1000L, config.connectionTimeoutMs()));
         // Creating the pool must not synchronously acquire its first connection. Every
@@ -154,28 +163,69 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
         return new PoolStats(ds.getHikariPoolMXBean().getActiveConnections(),
                 ds.getHikariPoolMXBean().getIdleConnections(),
                 ds.getHikariPoolMXBean().getThreadsAwaitingConnection(),
-                ds.getHikariPoolMXBean().getTotalConnections());
+                maximumPoolSize, ds.getHikariPoolMXBean().getTotalConnections());
     }
 
     @Override
-    public synchronized void close() {
-        retired = true;
-        if (borrowers == 0) ds.close();
+    public void close() {
+        synchronized (this) { retired = true; }
+        closeIfDrained();
     }
 
-    private synchronized void returned() {
-        borrowers--;
-        if (retired && borrowers == 0) ds.close();
+    private void returned() {
+        synchronized (this) { borrowers--; }
+        closeIfDrained();
+    }
+
+    private void closeIfDrained() {
+        synchronized (this) {
+            if (!retired || borrowers != 0 || physicallyClosed) return;
+            physicallyClosed = true;
+        }
+        // Pool shutdown and reservation callbacks never run under the pool monitor.
+        try { ds.close(); } finally { afterClose.run(); }
     }
 
     public static final class SimpleRegistry implements Registry {
         private final Map<String, BusinessDataSourcePool> pools = new ConcurrentHashMap<>();
+        private final Map<String, Integer> reserved = new java.util.HashMap<>();
+        private final int sourceRevisionCapacity;
         private boolean closed;
+
+        public SimpleRegistry() { this(BusinessExecutionSettings.configured().sourceRevisionCapacity()); }
+        public SimpleRegistry(int sourceRevisionCapacity) {
+            if (sourceRevisionCapacity < 1) throw new IllegalArgumentException("Source revision pool capacity must be positive");
+            this.sourceRevisionCapacity = sourceRevisionCapacity;
+        }
 
         @Override
         public synchronized BusinessDataSourcePool getOrCreate(String key, PoolConfig config) {
+            int revisionSeparator = key.lastIndexOf('@');
+            return getOrCreate(revisionSeparator < 0 ? key : key.substring(0, revisionSeparator), key, config);
+        }
+
+        public synchronized BusinessDataSourcePool getOrCreate(String sourceId, String key, PoolConfig config) {
             if (closed) throw new IllegalStateException("连接池注册表已关闭");
-            return pools.computeIfAbsent(key, k -> new HikariBusinessDataSourcePool(k, config));
+            BusinessDataSourcePool existing = pools.get(key);
+            if (existing != null) return existing;
+            int capacity = Math.max(1, config.maximumPoolSize());
+            int used = reserved.getOrDefault(sourceId, 0);
+            if (capacity > sourceRevisionCapacity - used) throw SourceAdmission.busy();
+            reserved.put(sourceId, used + capacity);
+            try {
+                var pool = new HikariBusinessDataSourcePool(key, config, () -> releaseCapacity(sourceId, capacity));
+                pools.put(key, pool);
+                return pool;
+            } catch (RuntimeException | Error error) { releaseCapacity(sourceId, capacity); throw error; }
+        }
+
+        private synchronized void releaseCapacity(String sourceId, int capacity) {
+            int remaining = reserved.getOrDefault(sourceId, 0) - capacity;
+            if (remaining == 0) reserved.remove(sourceId); else reserved.put(sourceId, remaining);
+        }
+
+        public synchronized int reservedCapacity(String sourceId) {
+            return reserved.getOrDefault(sourceId, 0);
         }
 
         @Override

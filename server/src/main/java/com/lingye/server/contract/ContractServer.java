@@ -41,6 +41,7 @@ public final class ContractServer implements AutoCloseable {
                 com.lingye.server.sqlagent.SqlAgentService.platformAccess(platform, metadata::tableStructure));
         this.sqlAgentHttp = new com.lingye.server.sqlagent.SqlAgentHttp(sqlAgent);
         this.admission = new RequestAdmission(limits);
+        platform.configurePublishedCapacity(limits.published());
         this.requests = HttpTransport.executor(limits);
     }
 
