@@ -8,23 +8,28 @@
 export type { PublishResult } from '../types'
 import type {
   App,
+  AppInput,
+  AppUpdateInput,
   ConnectionProof,
   ConnectionTestRequest,
   ConnectionTestResult,
   Datasource,
   DatasourceInput,
+  DatasourceUpdateInput,
   DatasourceReference,
   DeleteDatasourceResult,
   Endpoint,
   EndpointCall,
   EndpointCallsResult,
   EndpointInput,
+  EndpointUpdateInput,
   EndpointSummary,
   PublishResult,
   RealScriptTest,
   RevisionSummary,
   RevisionDetail,
   RevisionTestRequest,
+  RollbackEndpointInput,
   RollbackResult,
   ScriptTestRequest,
   ScriptTestResult,
@@ -364,20 +369,54 @@ export function normalizeRevisionSummary(data: unknown): RevisionSummary | null 
   }
 }
 
-export function listApps(): Promise<App[]> {
-  return request('GET', '/api/apps')
+export function validRowVersion(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 1 ? v : undefined
 }
 
-export function createApp(body: { name: string; code: string }): Promise<App> {
-  return request('POST', '/api/apps', body)
+function requireRowVersion(rowVersion: unknown): number {
+  const valid = validRowVersion(rowVersion)
+  if (valid === undefined) {
+    throw new ApiError('缺少有效版本信息，请重新加载最新配置后再保存', 400, {
+      code: 'VALIDATION_ERROR',
+      field: 'rowVersion',
+      message: '缺少有效版本信息，请重新加载最新配置后再保存',
+    })
+  }
+  return valid
 }
 
-export function getApp(id: string): Promise<App> {
-  return request('GET', `/api/apps/${id}`)
+function normalizeRowVersionItem<T extends { rowVersion?: unknown }>(item: T): T {
+  if (!item || typeof item !== 'object') return item
+  if ('rowVersion' in item) {
+    const rv = validRowVersion(item.rowVersion)
+    if (rv !== undefined) {
+      item.rowVersion = rv
+    } else {
+      delete item.rowVersion
+    }
+  }
+  return item
 }
 
-export function updateApp(id: string, body: { name: string; code: string }): Promise<App> {
-  return request('PUT', `/api/apps/${id}`, body)
+export async function listApps(): Promise<App[]> {
+  const data = await request<App[]>('GET', '/api/apps')
+  return Array.isArray(data) ? data.map(normalizeRowVersionItem) : []
+}
+
+export async function createApp(body: AppInput): Promise<App> {
+  const data = await request<App>('POST', '/api/apps', body)
+  return normalizeRowVersionItem(data)
+}
+
+export async function getApp(id: string): Promise<App> {
+  const data = await request<App>('GET', `/api/apps/${id}`)
+  return normalizeRowVersionItem(data)
+}
+
+export async function updateApp(id: string, body: AppUpdateInput): Promise<App> {
+  const rowVersion = requireRowVersion(body?.rowVersion)
+  const data = await request<App>('PUT', `/api/apps/${id}`, { ...body, rowVersion })
+  return normalizeRowVersionItem(data)
 }
 
 export function deleteApp(id: string): Promise<void> {
@@ -401,9 +440,10 @@ export async function createEndpoint(appId: string, body: EndpointInput): Promis
   return normalizeEndpoint(data)
 }
 
-export async function updateEndpoint(appId: string, endpointId: string, body: EndpointInput): Promise<Endpoint> {
+export async function updateEndpoint(appId: string, endpointId: string, body: EndpointUpdateInput): Promise<Endpoint> {
+  const rowVersion = requireRowVersion(body?.rowVersion)
   validateRouteInput(body)
-  const data = await request<Endpoint>('PUT', `/api/apps/${appId}/endpoints/${endpointId}`, body)
+  const data = await request<Endpoint>('PUT', `/api/apps/${appId}/endpoints/${endpointId}`, { ...body, rowVersion })
   return normalizeEndpoint(data)
 }
 
@@ -526,33 +566,43 @@ export async function testRevision(
 export async function rollbackEndpoint(
   appId: string,
   endpointId: string,
-  body: { revisionId: string },
+  body: RollbackEndpointInput,
 ): Promise<RollbackResult> {
-  const data = await request<RollbackResult>('POST', `/api/apps/${appId}/endpoints/${endpointId}/rollback`, body)
+  const rowVersion = requireRowVersion(body?.rowVersion)
+  const data = await request<RollbackResult>('POST', `/api/apps/${appId}/endpoints/${endpointId}/rollback`, {
+    revisionId: body.revisionId,
+    rowVersion,
+  })
   if (data && 'rolledBackFromRevisionNumber' in data) {
     data.rolledBackFromRevisionNumber = validRevisionNumber((data as any).rolledBackFromRevisionNumber)
   }
   return normalizeEndpoint(data)
 }
 
-export function listDatasources(): Promise<Datasource[]> {
-  return request('GET', '/api/datasources')
+export async function listDatasources(): Promise<Datasource[]> {
+  const data = await request<Datasource[]>('GET', '/api/datasources')
+  return Array.isArray(data) ? data.map(normalizeRowVersionItem) : []
 }
 
-export function getDatasource(id: string): Promise<Datasource> {
-  return request('GET', `/api/datasources/${id}`)
+export async function getDatasource(id: string): Promise<Datasource> {
+  const data = await request<Datasource>('GET', `/api/datasources/${id}`)
+  return normalizeRowVersionItem(data)
 }
 
-export function createDatasource(body: DatasourceInput, _proof?: ConnectionProof): Promise<Datasource> {
-  return request('POST', '/api/datasources', body)
+export async function createDatasource(body: DatasourceInput, _proof?: ConnectionProof): Promise<Datasource> {
+  const data = await request<Datasource>('POST', '/api/datasources', body)
+  return normalizeRowVersionItem(data)
 }
 
-export function updateDatasource(id: string, body: DatasourceInput, _proof?: ConnectionProof): Promise<Datasource> {
-  return request('PUT', `/api/datasources/${id}`, body)
+export async function updateDatasource(id: string, body: DatasourceUpdateInput, _proof?: ConnectionProof): Promise<Datasource> {
+  const rowVersion = requireRowVersion(body?.rowVersion)
+  const data = await request<Datasource>('PUT', `/api/datasources/${id}`, { ...body, rowVersion })
+  return normalizeRowVersionItem(data)
 }
 
-export function invalidateDatasource(id: string): Promise<Datasource> {
-  return request('POST', `/api/datasources/${id}/invalidate`)
+export async function invalidateDatasource(id: string): Promise<Datasource> {
+  const data = await request<Datasource>('POST', `/api/datasources/${id}/invalidate`)
+  return normalizeRowVersionItem(data)
 }
 
 export function listDatasourceReferences(id: string): Promise<DatasourceReference[]> {

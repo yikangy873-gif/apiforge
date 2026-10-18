@@ -37,8 +37,19 @@ export interface App {
   name: string
   code: string
   endpointCount: number
+  rowVersion?: number
   createdAt: string
   updatedAt: string
+}
+
+export interface AppInput {
+  name: string
+  code: string
+  rowVersion?: number
+}
+
+export interface AppUpdateInput extends AppInput {
+  rowVersion: number
 }
 
 export interface EndpointSummary {
@@ -202,12 +213,21 @@ export interface EndpointInput extends FlowFields {
   successMessage?: string
   failureCode?: string
   failureMessage?: string
-  /** 更新时带回详情的 rowVersion；缺省则后端不做冲突检测 */
+  /** 更新时必传读取到的 rowVersion */
   rowVersion?: number
   /** 测试工作台请求输入持久化 */
   testInput?: EndpointTestInput | null
   /** SQL Agent 业务需求上下文（编辑元数据，不进入发布契约或修订指纹） */
   agentContext?: AgentContext | null
+}
+
+export interface EndpointUpdateInput extends EndpointInput {
+  rowVersion: number
+}
+
+export interface RollbackEndpointInput {
+  revisionId: string
+  rowVersion: number
 }
 
 export interface DatasourceReference {
@@ -228,6 +248,7 @@ export interface Datasource {
   schema: string
   username: string
   options: string
+  rowVersion?: number
   status: DatasourceStatus
   references: DatasourceReference[]
   createdAt: string
@@ -245,6 +266,12 @@ export interface DatasourceInput {
   /** 空字符串表示编辑时不修改已保存的密码。密码不会出现在查询结果里。 */
   password?: string
   options: string
+  /** 更新时原样带回读取到的 rowVersion */
+  rowVersion?: number
+}
+
+export interface DatasourceUpdateInput extends DatasourceInput {
+  rowVersion: number
 }
 
 /** 只有测试连接接口真实返回成功时，页面才会带上这个证明。 */

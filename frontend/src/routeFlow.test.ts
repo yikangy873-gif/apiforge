@@ -10,21 +10,22 @@ import type { Endpoint, EndpointInput } from './types'
 
 afterEach(() => vi.unstubAllGlobals())
 const input: EndpointInput = { name: 'route', pathMode: 'custom', path: '/staff/query', successHttpStatus: 201, method: 'POST', datasourceId: 'd', jsonExample: '{}', params: [], sql: 'SELECT 1', timeoutSec: 5, maxReturnRows: 10, maxAffectedRows: 1 }
-const endpoint = (config = input): Endpoint => ({ ...config, id: 'e', appId: 'a', contentType: 'application/json', testStatus: 'untested', testedStamp: null, outputFields: [], lastTest: null, revisionId: 'draft-r2', revisionNumber: 2, createdAt: '', updatedAt: '' })
+const endpoint = (config = input): Endpoint => ({ ...config, id: 'e', appId: 'a', contentType: 'application/json', testStatus: 'untested', testedStamp: null, outputFields: [], lastTest: null, revisionId: 'draft-r2', revisionNumber: 2, rowVersion: 1, createdAt: '', updatedAt: '' })
 const published = { revisionId: 'online-r1', revisionNumber: 1, method: 'POST' as const, path: '/old', contentType: 'application/json', jsonExample: '{}', params: [] }
 
 describe('route configuration lifecycle', () => {
   it('preserves custom/201 on save, refresh, history and restore without publishing the draft', async () => {
     const ep = { ...endpoint(), published: true, publishedContract: published }
     const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') expect(JSON.parse(String(init.body))).toMatchObject(input)
+      if (init?.method === 'PUT') expect(JSON.parse(String(init.body))).toMatchObject({ ...input, rowVersion: 1 })
+      if (url.endsWith('/rollback')) expect(JSON.parse(String(init?.body))).toEqual({ revisionId: 'r2', rowVersion: 1 })
       const body = url.endsWith('/revisions') ? [{ revisionId: 'r2', revisionNumber: 2, ...input }] : ep
       return new Response(JSON.stringify(body), { status: 200 })
     })
     vi.stubGlobal('fetch', fetcher)
-    const saved = await updateEndpoint('a', 'e', input)
+    const saved = await updateEndpoint('a', 'e', { ...input, rowVersion: 1 })
     const fresh = await getEndpoint('a', 'e')
-    const restored = await rollbackEndpoint('a', 'e', { revisionId: 'r2' })
+    const restored = await rollbackEndpoint('a', 'e', { revisionId: 'r2', rowVersion: 1 })
     for (const value of [saved, fresh, restored]) {
       expect(configOf(value)).toMatchObject(input)
       expect(value.publishedContract).toMatchObject({ pathMode: 'prefixed', successHttpStatus: 200, revisionId: 'online-r1' })
@@ -43,9 +44,9 @@ describe('route configuration lifecycle', () => {
   it.each([204, 205, null, '201', 201.5, 199, 300])('blocks invalid status %s before save or test fetch', async (status) => {
     const fetcher = vi.fn()
     vi.stubGlobal('fetch', fetcher)
-    const invalid = { ...input, successHttpStatus: status } as unknown as EndpointInput
+    const invalid = { ...input, rowVersion: 1, successHttpStatus: status } as unknown as EndpointInput
     await expect(createEndpoint('a', invalid)).rejects.toThrow()
-    await expect(updateEndpoint('a', 'e', invalid)).rejects.toThrow()
+    await expect(updateEndpoint('a', 'e', invalid as any)).rejects.toThrow()
     await expect(testScript('a', 'e', testRequest(invalid, {}))).rejects.toThrow()
     expect(fetcher).not.toHaveBeenCalled()
   })

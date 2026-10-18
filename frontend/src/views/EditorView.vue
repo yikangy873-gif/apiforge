@@ -29,7 +29,7 @@ import { readPathValue } from '../json/requestPath'
 import { scriptParams } from '../sql/analyze'
 import { statementStartLine, formatSql, formatGroovy } from '../editorText'
 import { endpointStamp, executionStamp } from '../stamp'
-import { publishedSnapshot, editorPrimaryAction, PublishCoordinator, configOf } from '../publishedState'
+import { publishedSnapshot, editorPrimaryAction, PublishCoordinator, configOf, reconcileDraftBaseline } from '../publishedState'
 import { contractPayload, publishedRequestPath, requestCurl, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from '../publishedContract'
 import { reconcileSqlParams, resultIsCurrent, savedTestIsCurrent, saveThenTest, testRequest } from '../workflow'
 import { captureTestInput, computeCurrentTestInputStamp, computeTestInputStamp, restoreTestInput } from '../testInput'
@@ -846,11 +846,18 @@ async function persist(input: EndpointInput, token: number): Promise<Endpoint | 
   }
   const appId = app.value.id
   const existingId = endpoint.value?.id
+  const existingRowVersion = existingId ? api.validRowVersion(endpoint.value?.rowVersion) : undefined
+  if (existingId && existingRowVersion === undefined) {
+    errors.value = ['当前接口缺少有效版本信息，请先复制本地输入后重新加载最新配置再保存。']
+    errorModalOpen.value = true
+    return null
+  }
   const sentStamp = endpointStamp(input)
   const sentTestInputStamp = input.testInput ? computeTestInputStamp(input.testInput) : null
-  const body = { ...input, ...(existingId ? { rowVersion: endpoint.value?.rowVersion } : {}) }
   try {
-    const ep = existingId ? await api.updateEndpoint(appId, existingId, body) : await api.createEndpoint(appId, body)
+    const ep = existingId
+      ? await api.updateEndpoint(appId, existingId, { ...input, rowVersion: existingRowVersion! })
+      : await api.createEndpoint(appId, input)
     if (token !== session) return null
     endpoint.value = ep
     const saved = configOf(ep)
@@ -954,8 +961,23 @@ async function execute(
     if (!draft && resultIsCurrent(sentStamp, stamp.value, savedStamp.value, sentRevision, endpoint.value.revisionId ?? null)) {
       try {
         const fresh = await api.getEndpoint(app.value.id, ep.id)
-        if (token === session && seq === testSequence && fresh.revisionId === sentRevision && endpoint.value?.id === ep.id) {
-          endpoint.value = fresh
+        if (token === session && seq === testSequence && endpoint.value?.id === ep.id) {
+          const draftReconcile = reconcileDraftBaseline(
+            endpoint.value,
+            fresh,
+            savedStamp.value,
+            savedExecutionStamp.value,
+          )
+          savedStamp.value = draftReconcile.newSavedStamp
+          savedExecutionStamp.value = draftReconcile.newSavedExecutionStamp
+          if (draftReconcile.hasExternalDraftChange) {
+            conflict.value = true
+            conflictType.value = 'publish'
+            errors.value = [draftReconcile.conflictMessage!]
+            errorModalOpen.value = true
+          } else if (fresh.revisionId === sentRevision) {
+            endpoint.value = fresh
+          }
           setPublished(fresh)
         }
       } catch (e) {
@@ -1137,35 +1159,112 @@ async function loadRevisions() {
 }
 
 async function rollback(id: string) {
-  if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value) return
+  if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value || conflict.value) return
   if (endpoint.value.revisionId && id === endpoint.value.revisionId) return
+  const frozenRowVersion = api.validRowVersion(endpoint.value.rowVersion)
+  if (frozenRowVersion === undefined) {
+    errors.value = ['当前接口缺少有效版本信息，请先复制本地输入后重新加载最新配置再恢复历史版本。']
+    errorModalOpen.value = true
+    return
+  }
+  const frozenToken = session
+  const frozenAppId = app.value.id
+  const frozenEndpointId = endpoint.value.id
+  const frozenRevisionId = endpoint.value.revisionId
   if (!await confirmAction(ROLLBACK_CONFIRM_PROMPT)) return
-  const token = session
+  if (
+    frozenToken !== session ||
+    !app.value ||
+    !endpoint.value ||
+    app.value.id !== frozenAppId ||
+    endpoint.value.id !== frozenEndpointId ||
+    api.validRowVersion(endpoint.value.rowVersion) !== frozenRowVersion ||
+    endpoint.value.revisionId !== frozenRevisionId ||
+    busy.value ||
+    refreshStateBusy.value ||
+    conflict.value
+  ) {
+    return
+  }
   busy.value = 'rollback'
   try {
-    const rolled = await api.rollbackEndpoint(app.value.id, endpoint.value.id, { revisionId: id })
-    if (token === session) {
-      let ep: Endpoint = rolled
-      try {
-        const fresh = await api.getEndpoint(app.value.id, endpoint.value.id)
-        if (token === session) {
+    const rolled = await api.rollbackEndpoint(frozenAppId, frozenEndpointId, {
+      revisionId: id,
+      rowVersion: frozenRowVersion,
+    })
+    if (
+      frozenToken !== session ||
+      !app.value ||
+      !endpoint.value ||
+      app.value.id !== frozenAppId ||
+      endpoint.value.id !== frozenEndpointId
+    ) {
+      return
+    }
+    const rolledVersion = api.validRowVersion(rolled?.rowVersion)
+    const rolledSameResource = Boolean(
+      rolled &&
+      rolled.id === frozenEndpointId &&
+      (!rolled.appId || rolled.appId === frozenAppId) &&
+      rolledVersion !== undefined
+    )
+    if (!rolledSameResource) {
+      errors.value = ['恢复结果返回了无效或非当前接口的版本数据，已取消应用以保护当前配置。']
+      errorModalOpen.value = true
+      return
+    }
+    let ep: Endpoint = rolled
+    try {
+      const fresh = await api.getEndpoint(frozenAppId, frozenEndpointId)
+      if (
+        frozenToken === session &&
+        app.value?.id === frozenAppId &&
+        endpoint.value?.id === frozenEndpointId
+      ) {
+        const freshVersion = api.validRowVersion(fresh?.rowVersion)
+        const freshSameResource = Boolean(
+          fresh &&
+          fresh.id === frozenEndpointId &&
+          (!fresh.appId || fresh.appId === frozenAppId)
+        )
+        if (freshSameResource && freshVersion !== undefined && freshVersion >= rolledVersion!) {
           ep = fresh
         }
-      } catch {
-        // 使用 rolled 结果保底
       }
-      if (token !== session) return
-      fill(ep)
-      notice.value = draftRollbackNotice({
-        revisionNumber: ep.revisionNumber,
-        rolledBackFromRevisionNumber: rolled.rolledBackFromRevisionNumber,
-      })
-      await loadRevisions()
+    } catch {
+      // 使用完整 rolled 结果保底
     }
+    if (
+      frozenToken !== session ||
+      app.value?.id !== frozenAppId ||
+      endpoint.value?.id !== frozenEndpointId
+    ) {
+      return
+    }
+    fill(ep)
+    notice.value = draftRollbackNotice({
+      revisionNumber: ep.revisionNumber,
+      rolledBackFromRevisionNumber: rolled.rolledBackFromRevisionNumber,
+    })
+    await loadRevisions()
   } catch (e) {
-    if (token === session) errors.value = [capture(e)]
+    if (
+      frozenToken !== session ||
+      app.value?.id !== frozenAppId ||
+      endpoint.value?.id !== frozenEndpointId
+    ) {
+      return
+    }
+    errors.value = [capture(e)]
+    if (e instanceof ApiError && e.status === 409) {
+      conflict.value = true
+      conflictType.value = 'save'
+      const serverVersion = api.readServerRowVersion(e.data)
+      errors.value = [`服务端配置已更新${serverVersion !== null ? `（版本 ${serverVersion}）` : ''}。本地输入已保留，可先复制内容，再重新加载。`]
+    }
+    errorModalOpen.value = true
   } finally {
-    if (token === session) busy.value = ''
+    if (frozenToken === session && busy.value === 'rollback') busy.value = ''
   }
 }
 
@@ -1224,6 +1323,27 @@ onBeforeUnmount(() => {
   analyzeSequence++
   if (analyzeTimer) clearTimeout(analyzeTimer)
   window.removeEventListener('beforeunload', beforeUnload)
+})
+
+defineExpose({
+  app,
+  endpoint,
+  form,
+  testBody,
+  result,
+  errors,
+  errorModalOpen,
+  conflict,
+  conflictType,
+  confirmMessage,
+  answerConfirm,
+  save,
+  saveAndRun,
+  runTest,
+  rollback,
+  load,
+  refreshOnlineState,
+  publish,
 })
 </script>
 

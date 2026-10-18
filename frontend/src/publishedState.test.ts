@@ -267,6 +267,25 @@ describe('publishedState', () => {
       expect(result.hasExternalDraftChange).toBe(false)
       expect(result.newSavedStamp).toBe(stampA)
     })
+
+    it('detects external draft change when revisionId is identical but rowVersion advances (e.g. name or testInput updated)', () => {
+      const epA = makeEndpoint({
+        revisionId: 'rev-A',
+        rowVersion: 7,
+        name: '订单查询A',
+        testInput: { payload: { id: 1 }, headers: {}, query: {} },
+      })
+      const epB = makeEndpoint({
+        revisionId: 'rev-A',
+        rowVersion: 8,
+        name: '订单查询B',
+        testInput: { payload: { id: 2 }, headers: {}, query: {} },
+      })
+
+      const result = reconcileDraftBaseline(epA, epB, 'stamp-A', 'exec-A')
+      expect(result.hasExternalDraftChange).toBe(true)
+      expect(result.conflictMessage).toContain('服务端草稿已由其他操作更新')
+    })
   })
 
   describe('evaluateOnlineSyncStatus', () => {
@@ -835,6 +854,77 @@ describe('publishedState', () => {
       expect(state.busy).toBe('')
       expect(state.publishUnconfirmed).toBe(true)
       expect(getEndpoint).not.toHaveBeenCalled()
+    })
+
+    it('Regression 13: Same revisionId with rowVersion 7->8 (name/testInput changed) enters conflict on both refreshOnlineState and post-publish GET without pairing old form with new rowVersion', async () => {
+      const epA = makeEndpoint({
+        revisionId: 'rev-A',
+        testedRevisionId: 'rev-A',
+        rowVersion: 7,
+        name: '本地名称A',
+        testInput: { payload: { id: 1 }, headers: {}, query: {} },
+      })
+      const freshSameRevB = makeEndpoint({
+        revisionId: 'rev-A',
+        testedRevisionId: 'rev-A',
+        rowVersion: 8,
+        name: '他人修改名称B',
+        testInput: { payload: { id: 2 }, headers: {}, query: {} },
+        published: true,
+        publishedRevisionId: 'rev-A',
+        publishedContract: {
+          revisionId: 'rev-A',
+          method: 'POST',
+          path: '/test',
+          contentType: 'application/json',
+          jsonExample: '{"id": 1}',
+          params: [{ name: 'id', type: 'integer', required: true, sourceKey: 'id' }],
+        },
+      })
+
+      // Path 1: refreshOnlineState
+      const getForRefresh = vi.fn().mockResolvedValue(freshSameRevB)
+      const { state: refreshState, coordinator: refreshCoord } = createTestCoordinator(epA, {
+        getEndpoint: getForRefresh,
+      })
+
+      await refreshCoord.refreshOnlineState()
+      expect(refreshState.conflict).toBe(true)
+      expect(refreshState.conflictType).toBe('publish')
+      expect(refreshState.errorModalOpen).toBe(true)
+      expect(refreshState.form.name).toBe('本地名称A')
+      expect(refreshState.endpoint?.rowVersion).toBe(7)
+
+      // Path 2: post-publish GET
+      const receipt: PublishResult = {
+        ok: true,
+        blocked: false,
+        message: '发布成功',
+        blockReasons: [],
+        callUrl: 'POST http://127.0.0.1:18080/api/open/demo/test',
+        publishedRevisionId: 'rev-A',
+        publishedContract: {
+          revisionId: 'rev-A',
+          method: 'POST',
+          path: '/test',
+          contentType: 'application/json',
+          jsonExample: '{"id": 1}',
+          params: [{ name: 'id', type: 'integer', required: true, sourceKey: 'id' }],
+        },
+      }
+      const publishEndpoint = vi.fn().mockResolvedValue(receipt)
+      const getForPublish = vi.fn().mockResolvedValue(freshSameRevB)
+      const { state: pubState, coordinator: pubCoord } = createTestCoordinator(epA, {
+        publishEndpoint,
+        getEndpoint: getForPublish,
+      })
+
+      await pubCoord.publish()
+      expect(pubState.conflict).toBe(true)
+      expect(pubState.conflictType).toBe('publish')
+      expect(pubState.errorModalOpen).toBe(true)
+      expect(pubState.form.name).toBe('本地名称A')
+      expect(pubState.endpoint?.rowVersion).toBe(7)
     })
   })
 })

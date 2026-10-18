@@ -188,7 +188,10 @@ export function reconcileDraftBaseline(
   const freshStamp = endpointStamp(freshConfig)
   const freshExecution = executionStamp(freshConfig)
 
-  if (freshEndpoint.revisionId !== currentEndpoint.revisionId) {
+  if (
+    freshEndpoint.revisionId !== currentEndpoint.revisionId ||
+    freshEndpoint.rowVersion !== currentEndpoint.rowVersion
+  ) {
     return {
       hasExternalDraftChange: true,
       conflictMessage: draftBaselineConflictNotice(freshEndpoint.revisionNumber),
@@ -458,10 +461,10 @@ export class PublishCoordinator {
         this.options.setConflict(true, 'publish')
         this.options.setErrors([draftReconcile.conflictMessage!])
         this.options.setErrorModalOpen(true)
+      } else {
+        // Update endpoint
+        this.options.setEndpoint(fresh)
       }
-
-      // Update endpoint
-      this.options.setEndpoint(fresh)
 
       if (this.options.syncPublished) {
         this.options.syncPublished(fresh)
@@ -531,9 +534,9 @@ export class PublishCoordinator {
         this.options.setConflict(true, 'publish')
         this.options.setErrors([draftReconcile.conflictMessage!])
         this.options.setErrorModalOpen(true)
+      } else {
+        this.options.setEndpoint(fresh)
       }
-
-      this.options.setEndpoint(fresh)
 
       if (this.options.syncPublished) {
         this.options.syncPublished(fresh)

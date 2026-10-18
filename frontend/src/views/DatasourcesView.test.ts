@@ -15,6 +15,7 @@ const mockDatasources: Datasource[] = [
     schema: 'public',
     username: 'app_rw',
     options: 'sslmode=require',
+    rowVersion: 3,
     status: 'connected',
     references: [
       { appId: 'app-crm', appName: 'CRM系统', endpointId: 'ep-1', endpointName: '获取客户画像', path: '/crm/customer/profile' },
@@ -34,6 +35,7 @@ const mockDatasources: Datasource[] = [
     schema: 'bi_report',
     username: 'ro_user',
     options: '',
+    rowVersion: 2,
     status: 'stale',
     references: [
       { appId: 'app-bi', appName: 'BI看板', endpointId: 'ep-4', endpointName: '日活分析汇总', path: '/bi/dau/summary' },
@@ -51,6 +53,7 @@ const mockDatasources: Datasource[] = [
     schema: 'public',
     username: 'db_admin',
     options: '',
+    rowVersion: 1,
     status: 'untested',
     references: [],
     createdAt: '2026-10-15T02:00:00Z',
@@ -58,18 +61,28 @@ const mockDatasources: Datasource[] = [
   },
 ]
 
-vi.mock('../api/client', () => ({
-  listDatasources: vi.fn(async () => mockDatasources),
-  testConnection: vi.fn(async () => ({
-    unreachable: false,
-    ok: true,
-    proof: { token: 'backend' },
-  })),
-  createDatasource: vi.fn(async (body) => ({ id: 'ds-new', ...body, status: 'untested', references: [] })),
-  updateDatasource: vi.fn(async (id, body) => ({ id, ...body })),
-  listDatasourceReferences: vi.fn(async () => mockDatasources[0].references),
-  deleteDatasource: vi.fn(async () => ({ deleted: true, references: [] })),
-}))
+vi.mock('../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/client')>()
+  return {
+    ...actual,
+    listDatasources: vi.fn(async () => mockDatasources.map((d) => ({ ...d }))),
+    testConnection: vi.fn(async () => ({
+      unreachable: false,
+      ok: true,
+      proof: { token: 'backend' },
+    })),
+    createDatasource: vi.fn(async (body) => ({ id: 'ds-new', ...body, rowVersion: 1, status: 'untested', references: [] })),
+    updateDatasource: vi.fn(async (id, body) => ({ id, ...body, rowVersion: (body.rowVersion ?? 1) + 1 })),
+    invalidateDatasource: vi.fn(async (id) => ({
+      ...(mockDatasources.find((d) => d.id === id) ?? mockDatasources[0]),
+      id,
+      status: 'stale',
+      rowVersion: 9,
+    })),
+    listDatasourceReferences: vi.fn(async () => mockDatasources[0].references),
+    deleteDatasource: vi.fn(async () => ({ deleted: true, references: [] })),
+  }
+})
 
 import DatasourcesView from './DatasourcesView.vue'
 import * as api from '../api/client'
@@ -313,17 +326,76 @@ describe('DatasourcesView 数据源管理页整体布局与信息展示', () => 
     expect(instance.testOk).toBe(false)
     expect(instance.testMessage).toContain('正在编辑草稿，尚未保存')
 
-    // 5. 保存并更新
+    // 5. 保存并更新（原样携带读取时的 rowVersion）
     await instance.save()
     expect(api.updateDatasource).toHaveBeenCalledWith(
       'ds-1',
       expect.objectContaining({
         name: '核心业务主库',
         database: 'core_business_v2',
+        rowVersion: 3,
       }),
       undefined // 证明已因修改参数而失效，不随变更发送旧证明
     )
     expect(instance.open).toBe(false)
+  })
+
+  it('编辑保存缺失 rowVersion 时阻止发送无保护请求并提示重新打开', async () => {
+    const instance = mountView()
+    await instance.reload()
+
+    instance.edit({ ...mockDatasources[0], rowVersion: undefined as any })
+    instance.form.name = '尝试无版本保存'
+    await instance.save()
+
+    expect(api.updateDatasource).not.toHaveBeenCalled()
+    expect(instance.open).toBe(true)
+    expect(instance.error).toContain('重新')
+  })
+
+  it('409 VERSION_CONFLICT 时保持弹窗、所有草稿输入与密码，不自动重试且明确提示复制后重新打开', async () => {
+    const instance = mountView()
+    await instance.reload()
+
+    instance.edit(mockDatasources[0])
+    instance.form.name = '核心业务主库-本地草稿'
+    instance.form.host = '10.0.0.88'
+    instance.form.port = 5434
+    instance.form.database = 'core_business_draft'
+    instance.form.username = 'draft_user'
+    instance.form.options = 'application_name=lingye_draft'
+    instance.password = 'MySecret#2026'
+    instance.passwordDirty = true
+
+    vi.mocked(api.updateDatasource).mockRejectedValueOnce(
+      new api.ApiError('配置已被他人更新，请刷新后重试', 409, {
+        code: 'VERSION_CONFLICT',
+        rowVersion: 5,
+      })
+    )
+
+    await instance.save()
+
+    expect(api.updateDatasource).toHaveBeenCalledTimes(1)
+    expect(api.updateDatasource).toHaveBeenCalledWith(
+      'ds-1',
+      expect.objectContaining({
+        name: '核心业务主库-本地草稿',
+        rowVersion: 3,
+        password: 'MySecret#2026',
+      }),
+      undefined
+    )
+    expect(instance.open).toBe(true)
+    expect(instance.form.name).toBe('核心业务主库-本地草稿')
+    expect(instance.form.host).toBe('10.0.0.88')
+    expect(instance.form.port).toBe(5434)
+    expect(instance.form.database).toBe('core_business_draft')
+    expect(instance.form.username).toBe('draft_user')
+    expect(instance.form.options).toBe('application_name=lingye_draft')
+    expect(instance.password).toBe('MySecret#2026')
+    expect(instance.passwordDirty).toBe(true)
+    expect(instance.error).toBe('配置已被他人更新，本地输入已保留，请先复制后重新打开最新配置')
   })
 
   it('删除数据源提供被引用接口预警与确认保护', async () => {
@@ -342,5 +414,99 @@ describe('DatasourcesView 数据源管理页整体布局与信息展示', () => 
     expect(api.deleteDatasource).toHaveBeenCalledWith('ds-1', { force: true })
     expect(instance.confirmDelete).toBe(false)
     expect(instance.open).toBe(false)
+  })
+
+  it('保存 A 尚未返回期间关闭并切换编辑 B：A 迟到成功或 409 均不得关闭 B 弹窗、覆盖 B 版本或污染 B 错误，随后保存 B 仍发 B 原读取版本', async () => {
+    const instance = mountView()
+    await instance.reload()
+
+    // 1. 打开 A (ds-1, rowVersion=3) 并发起慢速保存
+    instance.edit(mockDatasources[0])
+    instance.form.name = '核心业务主库-A修改'
+
+    let resolveSaveA!: (value: Datasource) => void
+    const deferredSaveA = new Promise<Datasource>((resolve) => {
+      resolveSaveA = resolve
+    })
+    vi.mocked(api.updateDatasource).mockImplementationOnce(() => deferredSaveA)
+
+    const saveAPromise = instance.save()
+    expect(api.updateDatasource).toHaveBeenCalledTimes(1)
+    expect(api.updateDatasource).toHaveBeenLastCalledWith(
+      'ds-1',
+      expect.objectContaining({ name: '核心业务主库-A修改', rowVersion: 3 }),
+      undefined
+    )
+
+    // 2. A 尚未完成时关闭弹窗并打开编辑 B (ds-2, rowVersion=2)，填入 B 草稿与密码
+    instance.open = false
+    instance.edit(mockDatasources[1])
+    instance.form.name = '统计报表只读从库-B草稿'
+    instance.form.database = 'analytics_db_b_draft'
+    instance.password = 'SecretB#2026'
+    instance.passwordDirty = true
+
+    // 3. A 迟到成功返回 (rowVersion=4)
+    resolveSaveA({
+      ...mockDatasources[0],
+      name: '核心业务主库-A修改',
+      rowVersion: 4,
+    })
+    await saveAPromise
+
+    // B 必须仍保持打开，草稿、密码与原读取版本 2 不被污染
+    expect(instance.open).toBe(true)
+    expect(instance.editingId).toBe('ds-2')
+    expect(instance.form.name).toBe('统计报表只读从库-B草稿')
+    expect(instance.form.database).toBe('analytics_db_b_draft')
+    expect(instance.password).toBe('SecretB#2026')
+    expect(instance.passwordDirty).toBe(true)
+    expect(instance.error).toBe('')
+
+    // 4. 随后保存 B，必须仍然携带 B 原读取版本 2（绝不能带 A 的版本 4）
+    await instance.save()
+    expect(api.updateDatasource).toHaveBeenCalledTimes(2)
+    expect(api.updateDatasource).toHaveBeenLastCalledWith(
+      'ds-2',
+      expect.objectContaining({
+        name: '统计报表只读从库-B草稿',
+        database: 'analytics_db_b_draft',
+        password: 'SecretB#2026',
+        rowVersion: 2,
+      }),
+      undefined
+    )
+
+    // 5. 验证迟到 409 同样不污染随后打开的 B 错误与草稿
+    instance.edit(mockDatasources[0])
+    instance.form.name = '核心业务主库-A再次修改'
+
+    let rejectSaveA409!: (err: unknown) => void
+    const deferredSaveA409 = new Promise<Datasource>((_resolve, reject) => {
+      rejectSaveA409 = reject
+    })
+    vi.mocked(api.updateDatasource).mockImplementationOnce(() => deferredSaveA409)
+
+    const saveA409Promise = instance.save()
+
+    instance.open = false
+    instance.edit(mockDatasources[1])
+    instance.form.name = '统计报表只读从库-B第二次草稿'
+    instance.password = 'SecretB2#2026'
+    instance.passwordDirty = true
+
+    rejectSaveA409(
+      new api.ApiError('配置已被他人更新', 409, {
+        code: 'VERSION_CONFLICT',
+        rowVersion: 9,
+      })
+    )
+    await saveA409Promise
+
+    expect(instance.open).toBe(true)
+    expect(instance.editingId).toBe('ds-2')
+    expect(instance.form.name).toBe('统计报表只读从库-B第二次草稿')
+    expect(instance.password).toBe('SecretB2#2026')
+    expect(instance.error).toBe('')
   })
 })

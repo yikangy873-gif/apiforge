@@ -130,9 +130,10 @@ it('preserves testInput in getEndpoint, createEndpoint, and updateEndpoint', asy
 
   const updated = await updateEndpoint('app-1', 'ep-1', {
     ...mockEndpoint,
+    rowVersion: 1,
     testInput: mockEndpoint.testInput,
   } as any)
-  expect(capturedBody).toMatchObject({ testInput: mockEndpoint.testInput })
+  expect(capturedBody).toMatchObject({ testInput: mockEndpoint.testInput, rowVersion: 1 })
   expect(updated.testInput).toEqual(mockEndpoint.testInput)
 })
 
@@ -157,6 +158,7 @@ it('preserves requestPath in endpoint params and test requests without dropping 
     timeoutSec: 5,
     maxReturnRows: 100,
     maxAffectedRows: 0,
+    rowVersion: 2,
   }
 
   let capturedBody: unknown = null
@@ -593,4 +595,230 @@ it('testRevision maps 404 to "版本试运行接口暂不可用" and does not fa
 
   const { testRevision } = await import('./client')
   await expect(testRevision('app-1', 'ep-1', 'non-existent')).rejects.toThrow('版本试运行接口暂不可用')
+})
+
+it('sends read rowVersion in updateApp, updateDatasource, updateEndpoint, and rollbackEndpoint, and preserves new rowVersion from invalidateDatasource', async () => {
+  const requests: Array<{ url: string; method: string; body: any }> = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    const body = init?.body ? JSON.parse(String(init.body)) : null
+    requests.push({ url, method, body })
+    if (url.endsWith('/api/apps/app-1') && method === 'PUT') {
+      return new Response(
+        JSON.stringify({ id: 'app-1', name: body.name, code: body.code, endpointCount: 0, rowVersion: 5, createdAt: '', updatedAt: '' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+    if (url.endsWith('/api/datasources/ds-1') && method === 'PUT') {
+      return new Response(
+        JSON.stringify({ id: 'ds-1', ...body, rowVersion: 4, status: 'verified', references: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+    if (url.endsWith('/api/datasources/ds-1/invalidate') && method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          id: 'ds-1',
+          name: '主库',
+          dbType: 'postgresql',
+          host: '127.0.0.1',
+          port: 5432,
+          database: 'app',
+          schema: 'public',
+          username: 'postgres',
+          options: '',
+          rowVersion: 5,
+          status: 'stale',
+          references: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+    if (url.endsWith('/api/apps/app-1/endpoints/ep-1') && method === 'PUT') {
+      return new Response(
+        JSON.stringify({ ...body, id: 'ep-1', appId: 'app-1', rowVersion: 8, params: [], outputFields: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+    if (url.endsWith('/api/apps/app-1/endpoints/ep-1/rollback') && method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          id: 'ep-1',
+          appId: 'app-1',
+          name: 'ep',
+          path: '/ep',
+          method: 'POST',
+          datasourceId: 'ds-1',
+          params: [],
+          sql: 'SELECT 1',
+          timeoutSec: 5,
+          maxReturnRows: 100,
+          maxAffectedRows: 0,
+          rowVersion: 9,
+          outputFields: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+    throw new Error(`Unexpected request: ${method} ${url}`)
+  }))
+
+  const { updateApp, updateDatasource, invalidateDatasource, updateEndpoint, rollbackEndpoint } = await import('./client')
+
+  const updatedApp = await updateApp('app-1', { name: '新应用名', code: 'app_code', rowVersion: 4 })
+  expect(requests[0].body).toEqual({ name: '新应用名', code: 'app_code', rowVersion: 4 })
+  expect(updatedApp.rowVersion).toBe(5)
+
+  const updatedDs = await updateDatasource('ds-1', {
+    name: '主库',
+    dbType: 'postgresql',
+    host: '127.0.0.1',
+    port: 5432,
+    database: 'app',
+    schema: 'public',
+    username: 'postgres',
+    options: '',
+    rowVersion: 3,
+  })
+  expect(requests[1].body).toMatchObject({ name: '主库', rowVersion: 3 })
+  expect(updatedDs.rowVersion).toBe(4)
+
+  const invalidatedDs = await invalidateDatasource('ds-1')
+  expect(invalidatedDs.rowVersion).toBe(5)
+  expect(invalidatedDs.status).toBe('stale')
+
+  const updatedEp = await updateEndpoint('app-1', 'ep-1', {
+    name: 'ep',
+    path: '/ep',
+    method: 'POST',
+    datasourceId: 'ds-1',
+    jsonExample: '{}',
+    params: [],
+    sql: 'SELECT 1',
+    timeoutSec: 5,
+    maxReturnRows: 100,
+    maxAffectedRows: 0,
+    rowVersion: 7,
+  })
+  expect(requests[3].body).toMatchObject({ name: 'ep', rowVersion: 7 })
+  expect(updatedEp.rowVersion).toBe(8)
+
+  const rolledEp = await rollbackEndpoint('app-1', 'ep-1', { revisionId: 'rev-old', rowVersion: 8 })
+  expect(requests[4].body).toEqual({ revisionId: 'rev-old', rowVersion: 8 })
+  expect(rolledEp.rowVersion).toBe(9)
+})
+
+it('rejects missing or invalid rowVersion before sending network requests for updateApp, updateDatasource, updateEndpoint, and rollbackEndpoint', async () => {
+  const fetchSpy = vi.fn()
+  vi.stubGlobal('fetch', fetchSpy)
+
+  const { updateApp, updateDatasource, updateEndpoint, rollbackEndpoint } = await import('./client')
+
+  await expect(updateApp('app-1', { name: 'A', code: 'a' } as any)).rejects.toThrow(/版本|重新加载/)
+  await expect(updateApp('app-1', { name: 'A', code: 'a', rowVersion: 0 } as any)).rejects.toThrow(/版本|重新加载/)
+
+  await expect(
+    updateDatasource('ds-1', {
+      name: '主库',
+      dbType: 'postgresql',
+      host: '127.0.0.1',
+      port: 5432,
+      database: 'app',
+      schema: 'public',
+      username: 'postgres',
+      options: '',
+    } as any)
+  ).rejects.toThrow(/版本|重新加载/)
+
+  await expect(
+    updateEndpoint('app-1', 'ep-1', {
+      name: 'ep',
+      path: '/ep',
+      method: 'POST',
+      datasourceId: 'ds-1',
+      params: [],
+      sql: 'SELECT 1',
+      timeoutSec: 5,
+      maxReturnRows: 100,
+      maxAffectedRows: 0,
+    } as any)
+  ).rejects.toThrow(/版本|重新加载/)
+
+  await expect(rollbackEndpoint('app-1', 'ep-1', { revisionId: 'rev-1' } as any)).rejects.toThrow(/版本|重新加载/)
+  expect(fetchSpy).not.toHaveBeenCalled()
+})
+
+it('enforces rowVersion round-trip and conflict protection in localStore for App, Datasource, and Endpoint', async () => {
+  const { createStore } = await import('./localStore')
+  const map = new Map<string, string>()
+  const store = createStore({
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value)
+    },
+    removeItem: (key) => {
+      map.delete(key)
+    },
+  })
+
+  const createdApp = store.createApp({ name: '订单中心', code: 'order_center' })
+  expect(createdApp.rowVersion).toBe(1)
+  expect(() => store.updateApp(createdApp.id, { name: '无版本覆盖', code: 'order_center' } as any)).toThrow()
+  const updatedApp = store.updateApp(createdApp.id, { name: '订单中心V2', code: 'order_center', rowVersion: 1 })
+  expect(updatedApp.rowVersion).toBe(2)
+  expect(() => store.updateApp(createdApp.id, { name: '旧版本覆盖', code: 'order_center', rowVersion: 1 })).toThrow(/已被他人更新|VERSION_CONFLICT/)
+  expect(store.getApp(createdApp.id).name).toBe('订单中心V2')
+
+  const createdDs = store.createDatasource({
+    name: '订单主库',
+    dbType: 'postgresql',
+    host: '127.0.0.1',
+    port: 5432,
+    database: 'orders',
+    schema: 'public',
+    username: 'postgres',
+    password: 'secret',
+    options: '',
+  })
+  expect(createdDs.rowVersion).toBe(1)
+  expect(() =>
+    store.updateDatasource(createdDs.id, {
+      name: '无版本更新',
+      dbType: 'postgresql',
+      host: '127.0.0.1',
+      port: 5432,
+      database: 'orders',
+      schema: 'public',
+      username: 'postgres',
+      options: '',
+    } as any)
+  ).toThrow()
+  const updatedDs = store.updateDatasource(createdDs.id, {
+    name: '订单主库V2',
+    dbType: 'postgresql',
+    host: '127.0.0.1',
+    port: 5432,
+    database: 'orders',
+    schema: 'public',
+    username: 'postgres',
+    options: '',
+    rowVersion: 1,
+  })
+  expect(updatedDs.rowVersion).toBe(2)
+  const invalidatedDs = store.invalidateDatasource(createdDs.id)
+  expect(invalidatedDs.rowVersion).toBe(3)
+  expect(() =>
+    store.updateDatasource(createdDs.id, {
+      name: '失效前旧版本覆盖',
+      dbType: 'postgresql',
+      host: '127.0.0.1',
+      port: 5432,
+      database: 'orders',
+      schema: 'public',
+      username: 'postgres',
+      options: '',
+      rowVersion: 2,
+    })
+  ).toThrow(/已被他人更新|VERSION_CONFLICT/)
+  expect(store.getDatasource(createdDs.id).name).toBe('订单主库V2')
 })

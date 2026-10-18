@@ -1,14 +1,18 @@
 import { connectionStamp, endpointStamp } from '../stamp'
 import type {
   App,
+  AppInput,
+  AppUpdateInput,
   ConnectionProof,
   Datasource,
   DatasourceInput,
+  DatasourceUpdateInput,
   DatasourceReference,
   DatasourceStatus,
   DeleteDatasourceResult,
   Endpoint,
   EndpointInput,
+  EndpointUpdateInput,
   EndpointSummary,
   RealScriptTest,
 } from '../types'
@@ -36,8 +40,28 @@ interface DatasourceRecord {
   schema: string
   username: string
   options: string
+  rowVersion: number
   createdAt: string
   updatedAt: string
+}
+
+function assertRowVersion(inputVersion: unknown, currentVersion: number | undefined): number {
+  if (typeof inputVersion !== 'number' || !Number.isSafeInteger(inputVersion) || inputVersion < 1) {
+    throw new Error('缺少有效版本信息，请重新加载最新配置后再保存')
+  }
+  const actual = typeof currentVersion === 'number' && Number.isSafeInteger(currentVersion) && currentVersion >= 1 ? currentVersion : 1
+  if (inputVersion !== actual) {
+    const err = new Error(`配置已被他人更新（VERSION_CONFLICT），当前版本 ${actual}`) as Error & {
+      status?: number
+      code?: string
+      data?: { code: string; rowVersion: number }
+    }
+    err.status = 409
+    err.code = 'VERSION_CONFLICT'
+    err.data = { code: 'VERSION_CONFLICT', rowVersion: actual }
+    throw err
+  }
+  return actual
 }
 
 const APP_KEY = 'lingye.apps'
@@ -110,6 +134,7 @@ function toDatasource(storage: Kv, record: DatasourceRecord, secret?: Secret): D
     schema: record.schema,
     username: record.username,
     options: record.options,
+    rowVersion: record.rowVersion ?? 1,
     status: statusOf(secret),
     references: refsFor(storage, record.id),
     createdAt: record.createdAt,
@@ -135,6 +160,7 @@ export function createStore(storage: Kv) {
     const endpoints = read<Endpoint>(storage, ENDPOINT_KEY)
     return read<App>(storage, APP_KEY).map((app) => ({
       ...app,
+      rowVersion: app.rowVersion ?? 1,
       endpointCount: endpoints.filter((item) => item.appId === app.id).length,
     }))
   }
@@ -143,7 +169,7 @@ export function createStore(storage: Kv) {
     listApps(): App[] {
       return apps()
     },
-    createApp(body: { name: string; code: string }): App {
+    createApp(body: AppInput): App {
       const name = body.name.trim()
       const code = body.code.trim()
       if (!name) throw new Error('请填写应用名称')
@@ -151,7 +177,7 @@ export function createStore(storage: Kv) {
       const all = read<App>(storage, APP_KEY)
       if (all.some((item) => item.code === code)) throw new Error('标识已存在')
       const ts = now()
-      const app: App = { id: crypto.randomUUID(), name, code, endpointCount: 0, createdAt: ts, updatedAt: ts }
+      const app: App = { id: crypto.randomUUID(), name, code, endpointCount: 0, rowVersion: 1, createdAt: ts, updatedAt: ts }
       all.push(app)
       write(storage, APP_KEY, all)
       return app
@@ -161,10 +187,11 @@ export function createStore(storage: Kv) {
       if (!app) throw new Error('应用不存在')
       return app
     },
-    updateApp(id: string, body: { name: string; code: string }): App {
+    updateApp(id: string, body: AppUpdateInput): App {
       const all = read<App>(storage, APP_KEY)
       const app = all.find((item) => item.id === id)
       if (!app) throw new Error('应用不存在')
+      const currentVersion = assertRowVersion(body?.rowVersion, app.rowVersion)
       const name = body.name.trim()
       const code = body.code.trim()
       if (!name) throw new Error('请填写应用名称')
@@ -172,6 +199,7 @@ export function createStore(storage: Kv) {
       if (all.some((item) => item.code === code && item.id !== id)) throw new Error('标识已存在')
       app.name = name
       app.code = code
+      app.rowVersion = currentVersion + 1
       app.updatedAt = now()
       write(storage, APP_KEY, all)
       return apps().find((item) => item.id === id) as App
@@ -198,7 +226,7 @@ export function createStore(storage: Kv) {
     getEndpoint(appId: string, endpointId: string): Endpoint {
       const found = read<Endpoint>(storage, ENDPOINT_KEY).find((item) => item.appId === appId && item.id === endpointId)
       if (!found) throw new Error('接口不存在')
-      return found
+      return { ...found, rowVersion: found.rowVersion ?? 1 }
     },
     createEndpoint(appId: string, body: EndpointInput): Endpoint {
       if (!read<App>(storage, APP_KEY).some((item) => item.id === appId)) throw new Error('应用不存在')
@@ -212,6 +240,7 @@ export function createStore(storage: Kv) {
         testedStamp: null,
         outputFields: [],
         lastTest: null,
+        rowVersion: 1,
         createdAt: ts,
         updatedAt: ts,
       }
@@ -220,10 +249,11 @@ export function createStore(storage: Kv) {
       write(storage, ENDPOINT_KEY, all)
       return endpoint
     },
-    updateEndpoint(appId: string, endpointId: string, body: EndpointInput): Endpoint {
+    updateEndpoint(appId: string, endpointId: string, body: EndpointUpdateInput): Endpoint {
       const all = read<Endpoint>(storage, ENDPOINT_KEY)
       const current = all.find((item) => item.appId === appId && item.id === endpointId)
       if (!current) throw new Error('接口不存在')
+      const currentVersion = assertRowVersion(body?.rowVersion, current.rowVersion)
       const next = normalizeInput(body)
       const stamp = endpointStamp(next)
       const same = stamp === endpointStamp(current)
@@ -243,6 +273,7 @@ export function createStore(storage: Kv) {
       else delete current.responseTemplate
       if (next.responseScript !== undefined) current.responseScript = next.responseScript
       else delete current.responseScript
+      current.rowVersion = currentVersion + 1
       current.updatedAt = now()
       if (!same) {
         current.testStatus = 'untested'
@@ -293,7 +324,7 @@ export function createStore(storage: Kv) {
     createDatasource(body: DatasourceInput, proof?: ConnectionProof): Datasource {
       const prepared = prepareSource(body, '')
       const ts = now()
-      const record: DatasourceRecord = { ...prepared.record, id: crypto.randomUUID(), createdAt: ts, updatedAt: ts }
+      const record: DatasourceRecord = { ...prepared.record, id: crypto.randomUUID(), rowVersion: 1, createdAt: ts, updatedAt: ts }
       const secret: Secret = {
         password: prepared.password,
         stamp: prepared.stamp,
@@ -308,10 +339,11 @@ export function createStore(storage: Kv) {
       writeSecrets(storage, secrets)
       return toDatasource(storage, record, secret)
     },
-    updateDatasource(id: string, body: DatasourceInput, proof?: ConnectionProof): Datasource {
+    updateDatasource(id: string, body: DatasourceUpdateInput, proof?: ConnectionProof): Datasource {
       const all = read<DatasourceRecord>(storage, SOURCE_KEY)
       const record = all.find((item) => item.id === id)
       if (!record) throw new Error('数据源不存在')
+      const currentVersion = assertRowVersion(body?.rowVersion, record.rowVersion)
       const secrets = readSecrets(storage)
       const prev = secrets[id]
       const password = body.password ? body.password : prev?.password ?? ''
@@ -324,6 +356,7 @@ export function createStore(storage: Kv) {
       record.schema = prepared.record.schema
       record.username = prepared.record.username
       record.options = prepared.record.options
+      record.rowVersion = currentVersion + 1
       record.updatedAt = now()
       const nextSecret: Secret = {
         password,
@@ -342,11 +375,15 @@ export function createStore(storage: Kv) {
     },
     invalidateDatasource(id: string): Datasource {
       const secrets = readSecrets(storage)
-      const record = read<DatasourceRecord>(storage, SOURCE_KEY).find((item) => item.id === id)
+      const all = read<DatasourceRecord>(storage, SOURCE_KEY)
+      const record = all.find((item) => item.id === id)
       if (!record) throw new Error('数据源不存在')
+      record.rowVersion = (record.rowVersion ?? 1) + 1
+      record.updatedAt = now()
       const prev = secrets[id] ?? { password: '', stamp: '', testedStamp: null, forceStale: false }
       prev.forceStale = true
       secrets[id] = prev
+      write(storage, SOURCE_KEY, all)
       writeSecrets(storage, secrets)
       return toDatasource(storage, record, prev)
     },
@@ -408,7 +445,7 @@ function normalizeInput(body: EndpointInput): EndpointInput {
   }
 }
 
-function prepareSource(body: DatasourceInput, password: string): { record: Omit<DatasourceRecord, 'id' | 'createdAt' | 'updatedAt'>; password: string; stamp: string } {
+function prepareSource(body: DatasourceInput, password: string): { record: Omit<DatasourceRecord, 'id' | 'rowVersion' | 'createdAt' | 'updatedAt'>; password: string; stamp: string } {
   const name = body.name.trim()
   if (!name) throw new Error('请填写数据源名称')
   if (!body.host.trim()) throw new Error('请填写地址')

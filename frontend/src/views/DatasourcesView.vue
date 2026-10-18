@@ -16,6 +16,8 @@ const filterStatus = ref<'all' | 'connected' | 'stale' | 'untested'>('all')
 
 const open = ref(false)
 const editingId = ref<string | null>(null)
+const editingRowVersion = ref<number | undefined>(undefined)
+let editingGeneration = 0
 const error = ref('')
 const testMessage = ref('')
 const testOk = ref(false)
@@ -141,7 +143,9 @@ function resetFilters() {
 }
 
 function blank() {
+  editingGeneration++
   editingId.value = null
+  editingRowVersion.value = undefined
   form.name = ''
   form.host = ''
   form.port = 5432
@@ -165,6 +169,7 @@ function blank() {
 async function edit(row: Datasource) {
   blank()
   editingId.value = row.id
+  editingRowVersion.value = api.validRowVersion(row.rowVersion)
   form.name = row.name
   form.host = row.host
   form.port = row.port
@@ -235,6 +240,8 @@ async function test() {
 async function save() {
   if (saving.value || testing.value || deleting.value) return
   error.value = ''
+  const targetGeneration = editingGeneration
+  const targetId = editingId.value
   const port = Number(form.port)
   const body = {
     name: form.name.trim(),
@@ -244,28 +251,44 @@ async function save() {
     database: form.database.trim(),
     schema: form.schema.trim(),
     username: form.username.trim(),
-    password: passwordDirty.value || !editingId.value ? password.value : '',
+    password: passwordDirty.value || !targetId ? password.value : '',
     options: form.options.trim(),
   }
-  if (!form.name.trim()) {
+  if (!body.name) {
     error.value = '请填写数据源名称'
     return
   }
-  if (!editingId.value && !password.value) {
+  if (!targetId && !password.value) {
     error.value = '新建时要填写密码。密码保存后不会回显，也不会写入页面日志。'
     return
   }
   const canProve = Boolean(proof.value && testedSnap.value === snap.value)
+  const targetProof = canProve ? proof.value ?? undefined : undefined
+  const targetRowVersion = targetId ? api.validRowVersion(editingRowVersion.value) : undefined
+  if (targetId && targetRowVersion === undefined) {
+    error.value = '当前数据源缺少有效版本信息，请先复制本地输入后重新加载最新配置再保存。'
+    return
+  }
   saving.value = true
   try {
-    if (editingId.value) {
-      await api.updateDatasource(editingId.value, body, canProve ? proof.value ?? undefined : undefined)
+    if (targetId) {
+      await api.updateDatasource(
+        targetId,
+        { ...body, rowVersion: targetRowVersion! },
+        targetProof,
+      )
     } else {
-      await api.createDatasource(body, canProve ? proof.value ?? undefined : undefined)
+      await api.createDatasource(body, targetProof)
     }
+    if (editingGeneration !== targetGeneration || editingId.value !== targetId) return
     open.value = false
     await reload()
   } catch (err) {
+    if (editingGeneration !== targetGeneration || editingId.value !== targetId) return
+    if (err instanceof api.ApiError && err.status === 409) {
+      error.value = '配置已被他人更新，本地输入已保留，请先复制后重新打开最新配置'
+      return
+    }
     error.value = err instanceof Error ? err.message : '保存失败'
   } finally {
     saving.value = false
