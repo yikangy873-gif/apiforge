@@ -84,7 +84,7 @@ class HttpWriteDeadlinePostgresTest {
     private void oversizedBody(boolean boot) throws Exception {
         try (var fixture = new Fixture(boot); var held = socket(fixture.port)) {
             send(held, "POST /api/apps HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n{");
-            awaitBusy(fixture.port);
+            awaitBusy(fixture);
             try (var rejected = socket(fixture.port)) {
                 send(rejected, "POST /api/apps HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2000000\r\nConnection: close\r\n\r\n{");
                 assertTrue(headers(rejected).startsWith("HTTP/1.1 429"));
@@ -136,7 +136,7 @@ class HttpWriteDeadlinePostgresTest {
     private void trickleBody(boolean boot) throws Exception {
         try (var fixture = new Fixture(boot); var held = socket(fixture.port)) {
             send(held, "POST /api/apps HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n{");
-            awaitBusy(fixture.port);
+            awaitBusy(fixture);
             try (var rejected = socket(fixture.port)) {
                 send(rejected, "POST /api/apps HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2000000\r\nConnection: close\r\n\r\n{");
                 Thread uploader = Thread.ofPlatform().start(() -> {
@@ -178,7 +178,7 @@ class HttpWriteDeadlinePostgresTest {
     private void delayedBody(boolean boot) throws Exception {
         try (var fixture = new Fixture(boot); var held = socket(fixture.port)) {
             send(held, "POST /api/apps HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n{");
-            awaitBusy(fixture.port);
+            awaitBusy(fixture);
             String body = "{\"padding\":\"" + "x".repeat(65536) + "\"}";
             for (int attempt = 0; attempt < 4; attempt++) {
                 try (var rejected = socket(fixture.port)) {
@@ -225,13 +225,27 @@ class HttpWriteDeadlinePostgresTest {
         }
     }
 
-    private static void awaitBusy(int port) throws Exception {
+    private static void awaitBusy(Fixture fixture) throws Exception {
+        // No earlier HTTP request exists in this fixture. Wait for the held POST itself;
+        // a GET probe can otherwise win admission first and reject the intended holder.
+        Object owner = fixture.server != null ? fixture.server
+                : fixture.context.getBean(com.lingye.server.bootstrap.web.RequestAdmissionFilter.class);
+        var admissionField = owner.getClass().getDeclaredField("admission");
+        admissionField.setAccessible(true);
+        var admission = (RequestAdmission) admissionField.get(owner);
+        var activeField = RequestAdmission.class.getDeclaredField("active");
+        activeField.setAccessible(true);
         long end = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+        boolean held = false;
         while (System.nanoTime() < end) {
-            if (call(port, "/api/apps", null).statusCode() == 429) return;
+            synchronized (admission) {
+                held = ((int[]) activeField.get(admission))[RequestAdmission.Lane.MANAGEMENT.ordinal()] == 1;
+            }
+            if (held) break;
             Thread.sleep(10);
         }
-        fail("The held management request did not acquire its permit");
+        assertTrue(held, "The held management request did not acquire its permit");
+        assertEquals(429, call(fixture.port, "/api/apps", null).statusCode(), "The occupied lane must reject a real HTTP probe");
     }
 
     private static HttpResponse<String> call(int port, String path, String body) throws Exception {

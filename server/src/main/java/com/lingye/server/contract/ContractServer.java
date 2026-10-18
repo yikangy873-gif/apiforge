@@ -289,7 +289,7 @@ public final class ContractServer implements AutoCloseable {
     }
 
     private void write(HttpExchange exchange, int status, Object body, String requestId, boolean attachBody, boolean rejected, boolean streamed) throws IOException {
-        try (var scope = responseIo.scope(exchange::close)) {
+        try (var scope = responseIo.scope(() -> abortJdkExchange(exchange))) {
             scope.armWrite();
             boolean headersSent = false;
             try {
@@ -324,8 +324,17 @@ public final class ContractServer implements AutoCloseable {
         }
     }
 
+    private static void abortJdkExchange(HttpExchange exchange) {
+        // JDK close may drain input even when configureJdk() set drainAmount=0: another server
+        // can have cached the process-wide default first. Make any close-time channel read abort.
+        boolean interrupted = Thread.currentThread().isInterrupted();
+        Thread.currentThread().interrupt();
+        try { exchange.close(); }
+        finally { if (!interrupted) Thread.interrupted(); }
+    }
+
     private void writeEmpty(HttpExchange exchange, String requestId) throws IOException {
-        try (var scope = responseIo.scope(exchange::close)) {
+        try (var scope = responseIo.scope(() -> abortJdkExchange(exchange))) {
             scope.armWrite();
             exchange.getResponseHeaders().set(RequestIds.HEADER, requestId);
             exchange.sendResponseHeaders(204, -1);

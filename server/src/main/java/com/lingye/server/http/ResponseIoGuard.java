@@ -129,9 +129,10 @@ public final class ResponseIoGuard implements AutoCloseable {
         private synchronized void expire() {
             if (done || expired) return;
             expired = true;
+            // Close can need an input lock held by the request's blocked read. Wake that read first.
+            owner.interrupt();
             try { abort.run(); }
             catch (RuntimeException ignored) { /* Still wake the request and let its normal finally release resources. */ }
-            finally { owner.interrupt(); }
         }
 
         @Override public synchronized void close() {
