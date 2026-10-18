@@ -512,6 +512,13 @@ export interface ListCallLogsParams {
   appId?: string
   endpointId?: string
   outcome?: string
+  appKeyword?: string
+  endpointKeyword?: string
+  payloadKeyword?: string
+  requestKeyword?: string
+  responseKeyword?: string
+  startTime?: string
+  endTime?: string
   limit?: number
   offset?: number
 }

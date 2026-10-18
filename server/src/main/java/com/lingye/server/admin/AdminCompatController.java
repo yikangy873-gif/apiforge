@@ -129,9 +129,16 @@ public class AdminCompatController {
     public Map<String, Object> callLogs(@RequestParam(required = false) String appId,
                                         @RequestParam(required = false) String endpointId,
                                         @RequestParam(required = false) String outcome,
+                                        @RequestParam(required = false) String appKeyword,
+                                        @RequestParam(required = false) String endpointKeyword,
+                                        @RequestParam(required = false) String payloadKeyword,
+                                        @RequestParam(required = false) String requestKeyword,
+                                        @RequestParam(required = false) String responseKeyword,
+                                        @RequestParam(required = false) String startTime,
+                                        @RequestParam(required = false) String endTime,
                                         @RequestParam(required = false) String limit,
                                         @RequestParam(required = false) String offset) {
-        return platform.listCallLogs(appId, endpointId, outcome, limit, offset);
+        return platform.listCallLogs(appId, endpointId, outcome, appKeyword, endpointKeyword, payloadKeyword, requestKeyword, responseKeyword, startTime, endTime, limit, offset);
     }
 
     @GetMapping("/api/datasources")

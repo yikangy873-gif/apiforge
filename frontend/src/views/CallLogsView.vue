@@ -3,7 +3,8 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ScrollText, RefreshCw, ChevronLeft, ChevronRight,
-  AlertCircle, AlertTriangle, Check, Copy, X, Loader2
+  AlertCircle, AlertTriangle, Check, Copy, X, Loader2,
+  Search, RotateCcw
 } from 'lucide-vue-next'
 import * as api from '../api/client'
 import {
@@ -35,14 +36,23 @@ const metadataSequenceGuard = createRequestSequenceGuard()
 
 const apps = ref<App[]>([])
 const endpoints = ref<EndpointSummary[]>([])
+const allEndpoints = ref<EndpointSummary[]>([])
 const appsLoading = ref(false)
 const endpointsLoading = ref(false)
 const metadataNotice = ref('')
+const activeTimePreset = ref<'15m' | '1h' | 'today' | '7d' | ''>('')
 
 const initialQuery = parseCallLogsQuery(route.query as Record<string, unknown>)
 const filterAppId = ref(initialQuery.appId)
 const filterEndpointId = ref(initialQuery.endpointId)
 const filterOutcome = ref<CallLogOutcomeFilter>(initialQuery.outcome)
+const filterAppKeyword = ref(initialQuery.appKeyword ?? '')
+const filterEndpointKeyword = ref(initialQuery.endpointKeyword ?? '')
+const filterPayloadKeyword = ref(initialQuery.payloadKeyword ?? '')
+const filterRequestKeyword = ref(initialQuery.requestKeyword ?? '')
+const filterResponseKeyword = ref(initialQuery.responseKeyword ?? '')
+const filterStartTime = ref(initialQuery.startTime ?? '')
+const filterEndTime = ref(initialQuery.endTime ?? '')
 const currentPage = ref(initialQuery.page)
 const pageSize = PAGE_SIZE
 
@@ -60,22 +70,60 @@ let copyTimer: ReturnType<typeof setTimeout> | null = null
 const requestViewMode = ref<'code' | 'structure'>('code')
 const responseViewMode = ref<'code' | 'structure'>('code')
 
+const effectiveEndpoints = computed<EndpointSummary[]>(() => {
+  if (filterAppId.value) {
+    return endpoints.value
+  }
+  const merged = new Map<string, EndpointSummary>()
+  for (const ep of allEndpoints.value) {
+    if (ep?.id) merged.set(ep.id, ep)
+  }
+  for (const log of items.value) {
+    if (log.endpointId && !merged.has(log.endpointId)) {
+      merged.set(log.endpointId, {
+        id: log.endpointId,
+        appId: log.appId || '',
+        name: log.endpointName || log.endpointId,
+        path: log.path || '',
+        method: (log.method as EndpointSummary['method']) || 'POST',
+        datasourceId: null,
+        datasourceName: '',
+        testStatus: 'passed',
+      })
+    }
+  }
+  return Array.from(merged.values())
+})
+
 const appOptions = computed(() => deriveAppOptions(apps.value, filterAppId.value, items.value))
-const endpointOptions = computed(() => deriveEndpointOptions(endpoints.value, filterEndpointId.value, items.value))
+const endpointOptions = computed(() => deriveEndpointOptions(effectiveEndpoints.value, filterEndpointId.value, items.value))
 
 const uiAppOptions = computed<SelectOption[]>(() => [
   { label: '全部应用', value: '' },
-  ...appOptions.value.map((a) => ({
-    label: a.label,
-    value: a.id,
-  })),
+  ...appOptions.value.map((a) => {
+    const name = a.name || a.label
+    const showCode = Boolean(a.code && a.code !== name)
+    let desc: string | undefined
+    if (a.isHistorical) {
+      desc = showCode ? `${a.code} · 当前筛选` : '当前筛选'
+    } else if (showCode) {
+      desc = a.code
+    }
+    return {
+      label: name,
+      value: a.id,
+      desc,
+    }
+  }),
 ])
 
 const uiEndpointOptions = computed<SelectOption[]>(() => [
   { label: '全部接口', value: '' },
   ...endpointOptions.value.map((ep) => ({
-    label: ep.label,
+    label: ep.name || ep.label,
     value: ep.id,
+    badge: ep.method || undefined,
+    desc: ep.isHistorical ? (ep.path ? `${ep.path} · 当前筛选` : '当前筛选') : (ep.path || undefined),
   })),
 ])
 
@@ -85,6 +133,21 @@ const outcomeOptions: SelectOption[] = [
   { label: '失败', value: 'failed' },
   { label: '未知', value: 'unknown' },
 ]
+
+const hasActiveFilters = computed(() =>
+  Boolean(
+    filterAppId.value ||
+    filterEndpointId.value ||
+    filterOutcome.value !== 'all' ||
+    filterAppKeyword.value.trim() ||
+    filterEndpointKeyword.value.trim() ||
+    filterPayloadKeyword.value.trim() ||
+    filterRequestKeyword.value.trim() ||
+    filterResponseKeyword.value.trim() ||
+    filterStartTime.value.trim() ||
+    filterEndTime.value.trim()
+  )
+)
 
 const pagination = computed(() => {
   return computePagination({
@@ -102,7 +165,24 @@ async function loadApps() {
   try {
     const list = await api.listApps()
     if (isUnmounted) return
-    apps.value = Array.isArray(list) ? list : []
+    const appList = Array.isArray(list) ? list : []
+    apps.value = appList
+
+    const appsWithEndpoints = appList.filter((a) => (a.endpointCount ?? 0) > 0)
+    if (appsWithEndpoints.length > 0) {
+      const settled = await Promise.allSettled(
+        appsWithEndpoints.map((a) => api.listEndpoints(a.id))
+      )
+      if (!isUnmounted) {
+        const collected: EndpointSummary[] = []
+        for (const res of settled) {
+          if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+            collected.push(...res.value)
+          }
+        }
+        allEndpoints.value = collected
+      }
+    }
   } catch {
     if (isUnmounted) return
     metadataNotice.value = '应用目录暂时无法加载，历史日志仍可查看'
@@ -155,6 +235,13 @@ function updateUrlQuery(opts?: { mode?: 'push' | 'replace'; pageReset?: boolean 
     appId: filterAppId.value,
     endpointId: filterEndpointId.value,
     outcome: filterOutcome.value,
+    appKeyword: filterAppKeyword.value,
+    endpointKeyword: filterEndpointKeyword.value,
+    payloadKeyword: filterPayloadKeyword.value,
+    requestKeyword: filterRequestKeyword.value,
+    responseKeyword: filterResponseKeyword.value,
+    startTime: filterStartTime.value,
+    endTime: filterEndTime.value,
     page: currentPage.value,
   })
 
@@ -177,6 +264,13 @@ async function fetchLogs(targetPage?: number) {
       appId: filterAppId.value || undefined,
       endpointId: filterEndpointId.value || undefined,
       outcome: filterOutcome.value,
+      appKeyword: filterAppKeyword.value.trim() || undefined,
+      endpointKeyword: filterEndpointKeyword.value.trim() || undefined,
+      payloadKeyword: filterPayloadKeyword.value.trim() || undefined,
+      requestKeyword: filterRequestKeyword.value.trim() || undefined,
+      responseKeyword: filterResponseKeyword.value.trim() || undefined,
+      startTime: filterStartTime.value.trim() || undefined,
+      endTime: filterEndTime.value.trim() || undefined,
       limit: pageSize,
       offset: Math.max(0, (pageToFetch - 1) * pageSize),
     })
@@ -216,6 +310,7 @@ function onAppChange(val?: unknown) {
   if (typeof val === 'string') {
     filterAppId.value = val
   }
+  filterAppKeyword.value = ''
   sequenceGuard.invalidate()
   metadataSequenceGuard.invalidate()
   endpoints.value = []
@@ -226,14 +321,49 @@ function onAppChange(val?: unknown) {
   void fetchLogs(1)
 }
 
+function onAppKeywordUpdate(val: string) {
+  filterAppKeyword.value = val
+  if (val && filterAppId.value) {
+    filterAppId.value = ''
+    metadataSequenceGuard.invalidate()
+    endpoints.value = []
+  }
+}
+
+function onAppKeywordConfirm(val: string) {
+  filterAppKeyword.value = val
+  if (filterAppId.value) {
+    filterAppId.value = ''
+    metadataSequenceGuard.invalidate()
+    endpoints.value = []
+  }
+  onSearch()
+}
+
 function onEndpointChange(val?: unknown) {
   if (typeof val === 'string') {
     filterEndpointId.value = val
   }
+  filterEndpointKeyword.value = ''
   sequenceGuard.invalidate()
   currentPage.value = 1
   updateUrlQuery({ mode: 'push', pageReset: true })
   void fetchLogs(1)
+}
+
+function onEndpointKeywordUpdate(val: string) {
+  filterEndpointKeyword.value = val
+  if (val && filterEndpointId.value) {
+    filterEndpointId.value = ''
+  }
+}
+
+function onEndpointKeywordConfirm(val: string) {
+  filterEndpointKeyword.value = val
+  if (filterEndpointId.value) {
+    filterEndpointId.value = ''
+  }
+  onSearch()
 }
 
 function onOutcomeChange(val?: unknown) {
@@ -244,6 +374,82 @@ function onOutcomeChange(val?: unknown) {
   currentPage.value = 1
   updateUrlQuery({ mode: 'push', pageReset: true })
   void fetchLogs(1)
+}
+
+function onSearch() {
+  sequenceGuard.invalidate()
+  currentPage.value = 1
+  updateUrlQuery({ mode: 'push', pageReset: true })
+  void fetchLogs(1)
+}
+
+function onResetFilters() {
+  const hadApp = Boolean(filterAppId.value)
+  filterAppId.value = ''
+  filterEndpointId.value = ''
+  filterOutcome.value = 'all'
+  filterAppKeyword.value = ''
+  filterEndpointKeyword.value = ''
+  filterPayloadKeyword.value = ''
+  filterRequestKeyword.value = ''
+  filterResponseKeyword.value = ''
+  filterStartTime.value = ''
+  filterEndTime.value = ''
+  activeTimePreset.value = ''
+  if (hadApp) {
+    metadataSequenceGuard.invalidate()
+    endpoints.value = []
+  }
+  sequenceGuard.invalidate()
+  currentPage.value = 1
+  updateUrlQuery({ mode: 'push', pageReset: true })
+  void fetchLogs(1)
+}
+
+function clearKeywordField(field: 'app' | 'endpoint' | 'payload' | 'request' | 'response') {
+  if (field === 'app') filterAppKeyword.value = ''
+  if (field === 'endpoint') filterEndpointKeyword.value = ''
+  if (field === 'payload') filterPayloadKeyword.value = ''
+  if (field === 'request') filterRequestKeyword.value = ''
+  if (field === 'response') filterResponseKeyword.value = ''
+  onSearch()
+}
+
+function onTimeInputChange() {
+  activeTimePreset.value = ''
+  onSearch()
+}
+
+function formatLocalDateTimeInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function applyTimePreset(preset: '15m' | '1h' | 'today' | '7d' | 'clear') {
+  if (preset === 'clear') {
+    activeTimePreset.value = ''
+    filterStartTime.value = ''
+    filterEndTime.value = ''
+    onSearch()
+    return
+  }
+  const now = new Date()
+  const end = formatLocalDateTimeInput(now)
+  let start = ''
+  if (preset === '15m') {
+    start = formatLocalDateTimeInput(new Date(now.getTime() - 15 * 60 * 1000))
+  } else if (preset === '1h') {
+    start = formatLocalDateTimeInput(new Date(now.getTime() - 60 * 60 * 1000))
+  } else if (preset === 'today') {
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
+    start = formatLocalDateTimeInput(startOfDay)
+  } else if (preset === '7d') {
+    start = formatLocalDateTimeInput(new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000))
+  }
+  activeTimePreset.value = preset
+  filterStartTime.value = start
+  filterEndTime.value = end
+  onSearch()
 }
 
 function onRefresh() {
@@ -529,7 +735,7 @@ onBeforeUnmount(() => {
             <span class="hub-badge">审计中心</span>
           </div>
           <p class="page-desc">
-            记录所有已发布接口的正式请求日志，提供全同步精准筛选、分页查看及参数与返回脱敏快照详情。
+            记录所有已发布接口的正式请求日志，支持调用时间范围、应用、接口、报文模糊检索及脱敏快照详情查看。
           </p>
         </div>
       </div>
@@ -570,39 +776,194 @@ onBeforeUnmount(() => {
 
     <!-- Filter Toolbar -->
     <section class="filter-toolbar">
-      <div class="filter-group">
-        <label class="filter-label">应用</label>
-        <div class="select-wrapper">
-          <UiSelect
-            :model-value="filterAppId"
-            :options="uiAppOptions"
-            placeholder="全部应用"
-            @update:model-value="onAppChange"
-          />
+      <div class="filter-row">
+        <div class="filter-group">
+          <label class="filter-label">应用</label>
+          <div class="select-wrapper col-app">
+            <UiSelect
+              class="filter-select"
+              align="left"
+              searchable
+              :model-value="filterAppId"
+              :keyword="filterAppKeyword"
+              :options="uiAppOptions"
+              placeholder="全部应用"
+              search-placeholder="全部应用 / 输入匹配"
+              aria-label="应用筛选与模糊匹配"
+              @change="onAppChange"
+              @update:keyword="onAppKeywordUpdate"
+              @keyword-confirm="onAppKeywordConfirm"
+            />
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label">接口</label>
+          <div class="select-wrapper col-endpoint">
+            <UiSelect
+              class="filter-select"
+              align="left"
+              searchable
+              :model-value="filterEndpointId"
+              :keyword="filterEndpointKeyword"
+              :options="uiEndpointOptions"
+              placeholder="全部接口"
+              search-placeholder="全部接口 / 输入匹配"
+              aria-label="接口筛选与模糊匹配"
+              @change="onEndpointChange"
+              @update:keyword="onEndpointKeywordUpdate"
+              @keyword-confirm="onEndpointKeywordConfirm"
+            />
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label">执行结果</label>
+          <div class="select-wrapper narrow">
+            <UiSelect
+              class="filter-select"
+              align="left"
+              :model-value="filterOutcome"
+              :options="outcomeOptions"
+              placeholder="全部结果"
+              @update:model-value="onOutcomeChange"
+            />
+          </div>
+        </div>
+
+        <div class="filter-group payload-filter-group">
+          <label class="filter-label">入参报文</label>
+          <div class="input-with-clear payload-input-wrap">
+            <input
+              v-model="filterRequestKeyword"
+              type="text"
+              class="filter-input payload-keyword-input"
+              placeholder="请求入参模糊匹配"
+              aria-label="入参报文模糊匹配"
+              @keydown.enter.prevent="onSearch"
+            />
+            <button
+              v-if="filterRequestKeyword"
+              type="button"
+              class="input-clear-btn"
+              title="清空入参报文匹配"
+              @click="clearKeywordField('request')"
+            >
+              <X :size="12" />
+            </button>
+          </div>
+        </div>
+
+        <div class="filter-group payload-filter-group">
+          <label class="filter-label">出参报文</label>
+          <div class="input-with-clear payload-input-wrap">
+            <input
+              v-model="filterResponseKeyword"
+              type="text"
+              class="filter-input payload-keyword-input"
+              placeholder="返回报文 / 错误信息 / 业务码"
+              aria-label="出参报文模糊匹配"
+              @keydown.enter.prevent="onSearch"
+            />
+            <button
+              v-if="filterResponseKeyword"
+              type="button"
+              class="input-clear-btn"
+              title="清空出参报文匹配"
+              @click="clearKeywordField('response')"
+            >
+              <X :size="12" />
+            </button>
+          </div>
         </div>
       </div>
 
-      <div class="filter-group">
-        <label class="filter-label">接口</label>
-        <div class="select-wrapper">
-          <UiSelect
-            :model-value="filterEndpointId"
-            :options="uiEndpointOptions"
-            placeholder="全部接口"
-            @update:model-value="onEndpointChange"
-          />
+      <div class="filter-row secondary-row">
+        <div class="filter-group time-range-group">
+          <label class="filter-label">调用时间</label>
+          <div class="time-inputs-wrap">
+            <input
+              v-model="filterStartTime"
+              type="datetime-local"
+              class="filter-input time-input"
+              aria-label="调用开始时间"
+              placeholder="开始时间"
+              @change="onTimeInputChange"
+            />
+            <span class="time-sep">至</span>
+            <input
+              v-model="filterEndTime"
+              type="datetime-local"
+              class="filter-input time-input"
+              aria-label="调用结束时间"
+              placeholder="结束时间"
+              @change="onTimeInputChange"
+            />
+          </div>
+          <div class="time-presets">
+            <button
+              type="button"
+              class="preset-chip"
+              :class="{ active: activeTimePreset === '15m' }"
+              @click="applyTimePreset('15m')"
+            >
+              近15分
+            </button>
+            <button
+              type="button"
+              class="preset-chip"
+              :class="{ active: activeTimePreset === '1h' }"
+              @click="applyTimePreset('1h')"
+            >
+              近1小时
+            </button>
+            <button
+              type="button"
+              class="preset-chip"
+              :class="{ active: activeTimePreset === 'today' }"
+              @click="applyTimePreset('today')"
+            >
+              今日
+            </button>
+            <button
+              type="button"
+              class="preset-chip"
+              :class="{ active: activeTimePreset === '7d' }"
+              @click="applyTimePreset('7d')"
+            >
+              近7天
+            </button>
+            <button
+              v-if="filterStartTime || filterEndTime"
+              type="button"
+              class="preset-chip clear-chip"
+              title="清空时间范围"
+              @click="applyTimePreset('clear')"
+            >
+              清空
+            </button>
+          </div>
         </div>
-      </div>
 
-      <div class="filter-group">
-        <label class="filter-label">执行结果</label>
-        <div class="select-wrapper narrow">
-          <UiSelect
-            :model-value="filterOutcome"
-            :options="outcomeOptions"
-            placeholder="全部结果"
-            @update:model-value="onOutcomeChange"
-          />
+        <div class="filter-actions">
+          <button
+            type="button"
+            class="btn primary btn-sm filter-btn"
+            :disabled="loading"
+            @click="onSearch"
+          >
+            <Search :size="14" />
+            <span>查询</span>
+          </button>
+          <button
+            type="button"
+            class="btn ghost btn-sm filter-btn"
+            :disabled="loading || !hasActiveFilters"
+            @click="onResetFilters"
+          >
+            <RotateCcw :size="14" />
+            <span>重置</span>
+          </button>
         </div>
       </div>
     </section>
@@ -636,21 +997,21 @@ onBeforeUnmount(() => {
         <table class="call-logs-table">
           <thead>
             <tr>
-              <th style="width: 160px">调用时间</th>
+              <th style="width: 165px">调用时间</th>
               <th style="width: 140px">应用</th>
               <th style="width: 160px">接口名称</th>
               <th>请求方法 / 完整路径</th>
               <th style="width: 90px">发布版本</th>
               <th style="width: 90px">结果</th>
               <th style="width: 80px">状态码</th>
-              <th style="width: 80px">耗时</th>
+              <th style="width: 104px">耗时</th>
               <th style="width: 130px">客户端</th>
-              <th style="width: 70px; text-align: center">操作</th>
+              <th style="width: 72px; text-align: center">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="item in items" :key="item.id">
-              <td class="font-mono text-muted" :title="item.time">
+              <td class="font-mono text-muted cell-nowrap" :title="item.time">
                 {{ formatAuditTime(item.time) }}
               </td>
               <td class="cell-ellipsis" :title="`${item.appName} (${item.appCode})`">
@@ -667,11 +1028,11 @@ onBeforeUnmount(() => {
                   <code class="path-mono" :title="item.path">{{ item.path }}</code>
                 </div>
               </td>
-              <td>
+              <td class="cell-nowrap">
                 <span v-if="item.revisionLabel" class="rev-badge">{{ item.revisionLabel }}</span>
                 <span v-else class="text-muted">—</span>
               </td>
-              <td>
+              <td class="cell-nowrap">
                 <span
                   class="log-status-pill"
                   :class="{
@@ -684,16 +1045,16 @@ onBeforeUnmount(() => {
                 </span>
                 <span v-if="item.durable === false" class="pending-log-badge" title="该日志尚未确认保存，执行结果以请求响应为准">待保存</span>
               </td>
-              <td class="font-mono" :title="`HTTP ${item.httpStatus ?? '—'}`">
+              <td class="font-mono cell-nowrap" :title="`HTTP ${item.httpStatus ?? '—'}`">
                 {{ item.httpStatus ?? '—' }}
               </td>
-              <td class="font-mono text-muted" :title="item.durationLabel">
+              <td class="font-mono text-muted cell-nowrap" :title="item.durationLabel">
                 {{ item.durationLabel }}
               </td>
               <td class="font-mono text-muted cell-ellipsis" :title="item.clientAddress">
                 {{ item.clientAddress || '—' }}
               </td>
-              <td style="text-align: center">
+              <td class="cell-nowrap" style="text-align: center">
                 <button
                   type="button"
                   class="btn ghost btn-xs"
@@ -1270,13 +1631,24 @@ onBeforeUnmount(() => {
 
 .filter-toolbar {
   display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 10px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   padding: 12px 16px;
   border-radius: 8px;
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.secondary-row {
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
 }
 
 .filter-group {
@@ -1286,18 +1658,203 @@ onBeforeUnmount(() => {
 }
 
 .filter-label {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 12.5px;
+  font-weight: 600;
   color: #475569;
   white-space: nowrap;
 }
 
 .select-wrapper {
+  width: 200px;
+}
+
+.select-wrapper.col-app {
+  width: 210px;
+}
+
+.select-wrapper.col-endpoint {
   width: 220px;
 }
 
 .select-wrapper.narrow {
-  width: 150px;
+  width: 116px;
+}
+
+.filter-select {
+  width: 100%;
+  display: block;
+}
+
+.filter-select :deep(.ui-select-trigger) {
+  height: 32px;
+  padding: 0 10px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.filter-select:not(.is-open) :deep(.ui-select-trigger:hover:not(:disabled)) {
+  border-color: #94a3b8;
+  background: #fff;
+}
+
+.filter-select.is-open :deep(.ui-select-trigger),
+.filter-select :deep(.ui-select-trigger:focus-within) {
+  border-color: #0052d9;
+  box-shadow: 0 0 0 2px rgba(0, 82, 217, 0.12);
+  background: #fff;
+}
+
+.time-range-group {
+  flex-wrap: wrap;
+}
+
+.time-inputs-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.time-sep {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.input-with-clear {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.filter-input {
+  height: 32px;
+  padding: 0 26px 0 10px;
+  font-size: 13px;
+  color: #0f172a;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.filter-input:hover {
+  border-color: #94a3b8;
+}
+
+.filter-input:focus {
+  border-color: #0052d9;
+  box-shadow: 0 0 0 2px rgba(0, 82, 217, 0.12);
+}
+
+.filter-input::placeholder {
+  color: #94a3b8;
+}
+
+.input-clear-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.15s ease;
+}
+
+.input-clear-btn:hover {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.time-input {
+  width: 176px;
+  padding: 0 8px;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.time-presets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.preset-chip {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #475569;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.preset-chip:hover {
+  color: #0052d9;
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.preset-chip.active {
+  color: #0052d9;
+  border-color: #3b82f6;
+  background: #eff6ff;
+  font-weight: 600;
+}
+
+.preset-chip.clear-chip {
+  color: #64748b;
+  border-style: dashed;
+}
+
+.preset-chip.clear-chip:hover {
+  color: #dc2626;
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+.payload-filter-group {
+  flex: 1;
+  min-width: 210px;
+}
+
+.payload-input-wrap {
+  width: 100%;
+}
+
+.payload-keyword-input {
+  width: 100%;
+  min-width: 150px;
+}
+
+.filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  white-space: nowrap;
 }
 
 .content-card {
@@ -1337,6 +1894,10 @@ onBeforeUnmount(() => {
 
 .call-logs-table tbody tr:hover {
   background: #f8fafc;
+}
+
+.cell-nowrap {
+  white-space: nowrap;
 }
 
 .cell-ellipsis {

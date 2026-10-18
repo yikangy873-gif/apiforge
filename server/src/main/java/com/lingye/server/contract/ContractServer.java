@@ -144,7 +144,7 @@ public final class ContractServer implements AutoCloseable {
         if ("GET".equals(method) && path.matches("/api/datasources/[^/]+/table-structure"))
             return metadata.tableStructure(seg(path, 3), queryParam(query, "schema"), queryParam(query, "name"), "true".equals(queryParam(query, "refresh")));
         if ("GET".equals(method) && "/api/admin/call-logs".equals(path)) {
-            return platform.listCallLogs(queryParam(query, "appId"), queryParam(query, "endpointId"), queryParam(query, "outcome"), queryParam(query, "limit"), queryParam(query, "offset"));
+            return platform.listCallLogs(queryParam(query, "appId"), queryParam(query, "endpointId"), queryParam(query, "outcome"), queryParam(query, "appKeyword"), queryParam(query, "endpointKeyword"), queryParam(query, "payloadKeyword"), queryParam(query, "requestKeyword"), queryParam(query, "responseKeyword"), queryParam(query, "startTime"), queryParam(query, "endTime"), queryParam(query, "limit"), queryParam(query, "offset"));
         }
         if ("POST".equals(method) && "/api/sql/analyze".equals(path)) return platform.analyzeSql(body);
         if ("GET".equals(method) && "/api/apps".equals(path)) return platform.listApps();
