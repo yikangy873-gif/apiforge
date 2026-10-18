@@ -32,7 +32,13 @@ public final class PublishedRouteCache implements AutoCloseable {
     private final ConcurrentHashMap<String, CompletableFuture<Void>> singleFlights = new ConcurrentHashMap<>();
     private final AtomicLong hits = new AtomicLong(), misses = new AtomicLong(), backfills = new AtomicLong(), waiters = new AtomicLong();
     private final AtomicLong failures = new AtomicLong(), invalidations = new AtomicLong(), epochConflicts = new AtomicLong();
+    private final AtomicLong rebuilds = new AtomicLong(), rebuildFailures = new AtomicLong();
     private volatile Instant lastFailureAt;
+    private volatile Instant lastRebuildAt;
+    private volatile long lastRebuildDurationMs = -1;
+    private volatile int lastRebuildRouteCount;
+    private volatile int lastRebuildWritten;
+    private volatile int lastRebuildFailed;
 
     public PublishedRouteCache(PublishedRouteCacheConfig config, SecretBox secrets, ObjectMapper mapper, PublishedRouteCacheStore store) {
         this.config = config == null ? PublishedRouteCacheConfig.disabled() : config;
@@ -135,14 +141,17 @@ public final class PublishedRouteCache implements AutoCloseable {
         String token = UUID.randomUUID().toString();
         String lock = leaseKey("rebuild");
         if (!store.tryAcquire(lock, token, config.lease())) throw unavailable("已有全量缓存刷新正在进行", null);
+        long startedAt = System.nanoTime();
         String namespace = null;
         int written = 0;
+        int routeCount = 0;
         try {
             for (int attempt = 0; attempt < 2; attempt++) {
                 namespace = UUID.randomUUID().toString();
                 written = 0;
                 long epoch = catalogEpoch();
                 Map<String, ObjectNode> routes = authoritativeLoad.get();
+                routeCount = routes.size();
                 Map<String, String> payloadBatch = new LinkedHashMap<>();
                 Map<String, String> knownBatch = new LinkedHashMap<>();
                 for (Map.Entry<String, ObjectNode> entry : routes.entrySet()) {
@@ -167,11 +176,26 @@ public final class PublishedRouteCache implements AutoCloseable {
                     continue;
                 }
                 store.put(activeKey(), namespace, Duration.ZERO);
+                recordRebuild(true, routeCount, written, 0, startedAt);
                 return new RefreshResult(true, written, 0, namespace);
             }
+            recordRebuild(false, routeCount, written, 1, startedAt);
             return new RefreshResult(false, written, 1, namespace);
-        } catch (RuntimeException error) { failures.incrementAndGet(); lastFailureAt = Instant.now(); return new RefreshResult(false, written, 1, namespace); }
+        } catch (RuntimeException error) {
+            failures.incrementAndGet(); lastFailureAt = Instant.now();
+            recordRebuild(false, routeCount, written, 1, startedAt);
+            return new RefreshResult(false, written, 1, namespace);
+        }
         finally { store.release(lock, token); }
+    }
+
+    private void recordRebuild(boolean success, int routeCount, int written, int failed, long startedAt) {
+        if (success) rebuilds.incrementAndGet(); else rebuildFailures.incrementAndGet();
+        lastRebuildAt = Instant.now();
+        lastRebuildDurationMs = Math.max(0L, (System.nanoTime() - startedAt) / 1_000_000L);
+        lastRebuildRouteCount = routeCount;
+        lastRebuildWritten = written;
+        lastRebuildFailed = failed;
     }
 
     /** Called after a committed catalog mutation and before applying its route journal. */
@@ -193,6 +217,12 @@ public final class PublishedRouteCache implements AutoCloseable {
         result.put("hits", hits.get()); result.put("misses", misses.get()); result.put("backfills", backfills.get());
         result.put("singleFlightWaiters", waiters.get()); result.put("backendFailures", failures.get());
         result.put("invalidations", invalidations.get()); result.put("epochConflicts", epochConflicts.get());
+        result.put("rebuilds", rebuilds.get()); result.put("rebuildFailures", rebuildFailures.get());
+        result.put("lastRebuildAt", lastRebuildAt == null ? null : lastRebuildAt.toString());
+        result.put("lastRebuildDurationMs", lastRebuildDurationMs);
+        result.put("lastRebuildRouteCount", lastRebuildRouteCount);
+        result.put("lastRebuildWritten", lastRebuildWritten);
+        result.put("lastRebuildFailed", lastRebuildFailed);
         result.put("lastFailureAt", lastFailureAt == null ? null : lastFailureAt.toString());
         return result;
     }

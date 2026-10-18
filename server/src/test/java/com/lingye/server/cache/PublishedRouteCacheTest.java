@@ -142,6 +142,20 @@ class PublishedRouteCacheTest {
         assertTrue(store.batchTtls.stream().anyMatch(ttl -> ttl.equals(Duration.ofSeconds(30))));
     }
 
+    @Test
+    void statusExposesLastRebuildMetrics(@TempDir Path temp) {
+        PublishedRouteCache cache = new PublishedRouteCache(config(), SecretBox.load(temp), JSON, new InMemoryPublishedRouteCacheStore());
+        cache.rebuildAll(() -> Map.of(
+                "/one", JSON.createObjectNode().put("version", 1),
+                "/two", JSON.createObjectNode().put("version", 2)));
+
+        Map<String, Object> status = cache.status();
+        assertEquals(2, status.get("lastRebuildRouteCount"));
+        assertEquals(2, status.get("lastRebuildWritten"));
+        assertEquals(0L, status.get("rebuildFailures"));
+        assertTrue(((Number) status.get("lastRebuildDurationMs")).longValue() >= 0);
+    }
+
     private static final class CountingStore implements PublishedRouteCacheStore {
         private final InMemoryPublishedRouteCacheStore delegate = new InMemoryPublishedRouteCacheStore();
         private int batchCalls;
