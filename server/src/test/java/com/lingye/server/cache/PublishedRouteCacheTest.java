@@ -38,10 +38,13 @@ class PublishedRouteCacheTest {
         AtomicInteger loads = new AtomicInteger();
         ExecutorService executor = Executors.newFixedThreadPool(32);
         CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch allReady = new CountDownLatch(32);
         CountDownLatch loaderEntered = new CountDownLatch(1);
         CountDownLatch releaseLoader = new CountDownLatch(1);
         var futures = java.util.stream.IntStream.range(0, 32).mapToObj(i -> executor.submit(() -> {
+            allReady.countDown();
             start.await();
+            allReady.await();
             cache.refreshAfterCommit("/same", () -> {
                 loads.incrementAndGet(); loaderEntered.countDown();
                 try { releaseLoader.await(); } catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new IllegalStateException(error); }
@@ -50,6 +53,7 @@ class PublishedRouteCacheTest {
             return null;
         })).toList();
         start.countDown();
+        assertTrue(allReady.await(1, java.util.concurrent.TimeUnit.SECONDS));
         assertTrue(loaderEntered.await(1, java.util.concurrent.TimeUnit.SECONDS));
         releaseLoader.countDown();
         for (var future : futures) future.get();
