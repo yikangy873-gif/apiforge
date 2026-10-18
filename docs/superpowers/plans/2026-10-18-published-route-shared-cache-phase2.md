@@ -16,7 +16,7 @@
 
 32 并发的 429 是当前准入保护的预期行为，不代表 Redis 已经达到容量上限；下一步必须同时观察 Redis 延迟、后端队列、CPU/连接和业务数据库压力后再决定上限。
 
-当前已先实现 catalog epoch 围栏：全量刷新最多尝试两次，若刷新期间发生新的目录提交则放弃当前 namespace，不切换旧快照；状态接口增加 `epochConflicts`。批量 pipeline、容量边界和压测脚本仍在后续步骤。
+当前已实现 catalog epoch 围栏：全量刷新最多尝试两次，若刷新期间发生新的目录提交则放弃当前 namespace，不切换旧快照；状态接口增加 `epochConflicts`。全量刷新已支持 `LINGYE_ROUTE_CACHE_BATCH_SIZE` 分批写入，Redis 实现使用独立连接批量 flush；容量边界、指标和压测脚本仍在后续步骤。
 
 ## 实施顺序
 

@@ -14,10 +14,17 @@ public final class PublishedRouteCacheConfig {
     private final Duration lease;
     private final Duration leaseWait;
     private final Duration failureBackoff;
+    private final int batchSize;
 
     public PublishedRouteCacheConfig(Mode mode, String url, String prefix, Duration ttl,
                                      Duration commandTimeout, Duration lease, Duration leaseWait,
                                      Duration failureBackoff) {
+        this(mode, url, prefix, ttl, commandTimeout, lease, leaseWait, failureBackoff, 200);
+    }
+
+    public PublishedRouteCacheConfig(Mode mode, String url, String prefix, Duration ttl,
+                                     Duration commandTimeout, Duration lease, Duration leaseWait,
+                                     Duration failureBackoff, int batchSize) {
         this.mode = mode == null ? Mode.DISABLED : mode;
         this.url = url == null ? "" : url.trim();
         this.prefix = prefix == null || prefix.isBlank() ? "lingye:published-route:v1:" : prefix;
@@ -26,6 +33,8 @@ public final class PublishedRouteCacheConfig {
         this.lease = requirePositive(lease, "租约");
         this.leaseWait = requireNonNegative(leaseWait, "租约等待");
         this.failureBackoff = requireNonNegative(failureBackoff, "失败冷却");
+        if (batchSize < 1 || batchSize > 2000) throw new IllegalArgumentException("批量大小必须在 1 到 2000 之间");
+        this.batchSize = batchSize;
         if (this.mode == Mode.REDIS && this.url.isBlank()) throw new IllegalStateException("Redis 模式缺少 LINGYE_ROUTE_CACHE_URL");
         if (!this.ttl.isZero() && this.ttl.compareTo(this.lease) < 0) throw new IllegalStateException("缓存 TTL 不能小于租约时长");
     }
@@ -44,7 +53,8 @@ public final class PublishedRouteCacheConfig {
                 millis("LINGYE_ROUTE_CACHE_COMMAND_TIMEOUT_MS", 100, false),
                 seconds("LINGYE_ROUTE_CACHE_LEASE_SECONDS", 2, false),
                 millis("LINGYE_ROUTE_CACHE_LEASE_WAIT_MS", 500, true),
-                millis("LINGYE_ROUTE_CACHE_FAILURE_BACKOFF_MS", 5000, true));
+                millis("LINGYE_ROUTE_CACHE_FAILURE_BACKOFF_MS", 5000, true),
+                integer("LINGYE_ROUTE_CACHE_BATCH_SIZE", 200));
     }
 
     private static Mode invalidMode(String value) { throw new IllegalStateException("LINGYE_ROUTE_CACHE_MODE 只能是 disabled 或 redis"); }
@@ -60,6 +70,12 @@ public final class PublishedRouteCacheConfig {
             return value;
         } catch (NumberFormatException error) { throw new IllegalStateException(name + " 必须是整数"); }
     }
+    private static int integer(String name, int fallback) {
+        String raw = System.getenv(name);
+        if (raw == null || raw.isBlank()) return fallback;
+        try { return Integer.parseInt(raw.trim()); }
+        catch (NumberFormatException error) { throw new IllegalStateException(name + " 必须是整数"); }
+    }
     private static Duration requirePositive(Duration value, String label) { if (value == null || value.isZero() || value.isNegative()) throw new IllegalArgumentException(label + "必须为正数"); return value; }
     private static Duration requireNonNegative(Duration value, String label) { if (value == null || value.isNegative()) throw new IllegalArgumentException(label + "不能为负数"); return value; }
 
@@ -72,4 +88,5 @@ public final class PublishedRouteCacheConfig {
     public Duration lease() { return lease; }
     public Duration leaseWait() { return leaseWait; }
     public Duration failureBackoff() { return failureBackoff; }
+    public int batchSize() { return batchSize; }
 }

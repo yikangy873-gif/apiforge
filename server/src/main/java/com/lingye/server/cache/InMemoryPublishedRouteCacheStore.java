@@ -2,6 +2,7 @@ package com.lingye.server.cache;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Bounded-behaviour store for tests and local disabled-Redis verification. */
@@ -18,6 +19,7 @@ public final class InMemoryPublishedRouteCacheStore implements PublishedRouteCac
         return Optional.of(entry.value);
     }
     @Override public void put(String key, String value, Duration ttl) { values.put(key, entry(value, ttl)); }
+    @Override public void putAll(Map<String, String> entries, Duration ttl) { entries.forEach((key, value) -> put(key, value, ttl)); }
     @Override public void delete(String key) { values.remove(key); }
     @Override public boolean tryAcquire(String key, String token, Duration ttl) {
         for (;;) {

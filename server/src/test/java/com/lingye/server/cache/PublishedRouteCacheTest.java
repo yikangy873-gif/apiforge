@@ -10,6 +10,9 @@ import tools.jackson.databind.node.ObjectNode;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -118,6 +121,37 @@ class PublishedRouteCacheTest {
 
         assertFalse(result.cacheReady());
         assertEquals(before, store.get("test:route:active").orElseThrow());
+    }
+
+    @Test
+    void rebuildUsesBoundedBatchWrites(@TempDir Path temp) {
+        CountingStore store = new CountingStore();
+        PublishedRouteCache cache = new PublishedRouteCache(new PublishedRouteCacheConfig(
+                PublishedRouteCacheConfig.Mode.REDIS, "redis://unused", "test:route:",
+                Duration.ofSeconds(30), Duration.ofMillis(100), Duration.ofSeconds(2), Duration.ZERO, Duration.ZERO, 200),
+                SecretBox.load(temp), JSON, store);
+        Map<String, ObjectNode> routes = new HashMap<>();
+        for (int i = 0; i < 250; i++) routes.put("/batch/" + i, JSON.createObjectNode().put("version", i));
+
+        PublishedRouteCache.RefreshResult result = cache.rebuildAll(() -> routes);
+
+        assertTrue(result.cacheReady());
+        assertEquals(250, result.written());
+        assertTrue(store.batchCalls >= 2);
+        assertTrue(store.batchTtls.stream().anyMatch(Duration::isZero));
+        assertTrue(store.batchTtls.stream().anyMatch(ttl -> ttl.equals(Duration.ofSeconds(30))));
+    }
+
+    private static final class CountingStore implements PublishedRouteCacheStore {
+        private final InMemoryPublishedRouteCacheStore delegate = new InMemoryPublishedRouteCacheStore();
+        private int batchCalls;
+        private final List<Duration> batchTtls = new ArrayList<>();
+        @Override public java.util.Optional<String> get(String key) { return delegate.get(key); }
+        @Override public void put(String key, String value, Duration ttl) { delegate.put(key, value, ttl); }
+        @Override public void delete(String key) { delegate.delete(key); }
+        @Override public boolean tryAcquire(String key, String token, Duration ttl) { return delegate.tryAcquire(key, token, ttl); }
+        @Override public void release(String key, String token) { delegate.release(key, token); }
+        @Override public void putAll(Map<String, String> values, Duration ttl) { batchCalls++; batchTtls.add(ttl); values.forEach((key, value) -> delegate.put(key, value, ttl)); }
     }
 
     private static PublishedRouteCacheConfig config() {

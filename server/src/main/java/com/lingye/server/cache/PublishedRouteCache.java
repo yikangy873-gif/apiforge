@@ -143,12 +143,24 @@ public final class PublishedRouteCache implements AutoCloseable {
                 written = 0;
                 long epoch = catalogEpoch();
                 Map<String, ObjectNode> routes = authoritativeLoad.get();
+                Map<String, String> payloadBatch = new LinkedHashMap<>();
+                Map<String, String> knownBatch = new LinkedHashMap<>();
                 for (Map.Entry<String, ObjectNode> entry : routes.entrySet()) {
                     String path = normalize(entry.getKey());
                     String hash = hash(path);
-                    store.put(routeKey(namespace, hash), encode(path, entry.getValue()), config.ttl());
-                    store.put(knownKey(namespace, hash), "1", Duration.ZERO);
+                    payloadBatch.put(routeKey(namespace, hash), encode(path, entry.getValue()));
+                    knownBatch.put(knownKey(namespace, hash), "1");
                     written++;
+                    if (payloadBatch.size() >= config.batchSize()) {
+                        store.putAll(payloadBatch, config.ttl());
+                        store.putAll(knownBatch, Duration.ZERO);
+                        payloadBatch.clear();
+                        knownBatch.clear();
+                    }
+                }
+                if (!payloadBatch.isEmpty()) {
+                    store.putAll(payloadBatch, config.ttl());
+                    store.putAll(knownBatch, Duration.ZERO);
                 }
                 if (catalogEpoch() != epoch) {
                     epochConflicts.incrementAndGet();
