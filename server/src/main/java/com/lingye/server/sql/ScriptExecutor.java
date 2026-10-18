@@ -63,6 +63,14 @@ public final class ScriptExecutor {
                         steps.add(new ExecutionReport.Step(stmt.index(), false, "超过写入影响行数上限", affected, result.columns(), List.of()));
                         return ExecutionReport.limit("影响行数", "超过写入影响行数上限", stmt.index(), rolled, steps, attempts);
                     }
+                    if (result.hasResultSet()) {
+                        for (int index = 0; index < steps.size(); index++) {
+                            var previous = steps.get(index);
+                            if (previous.hasResultSet() && !previous.rows().isEmpty()) steps.set(index,
+                                    new ExecutionReport.Step(previous.index(), previous.ok(), previous.error(), previous.affected(),
+                                            previous.columns(), List.of(), previous.hasResultSet(), previous.metadata()));
+                        }
+                    }
                     steps.add(new ExecutionReport.Step(stmt.index(), true, null, affected, result.columns(), result.rows(), result.hasResultSet(), result.metadata()));
                 } catch (SqlFault fault) {
                     return onFault(fault, writeSent, session, steps, stmt.index(), attempts);
@@ -74,6 +82,9 @@ public final class ScriptExecutor {
             } catch (SqlFault fault) {
                 return onFault(fault, writeSent, session, steps, null, attempts);
             } catch (RuntimeException error) {
+                if (error instanceof RuleException rule && rule.limit != null)
+                    return onFault(new SqlFault(SqlFault.Kind.RESULT_LIMIT, rule.getMessage(), rule.limit),
+                            writeSent, session, steps, null, attempts);
                 boolean rolled = safeRollback(session);
                 if (!rolled && writeSent) return ExecutionReport.unknown(steps, attempts);
                 return ExecutionReport.failure("响应处理失败：" + error.getMessage(), null, rolled, steps, attempts);
@@ -114,6 +125,10 @@ public final class ScriptExecutor {
         if (fault.kind == SqlFault.Kind.TIMEOUT) {
             if (index != null) steps.add(new ExecutionReport.Step(index, false, "超过执行超时", null, List.of(), List.of()));
             return ExecutionReport.limit("超时", "超过执行超时", index == null ? 0 : index, rolled, steps, attempts);
+        }
+        if (fault.kind == SqlFault.Kind.RESULT_LIMIT) {
+            if (index != null) steps.add(new ExecutionReport.Step(index, false, fault.getMessage(), null, List.of(), List.of()));
+            return ExecutionReport.limit(fault.limit, fault.getMessage(), index == null ? 0 : index, rolled, steps, attempts);
         }
         if (fault.kind == SqlFault.Kind.DISCONNECT) {
             return ExecutionReport.failure(rolled ? "连接中断，已回滚" : "连接中断，回滚未确认", index, rolled, steps, attempts);

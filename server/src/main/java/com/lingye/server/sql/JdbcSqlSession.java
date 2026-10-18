@@ -20,7 +20,9 @@ import java.util.List;
 public final class JdbcSqlSession implements SqlSession {
     private final Connection connection;
     private final String schema;
+    private final ResultBudget budget = new ResultBudget(ResultBudget.Settings.capture());
     private boolean finished;
+    private boolean broken;
     private boolean structured;
     private long deadlineNanos;
     private boolean deadlineSet;
@@ -31,7 +33,7 @@ public final class JdbcSqlSession implements SqlSession {
 
     @Override public void setResponseEncoding(String encoding) { structured = "structured".equals(encoding); }
 
-    @Override public void setDeadlineNanos(long deadlineNanos) { this.deadlineNanos = deadlineNanos; deadlineSet = true; }
+    @Override public void setDeadlineNanos(long deadlineNanos) { this.deadlineNanos = deadlineNanos; deadlineSet = true; budget.deadline(deadlineNanos); }
 
     public JdbcSqlSession(Connection connection, String schema) {
         this.connection = connection;
@@ -61,9 +63,11 @@ public final class JdbcSqlSession implements SqlSession {
 
     @Override
     public QueryResult execute(String sql, List<Object> params, int timeoutSeconds, int maxRows) {
+        budget.beginResult();
         List<java.sql.Array> boundArrays = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setMaxRows(maxRows + 1);
+            statement.setFetchSize(budget.settings().fetchSize());
             for (int i = 0; i < params.size(); i++) bind(statement, i + 1, params.get(i), boundArrays);
             configureOperation();
             statement.setQueryTimeout(ExecutionDeadline.remainingSeconds(deadlineNanos));
@@ -79,6 +83,8 @@ public final class JdbcSqlSession implements SqlSession {
                     List<String> names = new ArrayList<>();
                     for (int c = 1; c <= count; c++) {
                         String name = meta.getColumnLabel(c);
+                        budget.text(name, 0);
+                        budget.text(meta.getColumnTypeName(c), 0);
                         if (names.contains(name)) throw new SqlFault(SqlFault.Kind.STATEMENT, "数据库返回列名重复，请为每一列设置唯一别名");
                         names.add(name);
                         int nullable = meta.isNullable(c);
@@ -88,8 +94,9 @@ public final class JdbcSqlSession implements SqlSession {
                     List<List<Object>> body = new ArrayList<>();
                     while (rs.next() && body.size() <= maxRows) {
                         ExecutionDeadline.remainingMillis(deadlineNanos);
+                        budget.container(0);
                         List<Object> row = new ArrayList<>();
-                        for (int c = 1; c <= count; c++) row.add(cell(rs.getObject(c)));
+                        for (int c = 1; c <= count; c++) row.add(cell(rs.getObject(c), meta.getColumnTypeName(c)));
                         body.add(Collections.unmodifiableList(new ArrayList<>(row)));
                     }
                     if (structured) {
@@ -108,6 +115,7 @@ public final class JdbcSqlSession implements SqlSession {
             int affected = statement.getUpdateCount();
             return new QueryResult(columns, rows, affected, hasResult, List.copyOf(metadata));
         } catch (SQLException e) {
+            if (connectionFailure(e)) destroyConnection();
             throw map(e, false);
         } finally {
             for (java.sql.Array array : boundArrays) try { array.free(); } catch (SQLException ignored) {}
@@ -136,6 +144,7 @@ public final class JdbcSqlSession implements SqlSession {
 
     @Override
     public boolean rollback() {
+        if (broken) return false;
         if (finished) return true;
         try {
             connection.setNetworkTimeout(Runnable::run, ROLLBACK_TIMEOUT_MS);
@@ -154,6 +163,20 @@ public final class JdbcSqlSession implements SqlSession {
         } catch (SQLException ignored) {
             // 不再打开第二条连接重试
         }
+    }
+
+    private void destroyConnection() {
+        broken = true;
+        try { connection.abort(Runnable::run); } catch (SQLException ignored) {}
+        try { connection.close(); } catch (SQLException ignored) {}
+    }
+
+    private static boolean connectionFailure(SQLException error) {
+        for (SQLException current = error; current != null; current = current.getNextException()) {
+            String state = current.getSQLState();
+            if (state != null && state.startsWith("08")) return true;
+        }
+        return false;
     }
 
     private void boundNetworkWait() throws SQLException {
@@ -198,23 +221,41 @@ public final class JdbcSqlSession implements SqlSession {
         else statement.setObject(index, value.toString());
     }
 
-    private Object cell(Object value) throws SQLException {
-        if (value == null || value instanceof String || value instanceof Boolean || value instanceof Number) return value;
-        if (structured && value instanceof PGobject pg && java.util.Set.of("json", "jsonb").contains(pg.getType())) {
-            return pg.getValue() == null ? null : JSON.convertValue(JSON.readTree(pg.getValue()), Object.class);
+    private Object cell(Object value, String dbType) throws SQLException {
+        if (value instanceof java.sql.Array array) {
+            try {
+                char delimiter = ',';
+                if (connection.isWrapperFor(org.postgresql.core.BaseConnection.class)) {
+                    var info = connection.unwrap(org.postgresql.core.BaseConnection.class).getTypeInfo();
+                    delimiter = info.getArrayDelimiter(info.getPGType(dbType));
+                }
+                BoundedSqlArray.preflight(array, budget, delimiter);
+                if (structured) return arrayValues(array.getArray(), 0);
+                String text = String.valueOf(array); budget.field(text); return text;
+            } finally { array.free(); }
         }
-        if (structured && value instanceof java.sql.Array array) {
-            try { return arrayValues(array.getArray()); } finally { array.free(); }
+        if (value instanceof PGobject pg) {
+            budget.field(pg.getValue());
+            if (structured && java.util.Set.of("json", "jsonb").contains(pg.getType()))
+                return pg.getValue() == null ? null : BoundedResultJson.parse(pg.getValue(), budget);
+            return String.valueOf(value);
         }
-        return String.valueOf(value);
+        if (value instanceof byte[] bytes) { budget.field(bytes.length); return String.valueOf(value); }
+        budget.field(value == null ? null : String.valueOf(value));
+        return value == null || value instanceof String || value instanceof Boolean || value instanceof Number ? value : String.valueOf(value);
     }
 
-    private Object arrayValues(Object array) throws SQLException {
+    private Object arrayValues(Object array, int depth) throws SQLException {
         if (array == null) return null;
+        budget.depth(depth);
+        if (array instanceof byte[] bytes) budget.expandedByteArray(bytes.length, depth);
         List<Object> values = new ArrayList<>();
         for (int i = 0; i < java.lang.reflect.Array.getLength(array); i++) {
             Object value = java.lang.reflect.Array.get(array, i);
-            values.add(value != null && value.getClass().isArray() ? arrayValues(value) : cell(value));
+            if (value != null && value.getClass().isArray()) values.add(arrayValues(value, depth + 1));
+            else if (value instanceof PGobject pg && java.util.Set.of("json", "jsonb").contains(pg.getType()))
+                values.add(pg.getValue() == null ? null : BoundedResultJson.parse(pg.getValue(), budget, depth + 1));
+            else values.add(value == null || value instanceof String || value instanceof Boolean || value instanceof Number ? value : String.valueOf(value));
         }
         return values;
     }

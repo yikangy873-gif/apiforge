@@ -37,7 +37,26 @@ public final class PgConnections {
         properties.setProperty("connectTimeout", options != null && options.containsKey("connectTimeout") ? options.get("connectTimeout") : "5");
         properties.setProperty("ApplicationName", "lingye-server");
         // 密码只放在 Properties，不放进 URL。
-        return DriverManager.getConnection(jdbcUrl(host, port, database, options), properties);
+        return DriverManager.getConnection(boundedResultUrl(jdbcUrl(host, port, database, options)), properties);
+    }
+
+    /** URL options take precedence over datasource setters; replace every platform-owned option. */
+    static String boundedResultUrl(String url) {
+        var settings = com.lingye.server.sql.ResultBudget.Settings.capture();
+        int query = url.indexOf('?');
+        String base = query < 0 ? url : url.substring(0, query);
+        var options = new java.util.ArrayList<String>();
+        var protectedNames = java.util.Set.of("maxResultBuffer", "preferQueryMode", "defaultRowFetchSize", "adaptiveFetch");
+        if (query >= 0) for (String option : url.substring(query + 1).split("&")) {
+            String name = java.net.URLDecoder.decode(option.split("=", 2)[0], StandardCharsets.UTF_8);
+            if (!option.isBlank() && !protectedNames.contains(name)) options.add(option);
+        }
+        options.add("maxResultBuffer=" + settings.driverMaxResultBufferBytes());
+        // Plain SET LOCAL statements reset pgjdbc's receive counter before each prepared query.
+        options.add("preferQueryMode=extendedForPrepared");
+        options.add("defaultRowFetchSize=" + settings.fetchSize());
+        options.add("adaptiveFetch=false");
+        return base + "?" + String.join("&", options);
     }
 
     public static String redact(String message, String password) {

@@ -2,6 +2,7 @@ package com.lingye.server.workflow;
 
 import com.lingye.server.RuleException;
 import com.lingye.server.contract.Platform;
+import com.lingye.server.contract.ResponseBudget;
 import com.lingye.server.engine.ParamBinder;
 import com.lingye.server.sql.*;
 import tools.jackson.databind.JsonNode;
@@ -20,7 +21,7 @@ public final class WorkflowEngine {
 
     public static JsonNode prepare(JsonNode workflow,JsonNode mapping,String method,String datasourceId,AssetResolver resolver) {
         if(workflow==null || !workflow.isObject() || !workflow.path("steps").isArray() || workflow.path("steps").isEmpty() || workflow.path("steps").size()>MAX_STEPS)throw RuleException.bad("流程需要 1 到 20 个步骤","workflow");
-        if(JSON.writeValueAsBytes(workflow).length>256*1024)throw RuleException.bad("流程配置超过 256 KiB");
+        ResponseBudget.of(256*1024,null,"流程配置超过 256 KiB").check(JSON,workflow);
         ObjectNode plan=(ObjectNode)workflow.deepCopy();plan.put("schemaVersion",1);plan.put("method",method);plan.put("datasourceId",datasourceId);
         if(workflow.has("transactionMode")&&!workflow.path("transactionMode").asString().equals("singleDatasource"))throw RuleException.bad("当前仅支持同库事务");
         Set<String> previous=new LinkedHashSet<>();int statements=0;
@@ -54,7 +55,7 @@ public final class WorkflowEngine {
             previous.add(name);
         }
         JsonNode response=mapping==null||mapping.isNull()?JSON.createObjectNode():mapping;
-        if(JSON.writeValueAsBytes(response).length>64*1024)throw RuleException.bad("返回映射超过 64 KiB");
+        ResponseBudget.of(64*1024,null,"返回映射超过 64 KiB").check(JSON,response);
         WorkflowValues.validate(response,previous,0);plan.set("responseMapping",response.deepCopy());
         if(plan.has("allowedHeaders")) {
             if(!plan.path("allowedHeaders").isArray()||plan.path("allowedHeaders").size()>20)throw RuleException.bad("请求头白名单最多 20 项");
@@ -90,21 +91,25 @@ public final class WorkflowEngine {
         ObjectNode headers=req.putObject("headers");for(JsonNode h:plan.path("allowedHeaders")){Object value=normalizedHeaders.get(h.asString());if(value!=null)headers.set(h.asString(),JSON.valueToTree(value));}
         root.set("context",JSON.valueToTree(request.context()));ObjectNode outputs=root.putObject("steps");
         try {
+            ResponseBudget responseBudget=ResponseBudget.configured().capped(MAX_BYTES,"maxResultBytes","组合响应超过 1 MiB");
+            ResponseBudget outputBudget=ResponseBudget.of(MAX_BYTES,"maxResultBytes","流程结果超过 1 MiB");
+            ResponseBudget.Counter outputBytes=outputBudget.counter();outputBytes.charge(2);
             int beginBudget=remaining(deadline);session.setDeadlineNanos(deadline);session.setResponseEncoding(encoding);begun=true;session.begin(beginBudget);
             for(JsonNode step:plan.path("steps")) {
                 current=step.path("name").asString();long started=System.nanoTime();remaining(deadline);
-                boolean condition=!step.has("condition")||WorkflowValues.condition(step.get("condition"),root);
+                boolean condition=!step.has("condition")||WorkflowValues.condition(step.get("condition"),root,outputBudget);
                 if(step.path("type").asString().equals("assert")) {
                     if(!condition)throw new RuleException(400,step.path("errorMessage").asString("业务条件不满足"),current,null,null,null,step.path("errorCode").asString("ASSERTION_FAILED"));
-                    add(reports,outputs,current,"success",null,0,started);continue;
+                    add(reports,outputs,current,"success",null,0,started,outputBytes);continue;
                 }
-                if(!condition){add(reports,outputs,current,"skipped",null,0,started);continue;}
+                if(!condition){add(reports,outputs,current,"skipped",null,0,started,outputBytes);continue;}
                 List<Platform.Param> params=parameters(step.path("params"));Map<String,Object> input=new LinkedHashMap<>();
+                ResponseBudget.Counter inputBytes=outputBudget.counter();inputBytes.charge(2);int mappedInputs=0;
                 for(var p:params) {
                     JsonNode binding=step.path("bindings").path(p.name());
                     if(binding.isMissingNode()) {Map<String,Object> source=plan.path("method").asString().equals("GET")?request.query():request.body();if(source.containsKey(p.name()))input.put(p.name(),source.get(p.name()));}
                     else if(binding.has("ref")&&!binding.has("default")&&WorkflowValues.lookup(binding.path("ref").asString(),root).isMissingNode()) {if(p.required() || (binding.path("ref").asString().startsWith("/steps/") && !p.hasDefault()))throw RuleException.bad("映射字段不存在，需要显式默认值："+binding.path("ref").asString(),p.name());}
-                    else input.put(p.name(),WorkflowValues.map(binding,root));
+                    else {inputBytes.string(p.name());inputBytes.charge(mappedInputs++==0?1:2);input.put(p.name(),WorkflowValues.map(binding,root,inputBytes));}
                 }
                 for(var p:params) {
                     JsonNode binding=step.path("bindings").path(p.name());
@@ -127,11 +132,10 @@ public final class WorkflowEngine {
                 }
                 String shape=step.path("output").asString("many");if(shape.equals("one")&&rows.size()>1)throw RuleException.bad("步骤 "+current+" 期望单条结果，实际返回多条");
                 Object data=shape.equals("none")?null:shape.equals("one")?(rows.isEmpty()?null:rows.getFirst()):rows;
-                add(reports,outputs,current,"success",data,affected,started);
-                if(JSON.writeValueAsBytes(outputs).length>MAX_BYTES)throw RuleException.limit("maxResultBytes","流程结果超过 1 MiB");
+                add(reports,outputs,current,"success",data,affected,started,outputBytes);
             }
-            current="response";remaining(deadline);Object body=WorkflowValues.map(plan.path("responseMapping"),root);
-            if(JSON.writeValueAsBytes(body).length>MAX_BYTES)throw RuleException.limit("maxResultBytes","组合响应超过 1 MiB");remaining(deadline);
+            current="response";remaining(deadline);Object body=WorkflowValues.map(plan.path("responseMapping"),root,responseBudget);
+            responseBudget.check(JSON,body);remaining(deadline);
             if(formal){commitAttempted=true;session.commit();return new Result(true,true,false,"committed",body,List.copyOf(reports),null,null,null);}
             boolean rolled=session.rollback();if(!rolled) return new Result(false,false,false,"unknown",null,List.copyOf(reports),current,"结果未知","UNKNOWN");
             return new Result(true,false,true,"rolled_back",body,List.copyOf(reports),null,null,null);
@@ -144,7 +148,12 @@ public final class WorkflowEngine {
         } finally {try{session.close();}catch(RuntimeException ignored){}}
     }
     private static int remaining(long deadline) {long ns=deadline-System.nanoTime();if(ns<=0)throw RuleException.coded(504,"流程总执行时间超过限制");return (int)Math.max(1,(ns+999_999_999L)/1_000_000_000L);}
-    private static void add(List<Map<String,Object>> reports,ObjectNode outputs,String name,String status,Object data,int affected,long started) {
-        Map<String,Object> r=new LinkedHashMap<>();r.put("name",name);r.put("status",status);r.put("data",data);r.put("affectedRows",affected);r.put("durationMs",(System.nanoTime()-started)/1_000_000);reports.add(r);ObjectNode output=JSON.valueToTree(r);if("skipped".equals(status))output.remove("data");outputs.set(name,output);
+    private static void add(List<Map<String,Object>> reports,ObjectNode outputs,String name,String status,Object data,int affected,long started,ResponseBudget.Counter outputBytes) {
+        Map<String,Object> r=new LinkedHashMap<>();r.put("name",name);r.put("status",status);r.put("data",data);r.put("affectedRows",affected);r.put("durationMs",(System.nanoTime()-started)/1_000_000);reports.add(r);
+        Map<String,Object> output=r;
+        if("skipped".equals(status)){output=new LinkedHashMap<>(r);output.remove("data");}
+        if(!outputs.isEmpty())outputBytes.charge(1);outputBytes.string(name);outputBytes.charge(1);
+        outputBytes.check(JSON,output);
+        outputs.set(name,JSON.valueToTree(output));
     }
 }

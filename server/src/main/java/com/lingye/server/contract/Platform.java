@@ -1465,6 +1465,8 @@ public final class Platform implements AutoCloseable {
 
     private static RuleException openFault(ExecutionReport report) {
         if ("未知".equals(report.outcome())) return RuleException.coded(500, "结果未知，没有自动重试。");
+        if (resultBudgetLimit(report.limit()))
+            return RuleException.limit(report.limit(), sanitizeClientMessage(report.error())).withErrorId();
         if (report.limit() != null) {
             return switch (report.limit()) {
                 case "超时" -> executionTimeout();
@@ -1480,6 +1482,14 @@ public final class Platform implements AutoCloseable {
         if (looksLikeSyntax(err)) return RuleException.coded(500, "SQL 语法错误");
         if (err.isBlank()) return RuleException.coded(500, "SQL 执行失败");
         return RuleException.coded(500, sanitizeClientMessage(err));
+    }
+
+    private static boolean resultBudgetLimit(String limit) {
+        return switch (limit == null ? "" : limit) {
+            case "maxFieldBytes", "maxResultBytes", "maxRequestBytes", "maxResultNodes",
+                    "maxRequestNodes", "maxDepth", "maxResponseBytes" -> true;
+            default -> false;
+        };
     }
 
     private static boolean looksLikeSyntax(String err) {
@@ -1925,12 +1935,12 @@ public final class Platform implements AutoCloseable {
             case "超时" -> "timeout";
             case "返回条数" -> "maxReturnRows";
             case "影响行数" -> "maxAffectedRows";
-            default -> null;
+            default -> resultBudgetLimit(report.limit()) ? report.limit() : null;
         };
         String message = switch (outcome) {
             case "passed" -> "";
             case "unknown" -> "结果未知，没有自动重试。";
-            default -> (limit == null || "maxReturnRows".equals(limit)) ? (report.error() == null ? "语句执行失败，已回滚" : report.error()) : "超过的是" + switch (limit) {
+            default -> (limit == null || "maxReturnRows".equals(limit) || resultBudgetLimit(limit)) ? (report.error() == null ? "语句执行失败，已回滚" : report.error()) : "超过的是" + switch (limit) {
                 case "timeout" -> "执行超时";
                 case "maxReturnRows" -> "返回条数";
                 default -> "写入影响行数";

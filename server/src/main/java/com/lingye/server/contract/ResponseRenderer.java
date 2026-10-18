@@ -32,15 +32,17 @@ public final class ResponseRenderer {
     public Object failure(Config config, String reason, String errorId) {
         if (config.responseScript != null && !config.responseScript.isBlank()) return null;
         if (config.responseTemplate == null || config.responseTemplate.isBlank()) return null;
-        Placeholder hit = requirePlaceholder(config.responseTemplate);
-        String filled = config.responseTemplate.substring(0, hit.start) + "null" + config.responseTemplate.substring(hit.end);
+        ResponseBudget budget = ResponseBudget.configured();
+        Placeholder hit = requirePlaceholder(config.responseTemplate, budget);
+        byte[] filled = budget.insertJson(mapper, config.responseTemplate, hit.start, hit.end, null);
         Object result = applyCodes(config, mapper.readTree(filled), false, reason);
         if (result instanceof ObjectNode node && errorId != null && !errorId.isBlank()) node.put("errorId", errorId);
+        budget.check(mapper, result);
         return result;
     }
 
     public Map<String, Object> preview(int status, Object body) {
-        boolean omitted = mapper.writeValueAsBytes(body).length > 256 * 1024;
+        boolean omitted = !ResponseBudget.of(256 * 1024, "maxPreviewBytes", "响应预览超过 256 KiB").fits(mapper, body);
         Map<String, Object> preview = new LinkedHashMap<>();
         preview.put("status", status);
         preview.put("body", omitted ? null : body);
@@ -64,17 +66,23 @@ public final class ResponseRenderer {
 
     /** 空模板沿用 responseShape。有模板时占位也按 responseShape 填（不再按行数决定对象/数组/null）。 */
     public Object render(Config endpoint, List<Map<String, Object>> rows) {
-        if (endpoint.responseScript != null && !endpoint.responseScript.isBlank())
-            return com.lingye.server.transform.GroovyResponseTransform.evaluate(endpoint.responseScript, rows);
+        ResponseBudget budget = ResponseBudget.configured();
+        if (endpoint.responseScript != null && !endpoint.responseScript.isBlank()) {
+            Object result = com.lingye.server.transform.GroovyResponseTransform.evaluate(endpoint.responseScript, rows);
+            budget.check(mapper, result);
+            return result;
+        }
         String template = endpoint.responseTemplate;
-        if (template == null || template.isBlank()) return shaped(endpoint.responseShape, rows);
-        Placeholder hit = requirePlaceholder(template);
         Object data = shaped(endpoint.responseShape, rows);
-        String filled = template.substring(0, hit.start) + mapper.writeValueAsString(data) + template.substring(hit.end);
+        if (template == null || template.isBlank()) { budget.check(mapper, data); return data; }
+        Placeholder hit = requirePlaceholder(template, budget);
+        byte[] filled = budget.insertJson(mapper, template, hit.start, hit.end, data);
         try (JsonParser parser = mapper.createParser(filled)) {
             JsonNode node = mapper.readTree(parser);
             if (parser.nextToken() != null) throw RuleException.bad("返回外壳换成数据后不是合法 JSON", "responseTemplate");
-            return applyCodes(endpoint, node, true, null);
+            Object result = applyCodes(endpoint, node, true, null);
+            budget.check(mapper, result);
+            return result;
         } catch (RuleException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -95,14 +103,19 @@ public final class ResponseRenderer {
 
     private static String shown(String value, String fallback) { return value == null || value.isBlank() ? fallback : value; }
 
-    private Placeholder requirePlaceholder(String raw) {
+    private Placeholder requirePlaceholder(String raw) { return requirePlaceholder(raw, ResponseBudget.configured()); }
+
+    private Placeholder requirePlaceholder(String raw, ResponseBudget budget) {
         List<Placeholder> hits = placeholders(raw);
         if (hits.size() != 1) {
             throw RuleException.bad("返回外壳必须有且只有一处 {{名字}}。名字可以自己定，例如 {{data}} 或 {{dataObj}}", "responseTemplate");
         }
         Placeholder hit = hits.get(0);
         if (hit.inString) throw RuleException.bad("返回外壳的 {{" + hit.name + "}} 不能写在 JSON 字符串引号里", "responseTemplate");
-        String filled = raw.substring(0, hit.start) + "null" + raw.substring(hit.end);
+        // Syntax uses null even when the real placeholder is a smaller empty object/array.
+        long syntaxBytes = budget.maxBytes() > Long.MAX_VALUE - 4 ? Long.MAX_VALUE : budget.maxBytes() + 4;
+        byte[] filled = ResponseBudget.of(syntaxBytes, "maxResponseBytes", "响应超过字节预算")
+                .insertJson(mapper, raw, hit.start, hit.end, null);
         try (JsonParser parser = mapper.createParser(filled)) {
             mapper.readTree(parser);
             if (parser.nextToken() != null) throw RuleException.bad("返回外壳换成数据后不是合法 JSON", "responseTemplate");
@@ -141,6 +154,7 @@ public final class ResponseRenderer {
             int end = placeholderEnd(raw, i);
             if (end > i) {
                 hits.add(new Placeholder(raw.substring(i + 2, end - 2), i, end, inString));
+                if (hits.size() > 1) return hits;
                 i = end - 1;
             }
         }

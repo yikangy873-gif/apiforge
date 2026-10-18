@@ -83,7 +83,7 @@ public final class HikariBusinessDataSourcePool implements BusinessDataSourcePoo
             } catch (NumberFormatException ignored) {}
         }
         limits.forEach((name, seconds) -> options.add(name + "=" + seconds));
-        return base + "?" + String.join("&", options);
+        return PgConnections.boundedResultUrl(base + "?" + String.join("&", options));
     }
 
     @Override
