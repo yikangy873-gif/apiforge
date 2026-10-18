@@ -1327,6 +1327,9 @@ public final class Platform implements AutoCloseable {
             RuleException err = mapped.errorId == null ? mapped.withErrorId() : mapped;
             if (err.responseShell == null) err.responseShell = failureShell(hit.snap, err);
             err.responseShell = com.lingye.server.support.RequestIds.attach(err.responseShell, requestId);
+            // No transaction began. As with HTTP-lane refusals, do not make overload
+            // rejection wait for durable business-journal I/O while holding an HTTP slot.
+            if (sourceBusy(err)) throw err;
             String outcome = "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
             if (hit.recordable) {
                 recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId, requestId, err.responseShell);

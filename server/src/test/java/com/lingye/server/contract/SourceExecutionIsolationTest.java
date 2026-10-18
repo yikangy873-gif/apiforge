@@ -26,6 +26,24 @@ class SourceExecutionIsolationTest {
     private static final long LOCK = 29108473;
     private final ObjectMapper json = new ObjectMapper();
 
+    @Test void admissionRejectionsDoNotWaitForTheDurableBusinessJournal() throws Exception {
+        try (var fixture = new Fixture(); var blocker = fixture.pg.connection()) {
+            blocker.createStatement().execute("SELECT pg_advisory_lock(" + LOCK + ")");
+            var held = new ArrayList<CompletableFuture<HttpResponse<String>>>();
+            try {
+                for (int i = 0; i < 4; i++) held.add(fixture.call("/isolation/a", "{}"));
+                fixture.awaitBlocked(4);
+                assertSourceBusy(fixture.prompt(fixture.call("/isolation/a", "{}")));
+                assertEquals(0, ((Number) fixture.platform.listCallLogs("", "", "", "50", "0").get("total")).intValue(),
+                        "A pre-transaction admission refusal must not serialize, lock or force a business journal record; the HTTP 429 remains visible to the caller");
+                assertEquals(200, fixture.prompt(fixture.call("/isolation/b", "{}")).statusCode());
+            } finally {
+                blocker.createStatement().execute("SELECT pg_advisory_unlock_all()");
+                for (var request : held) assertEquals(200, request.get(5, TimeUnit.SECONDS).statusCode());
+            }
+        }
+    }
+
     @Test void slowSourceHasBoundedWaitersWhileAnotherSourceAndTestsRemainAvailable() throws Exception {
         try (var fixture = new Fixture(); var blocker = fixture.pg.connection()) {
             blocker.createStatement().execute("SELECT pg_advisory_lock(" + LOCK + ")");
