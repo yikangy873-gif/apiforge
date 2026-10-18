@@ -899,3 +899,56 @@ export function analyzeSql(sql: string, method: 'POST' | 'GET', params?: import(
 
 export function listSqlAssets(appId: string): Promise<import('../types').SqlAsset[]> { return request('GET', `/api/apps/${appId}/sql-assets`) }
 export function createSqlAsset(appId: string, body: import('../types').SqlAssetInput): Promise<import('../types').SqlAsset> { return request('POST', `/api/apps/${appId}/sql-assets`, body) }
+
+export interface RefreshEndpointCacheResult {
+  cacheReady: boolean
+  requestPath?: string
+  message?: string
+  [key: string]: unknown
+}
+
+export interface RefreshAllPublishedRouteCacheResult {
+  cacheReady: boolean
+  written: number
+  failed: number
+  namespace?: string
+  message?: string
+  [key: string]: unknown
+}
+
+export interface PublishedRouteCacheStatus {
+  mode?: string
+  healthy?: boolean
+  hits?: number
+  misses?: number
+  backfills?: number
+  singleFlightWaiters?: number
+  backendFailures?: number
+  invalidations?: number
+  lastFailureAt?: string
+  [key: string]: unknown
+}
+
+/**
+ * 手工刷新指定已发布接口的路由快照缓存。
+ * POST /api/apps/{appId}/endpoints/{endpointId}/cache/refresh
+ */
+export function refreshEndpointCache(appId: string, endpointId: string): Promise<RefreshEndpointCacheResult> {
+  return request<RefreshEndpointCacheResult>('POST', `/api/apps/${appId}/endpoints/${endpointId}/cache/refresh`)
+}
+
+/**
+ * 一键全量刷新并原子切换全部已发布接口缓存。
+ * POST /api/cache/published/refresh-all
+ */
+export function refreshAllPublishedRouteCache(): Promise<RefreshAllPublishedRouteCacheResult> {
+  return request<RefreshAllPublishedRouteCacheResult>('POST', '/api/cache/published/refresh-all')
+}
+
+/**
+ * 查询已发布接口共享缓存运行健康状态（可选）。
+ * GET /api/cache/published/status
+ */
+export function getPublishedRouteCacheStatus(): Promise<PublishedRouteCacheStatus> {
+  return request<PublishedRouteCacheStatus>('GET', '/api/cache/published/status')
+}

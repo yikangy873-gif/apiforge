@@ -3,7 +3,8 @@ import { computed, onMounted, onBeforeUnmount, onServerPrefetch, ref, watch } fr
 import { useRoute, useRouter } from 'vue-router'
 import {
   Plus, Database, ArrowLeft, CheckCircle2, XCircle, Clock,
-  AlertCircle, AlertTriangle, Search, Layers, FileCode2, ArrowRight, Trash2, X
+  AlertCircle, AlertTriangle, Search, Layers, FileCode2, ArrowRight, Trash2, X,
+  RefreshCw, Loader2
 } from 'lucide-vue-next'
 import * as api from '../api/client'
 import { summaryIsPublished, summaryResponseFormatLabel } from '../open/call'
@@ -51,10 +52,44 @@ const endpointToDelete = ref<EndpointSummary | null>(props.initialEndpointToDele
 const deletingEndpoint = ref(props.initialDeletingEndpoint || false)
 const deleteEndpointError = ref(props.initialDeleteEndpointError || '')
 
+// Shared route cache management states
+const refreshAllCacheBusy = ref(false)
+const allCacheSuccess = ref<string | null>(null)
+const allCacheError = ref<string | null>(null)
+const allCacheWritten = ref<number | null>(null)
+const allCacheFailed = ref<number | null>(null)
+
 // Generation/lifecycle guards
 let activeSeq = 0
 let deletionGeneration = 0
 const isUnmounted = ref(false)
+
+async function refreshAllCache() {
+  if (refreshAllCacheBusy.value || deletingApp.value || isUnmounted.value) return
+  refreshAllCacheBusy.value = true
+  allCacheError.value = null
+  allCacheSuccess.value = null
+  allCacheWritten.value = null
+  allCacheFailed.value = null
+  try {
+    const res = await api.refreshAllPublishedRouteCache()
+    allCacheWritten.value = res.written
+    allCacheFailed.value = res.failed
+    if (res.cacheReady) {
+      allCacheSuccess.value = res.message || `全量接口缓存已刷新：成功写入 ${res.written} 个，失败 ${res.failed} 个`
+    } else {
+      allCacheError.value = res.message || `全量缓存刷新未就绪：成功写入 ${res.written} 个，失败 ${res.failed} 个，请检查 Redis 后重试`
+    }
+  } catch (err) {
+    if (err instanceof api.ApiError && err.status === 503) {
+      allCacheError.value = err.message || '已发布接口缓存未启用或服务不可用'
+    } else {
+      allCacheError.value = err instanceof Error ? err.message : '全量缓存刷新失败'
+    }
+  } finally {
+    refreshAllCacheBusy.value = false
+  }
+}
 
 function currentDeletion(generation: number, appId: string): boolean {
   return (
@@ -129,6 +164,11 @@ watch(() => route.params.appId, (newId, oldId) => {
     deleteEndpointError.value = ''
     deletingApp.value = false
     deletingEndpoint.value = false
+    refreshAllCacheBusy.value = false
+    allCacheSuccess.value = null
+    allCacheError.value = null
+    allCacheWritten.value = null
+    allCacheFailed.value = null
     reload()
   }
 })
@@ -346,6 +386,12 @@ defineExpose({
   confirmDeleteEndpoint,
   retryRefresh,
   reload,
+  refreshAllCache,
+  refreshAllCacheBusy,
+  allCacheSuccess,
+  allCacheError,
+  allCacheWritten,
+  allCacheFailed,
 })
 </script>
 
@@ -384,6 +430,17 @@ defineExpose({
             <Plus :size="15" /> 新建接口
           </button>
           <button
+            type="button"
+            class="btn line btn-refresh-all-cache"
+            :disabled="refreshAllCacheBusy || deletingApp"
+            @click="refreshAllCache"
+            title="一键重建并刷新全部已发布接口缓存"
+          >
+            <Loader2 v-if="refreshAllCacheBusy" :size="14" class="spin" />
+            <RefreshCw v-else :size="14" />
+            <span>{{ refreshAllCacheBusy ? '刷新中…' : '刷新全部缓存' }}</span>
+          </button>
+          <button
             class="btn danger btn-del-app"
             :title="app.endpointCount > 0 ? '请先删除该应用下的所有接口' : '删除应用'"
             aria-label="删除应用"
@@ -396,6 +453,35 @@ defineExpose({
           <span v-if="app.endpointCount > 0" class="delete-blocked-hint">请先删除该应用下的所有接口</span>
         </div>
       </header>
+
+      <!-- Cache Refresh Success Banner -->
+      <div v-if="allCacheSuccess" class="cache-status-banner success" role="status">
+        <div class="alert-content">
+          <CheckCircle2 :size="16" class="alert-ico" />
+          <span>{{ allCacheSuccess }}</span>
+          <span v-if="allCacheWritten !== null" class="cache-count-pill success">成功写入: {{ allCacheWritten }}</span>
+          <span v-if="allCacheFailed !== null" class="cache-count-pill" :class="allCacheFailed > 0 ? 'fail' : 'muted'">失败: {{ allCacheFailed }}</span>
+        </div>
+        <button type="button" class="alert-close-btn" aria-label="关闭提示" @click="allCacheSuccess = null">
+          <X :size="14" />
+        </button>
+      </div>
+
+      <!-- Cache Refresh Error Banner -->
+      <div v-if="allCacheError" class="badbox page-refresh-alert cache-status-banner error" role="alert">
+        <div class="alert-content">
+          <AlertCircle :size="16" class="alert-ico" />
+          <span>{{ allCacheError }}</span>
+          <span v-if="allCacheWritten !== null" class="cache-count-pill">已写入: {{ allCacheWritten }}</span>
+          <span v-if="allCacheFailed !== null && allCacheFailed > 0" class="cache-count-pill fail">失败: {{ allCacheFailed }}</span>
+        </div>
+        <div class="alert-actions">
+          <button type="button" class="btn btn-sm ghost alert-retry-btn" :disabled="refreshAllCacheBusy" @click="refreshAllCache">重试刷新</button>
+          <button type="button" class="alert-close-btn" aria-label="关闭提示" @click="allCacheError = null">
+            <X :size="14" />
+          </button>
+        </div>
+      </div>
 
       <!-- Refresh Alert Banner -->
       <div v-if="refreshError" class="badbox page-refresh-alert" role="alert">
@@ -1324,5 +1410,50 @@ defineExpose({
   padding: 12px 20px;
   background: #f8fafc;
   border-top: 1px solid #f1f5f9;
+}
+
+/* Cache Status Banners */
+.cache-status-banner.success {
+  margin: 14px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #f0fdf4;
+  border: 1px solid #dcfce7;
+  color: #16a34a;
+  border-radius: 6px;
+}
+
+.cache-status-banner .alert-ico {
+  flex-shrink: 0;
+}
+
+.cache-count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: #e2e8f0;
+  color: #475569;
+  margin-left: 6px;
+}
+
+.cache-count-pill.success {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.cache-count-pill.fail {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.cache-count-pill.muted {
+  background: #f1f5f9;
+  color: #64748b;
 }
 </style>

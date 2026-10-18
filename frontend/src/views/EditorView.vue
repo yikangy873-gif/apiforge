@@ -151,6 +151,9 @@ watch(notice, (val) => {
 })
 const conflict = ref(false)
 const conflictType = ref<'save' | 'publish'>('save')
+const refreshCacheBusy = ref(false)
+const cacheError = ref('')
+const cacheNotice = ref('')
 const publishSyncWarning = ref('')
 const publishUnconfirmed = ref(false)
 const unconfirmedTargetRevisionId = ref('')
@@ -684,6 +687,9 @@ async function load() {
   loading.value = true
   loadError.value = ''
   notice.value = ''
+  cacheError.value = ''
+  cacheNotice.value = ''
+  refreshCacheBusy.value = false
   result.value = null
   publishSyncWarning.value = ''
   publishUnconfirmed.value = false
@@ -1126,6 +1132,31 @@ async function refreshOnlineState() {
   await coordinator.refreshOnlineState()
 }
 
+async function refreshCache() {
+  if (!endpoint.value || !app.value || busy.value || refreshCacheBusy.value || refreshStateBusy.value) return
+  if (!endpoint.value.published) return
+  refreshCacheBusy.value = true
+  cacheError.value = ''
+  cacheNotice.value = ''
+  try {
+    const res = await api.refreshEndpointCache(app.value.id, endpoint.value.id)
+    if (res.cacheReady) {
+      notice.value = res.message || '接口缓存已刷新'
+      cacheNotice.value = res.message || '接口缓存已刷新'
+    } else {
+      cacheError.value = res.message || '缓存未恢复，请检查 Redis 后重试'
+    }
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 503) {
+      cacheError.value = e.message || '已发布接口缓存未启用'
+    } else {
+      cacheError.value = capture(e) || '刷新接口缓存失败'
+    }
+  } finally {
+    refreshCacheBusy.value = false
+  }
+}
+
 async function copy(value: string) {
   copyHint.value = await copyText(value) ? '已复制' : '复制失败'
   setTimeout(() => { copyHint.value = '' }, 1800)
@@ -1376,6 +1407,10 @@ defineExpose({
   dirty,
   load,
   refreshOnlineState,
+  refreshCache,
+  refreshCacheBusy,
+  cacheError,
+  cacheNotice,
   publish,
 })
 </script>
@@ -1508,6 +1543,20 @@ defineExpose({
           <Loader2 v-if="busy === 'save'" :size="13" class="spin" />
           <Save v-else :size="13" />
           <span>{{ busy === 'save' ? '保存中…' : '保存' }}</span>
+        </button>
+
+        <!-- Refresh Endpoint Cache Button (only for published endpoints) -->
+        <button
+          v-if="endpoint?.published"
+          type="button"
+          class="btn line btn-sm btn-refresh-cache"
+          :disabled="!!busy || refreshCacheBusy || refreshStateBusy"
+          @click="refreshCache"
+          title="刷新已发布接口路由缓存"
+        >
+          <Loader2 v-if="refreshCacheBusy" :size="13" class="spin" />
+          <RefreshCw v-else :size="13" />
+          <span>{{ refreshCacheBusy ? '刷新中…' : '刷新缓存' }}</span>
         </button>
 
         <!-- Re-test when in published/ready state -->
@@ -1850,14 +1899,28 @@ defineExpose({
               <span class="card-desc">将经过测试验证的接口草稿正式发布为线上版本</span>
             </div>
           </div>
-          <button
-            class="btn btn-sm"
-            :disabled="!!busy || dirty || !endpoint || !testedSaved || conflict || publishUnconfirmed || refreshStateBusy"
-            @click="publish"
-            title="发布当前已测试通过的草稿版本"
-          >
-            <Rocket :size="13" /> 发布当前草稿
-          </button>
+          <div class="aux-card-actions">
+            <button
+              v-if="endpoint?.published"
+              type="button"
+              class="btn line btn-sm btn-refresh-cache"
+              :disabled="!!busy || refreshCacheBusy || refreshStateBusy"
+              @click="refreshCache"
+              title="刷新已发布接口路由快照缓存"
+            >
+              <Loader2 v-if="refreshCacheBusy" :size="13" class="spin" />
+              <RefreshCw v-else :size="13" />
+              <span>{{ refreshCacheBusy ? '刷新中…' : '刷新缓存' }}</span>
+            </button>
+            <button
+              class="btn btn-sm"
+              :disabled="!!busy || dirty || !endpoint || !testedSaved || conflict || publishUnconfirmed || refreshStateBusy"
+              @click="publish"
+              title="发布当前已测试通过的草稿版本"
+            >
+              <Rocket :size="13" /> 发布当前草稿
+            </button>
+          </div>
         </div>
 
         <!-- Revision Pipeline Status -->
@@ -1879,6 +1942,22 @@ defineExpose({
             <code :title="(publishedContract?.revisionId || endpoint?.publishedRevisionId) || undefined" class="published-badge">
               {{ revisionVersion(publishedContract?.revisionNumber ?? endpoint?.publishedRevisionNumber, publishedContract?.revisionId ?? endpoint?.publishedRevisionId, '未发布') }}
             </code>
+          </div>
+        </div>
+
+        <div v-if="cacheError" class="status-alert-banner error cache-error-banner" role="alert">
+          <AlertCircle :size="14" />
+          <div class="banner-content">
+            <span>{{ cacheError }}</span>
+            <button type="button" class="btn line btn-xs" @click="cacheError = ''">关闭</button>
+          </div>
+        </div>
+
+        <div v-if="cacheNotice" class="status-alert-banner success cache-success-banner" role="status">
+          <CheckCircle2 :size="14" />
+          <div class="banner-content">
+            <span>{{ cacheNotice }}</span>
+            <button type="button" class="btn line btn-xs" @click="cacheNotice = ''">关闭</button>
           </div>
         </div>
 
@@ -3788,6 +3867,24 @@ defineExpose({
   background: #fffbeb;
   border: 1px solid #fef3c7;
   color: #b45309;
+}
+
+.status-alert-banner.error {
+  background: #fef2f2;
+  border: 1px solid #fee2e2;
+  color: #dc2626;
+}
+
+.status-alert-banner.success {
+  background: #f0fdf4;
+  border: 1px solid #dcfce7;
+  color: #16a34a;
+}
+
+.aux-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .publish-sync-banner .banner-content {

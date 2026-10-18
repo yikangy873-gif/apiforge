@@ -66,7 +66,21 @@ class PublishedRouteCacheTest {
         assertEquals(400, missing.status);
         cache.invalidateAfterCommit("/known");
         RuleException unavailable = assertThrows(RuleException.class, () -> cache.resolve("/known"));
-        assertEquals(400, unavailable.status);
+        assertEquals(503, unavailable.status);
+    }
+
+    @Test
+    void invalidationBlocksStaleRouteUntilItIsRefreshed(@TempDir Path temp) {
+        InMemoryPublishedRouteCacheStore store = new InMemoryPublishedRouteCacheStore();
+        PublishedRouteCache cache = new PublishedRouteCache(config(), SecretBox.load(temp), JSON, store);
+        cache.refreshAfterCommit("/stale", () -> JSON.createObjectNode().put("version", 1));
+        cache.invalidateAfterCommit("/stale");
+
+        RuleException unavailable = assertThrows(RuleException.class, () -> cache.resolve("/stale"));
+        assertEquals(503, unavailable.status);
+
+        cache.refreshAfterCommit("/stale", () -> JSON.createObjectNode().put("version", 2));
+        assertEquals(2, cache.resolve("/stale").path("version").asInt());
     }
 
     @Test
@@ -78,6 +92,12 @@ class PublishedRouteCacheTest {
         PublishedRouteCache.RefreshResult result = cache.rebuildAll(() -> { throw new IllegalStateException("catalog down"); });
         assertFalse(result.cacheReady());
         assertEquals(before, store.get("test:route:active").orElseThrow());
+    }
+
+    @Test
+    void statusIsNotHealthyUntilAnActiveNamespaceExists(@TempDir Path temp) {
+        PublishedRouteCache cache = new PublishedRouteCache(config(), SecretBox.load(temp), JSON, new InMemoryPublishedRouteCacheStore());
+        assertEquals(false, cache.status().get("healthy"));
     }
 
     private static PublishedRouteCacheConfig config() {

@@ -50,6 +50,8 @@ public final class PublishedRouteCache implements AutoCloseable {
         try {
             String namespace = store.get(activeKey()).orElseThrow(() -> unavailable("已发布接口缓存尚未就绪", null));
             String hash = hash(path);
+            if (store.get(invalidKey(namespace, hash)).isPresent())
+                throw unavailable("已发布接口缓存正在失效，请先刷新缓存", null);
             Optional<String> payload = store.get(routeKey(namespace, hash));
             if (payload.isEmpty()) {
                 misses.incrementAndGet();
@@ -93,6 +95,7 @@ public final class PublishedRouteCache implements AutoCloseable {
             String payload = encode(path, root);
             store.put(routeKey(namespace, hash(path)), payload, config.ttl());
             store.put(knownKey(namespace, hash(path)), "1", Duration.ZERO);
+            store.delete(invalidKey(namespace, hash(path)));
             backfills.incrementAndGet();
         } catch (RuleException error) { invalidateQuietly(namespace, path); throw error; }
         catch (RuntimeException error) { failures.incrementAndGet(); lastFailureAt = Instant.now(); invalidateQuietly(namespace, path); throw unavailable("发布成功但接口缓存刷新失败", error); }
@@ -102,14 +105,23 @@ public final class PublishedRouteCache implements AutoCloseable {
     public void invalidateAfterCommit(String requestPath) {
         if (!enabled()) return;
         String path = normalize(requestPath);
+        String lock = leaseKey("route:" + hash(path));
+        String token = UUID.randomUUID().toString();
+        boolean owner = false;
         try {
+            owner = store.tryAcquire(lock, token, config.lease());
+            if (!owner) throw unavailable("接口缓存正在刷新，请稍后重试", null);
             Optional<String> namespace = store.get(activeKey());
             if (namespace.isEmpty()) return;
             String hash = hash(path);
+            // Tombstone first so a failed delete cannot expose the previous published snapshot.
+            store.put(invalidKey(namespace.get(), hash), "1", Duration.ZERO);
             store.delete(routeKey(namespace.get(), hash));
             store.delete(knownKey(namespace.get(), hash));
             invalidations.incrementAndGet();
+        } catch (RuleException error) { throw error;
         } catch (RuntimeException error) { failures.incrementAndGet(); lastFailureAt = Instant.now(); throw unavailable("接口缓存失效失败，请执行全量刷新", error); }
+        finally { if (owner) store.release(lock, token); }
     }
 
     public void apply(RouteCacheMutationJournal journal, Function<String, ObjectNode> authoritativeLoad) {
@@ -142,8 +154,13 @@ public final class PublishedRouteCache implements AutoCloseable {
 
     public Map<String, Object> status() {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("mode", config.mode().name().toLowerCase()); result.put("healthy", enabled());
-        result.put("activeNamespace", enabled() ? store.get(activeKey()).orElse(null) : null);
+        String activeNamespace = null;
+        if (enabled()) {
+            try { activeNamespace = store.get(activeKey()).orElse(null); }
+            catch (RuntimeException error) { failures.incrementAndGet(); lastFailureAt = Instant.now(); }
+        }
+        result.put("mode", config.mode().name().toLowerCase()); result.put("healthy", enabled() && activeNamespace != null);
+        result.put("activeNamespace", activeNamespace);
         result.put("hits", hits.get()); result.put("misses", misses.get()); result.put("backfills", backfills.get());
         result.put("singleFlightWaiters", waiters.get()); result.put("backendFailures", failures.get());
         result.put("invalidations", invalidations.get()); result.put("lastFailureAt", lastFailureAt == null ? null : lastFailureAt.toString());
@@ -168,7 +185,7 @@ public final class PublishedRouteCache implements AutoCloseable {
             return created;
         } finally { if (owner) store.release(lock, token); }
     }
-    private void invalidateQuietly(String namespace, String path) { try { store.delete(routeKey(namespace, hash(path))); store.delete(knownKey(namespace, hash(path))); } catch (RuntimeException ignored) {} }
+    private void invalidateQuietly(String namespace, String path) { try { store.put(invalidKey(namespace, hash(path)), "1", Duration.ZERO); store.delete(routeKey(namespace, hash(path))); store.delete(knownKey(namespace, hash(path))); } catch (RuntimeException ignored) {} }
     private String encode(String path, ObjectNode root) {
         try {
             ObjectNode envelope = mapper.createObjectNode().put("schema", 1).put("requestPath", path).put("loadedAt", Instant.now().toString());
@@ -187,6 +204,7 @@ public final class PublishedRouteCache implements AutoCloseable {
     private String activeKey() { return config.prefix() + "active"; }
     private String routeKey(String namespace, String hash) { return config.prefix() + namespace + ":route:" + hash; }
     private String knownKey(String namespace, String hash) { return config.prefix() + namespace + ":known:" + hash; }
+    private String invalidKey(String namespace, String hash) { return config.prefix() + namespace + ":invalid:" + hash; }
     private String leaseKey(String suffix) { return config.prefix() + "lease:" + suffix; }
     private static String normalize(String value) { String path = EndpointRoutePolicy.routingKey(value); return path == null ? "" : path; }
     private static String hash(String value) { try { byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)); StringBuilder out = new StringBuilder(); for (byte item : digest) out.append(String.format("%02x", item)); return out.toString(); } catch (Exception error) { throw new IllegalStateException(error); } }

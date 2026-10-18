@@ -822,3 +822,67 @@ it('enforces rowVersion round-trip and conflict protection in localStore for App
   ).toThrow(/已被他人更新|VERSION_CONFLICT/)
   expect(store.getDatasource(createdDs.id).name).toBe('订单主库V2')
 })
+
+it('sends POST /api/apps/{appId}/endpoints/{endpointId}/cache/refresh and returns cache result', async () => {
+  let capturedPath: string | null = null
+  let capturedMethod: string | null = null
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    capturedPath = url
+    capturedMethod = init?.method ?? null
+    const res = {
+      cacheReady: true,
+      requestPath: '/api/open/orders/list',
+      message: '接口缓存已刷新',
+    }
+    return new Response(JSON.stringify(res), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+
+  const { refreshEndpointCache } = await import('./client')
+  const result = await refreshEndpointCache('app-1', 'ep-1')
+
+  expect(capturedMethod).toBe('POST')
+  expect(capturedPath).toContain('/api/apps/app-1/endpoints/ep-1/cache/refresh')
+  expect(result.cacheReady).toBe(true)
+  expect(result.requestPath).toBe('/api/open/orders/list')
+  expect(result.message).toBe('接口缓存已刷新')
+})
+
+it('sends POST /api/cache/published/refresh-all and returns all cache result', async () => {
+  let capturedPath: string | null = null
+  let capturedMethod: string | null = null
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    capturedPath = url
+    capturedMethod = init?.method ?? null
+    const res = {
+      cacheReady: true,
+      written: 7,
+      failed: 0,
+      namespace: 'lingye:published-route:v1:test-ns',
+      message: '已完成全部接口缓存刷新',
+    }
+    return new Response(JSON.stringify(res), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+
+  const { refreshAllPublishedRouteCache } = await import('./client')
+  const result = await refreshAllPublishedRouteCache()
+
+  expect(capturedMethod).toBe('POST')
+  expect(capturedPath).toContain('/api/cache/published/refresh-all')
+  expect(result.cacheReady).toBe(true)
+  expect(result.written).toBe(7)
+  expect(result.failed).toBe(0)
+  expect(result.namespace).toBe('lingye:published-route:v1:test-ns')
+  expect(result.message).toBe('已完成全部接口缓存刷新')
+})
+
+it('throws ApiError when refreshEndpointCache encounters 503 ROUTE_CACHE_UNAVAILABLE', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    return new Response(JSON.stringify({ code: 'ROUTE_CACHE_UNAVAILABLE', message: '已发布接口缓存未启用' }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }))
+
+  const { refreshEndpointCache, ApiError } = await import('./client')
+  await expect(refreshEndpointCache('app-1', 'ep-1')).rejects.toThrow(ApiError)
+})
