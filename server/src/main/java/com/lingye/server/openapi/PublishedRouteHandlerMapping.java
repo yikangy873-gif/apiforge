@@ -1,5 +1,6 @@
 package com.lingye.server.openapi;
 
+import com.lingye.server.bootstrap.web.ResponseDeadlineAdvice;
 import com.lingye.server.contract.Platform;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.Ordered;
@@ -32,6 +33,7 @@ public class PublishedRouteHandlerMapping extends AbstractHandlerMapping {
                 java.util.Collections.list(req.getHeaderNames()).forEach(name -> headers.put(name.toLowerCase(java.util.Locale.ROOT), req.getHeader(name)));
             }
             Platform.InvocationResponse response = platform.openHttp(method, rawPath, raw, req.getQueryString(), headers, req.getRemoteAddr(), requestId);
+            ResponseDeadlineAdvice.arm(req);
             boolean error = response.status() < 200 || response.status() >= 300;
             Object out = error ? com.lingye.server.support.RequestIds.attach(response.body(), requestId) : response.body();
             byte[] payload = new tools.jackson.databind.ObjectMapper().writeValueAsBytes(out);
