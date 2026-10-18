@@ -755,6 +755,11 @@ public final class Platform implements AutoCloseable {
 
     private synchronized void deleteAppLocal(String id) {
         App app = requireApp(id);
+        long endpointCount = endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).count();
+        if (endpointCount > 0) {
+            throw RuleException.conflict("应用下仍有接口，请先删除所有接口后再删除应用",
+                    Map.of("deleted", false, "endpointCount", endpointCount));
+        }
         int appIndex = apps.indexOf(app);
         List<Endpoint> previousEndpoints = new ArrayList<>(endpoints);
         ObjectNode previousExtras = catalogExtras == null ? null : catalogExtras.deepCopy();

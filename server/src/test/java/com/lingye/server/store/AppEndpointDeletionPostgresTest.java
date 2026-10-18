@@ -42,11 +42,11 @@ class AppEndpointDeletionPostgresTest {
         endpointDelete(true);
     }
 
-    @Test void jdkAppDeleteCascadesConfigAndPreservesSharedDataAcrossReopen() throws Exception {
+    @Test void jdkAppDeleteRequiresEmptyAppAndPreservesSharedDataAcrossReopen() throws Exception {
         appDelete(false);
     }
 
-    @Test void bootAppDeleteCascadesConfigAndPreservesSharedDataAcrossReopen() throws Exception {
+    @Test void bootAppDeleteRequiresEmptyAppAndPreservesSharedDataAcrossReopen() throws Exception {
         appDelete(true);
     }
 
@@ -93,6 +93,14 @@ class AppEndpointDeletionPostgresTest {
             try (f) {
                 f.assertWrongTargetsCannotDelete();
                 f.assertAssetReferencesPresent();
+                // An application with configured interfaces must be emptied first.
+                JsonNode blocked = JSON.readTree(f.response("DELETE", "/api/apps/" + f.app, 409).body());
+                JsonNode blockedDetails = blocked.has("endpointCount") ? blocked : blocked.path("details");
+                assertEquals(2, blockedDetails.path("endpointCount").asInt(), blocked.toString());
+                assertEquals(2, f.platform.listEndpoints(f.app).size());
+                assertTrue(f.platform.hasPublishedRoute("POST", "/api/open/delete_me/query"));
+                f.noContent(f.endpointPath(f.app, f.endpoint));
+                f.noContent(f.endpointPath(f.app, f.sibling));
                 f.noContent("/api/apps/" + f.app);
                 f.response("DELETE", "/api/apps/" + f.app, 404);
                 f.response("GET", "/api/apps/" + f.app, 404);

@@ -40,6 +40,8 @@ const mockApp2: App = {
   updatedAt: '2026-10-15T00:00:00Z',
 }
 
+const emptyMockApp1: App = { ...mockApp1, endpointCount: 0 }
+
 const mockEndpointsApp1: EndpointSummary[] = [
   {
     id: 'ep-1',
@@ -199,6 +201,8 @@ describe('AppApisView 应用与接口删除功能', () => {
     const { html } = await renderAppApisViewHtml()
     expect(html).toContain('btn-del-app')
     expect(html).toContain('删除应用')
+    expect(html).toMatch(/<button[^>]*class="[^\"]*btn-del-app[^\"]*"[^>]*disabled/)
+    expect(html).toContain('请先删除该应用下的所有接口')
     expect(html).toContain('row-enter-btn')
     expect(html).toContain('row-del-btn')
     expect(html).toContain('编辑')
@@ -396,30 +400,47 @@ describe('AppApisView 应用与接口删除功能', () => {
     expect(state.rows).toHaveLength(1)
   })
 
-  it('应用删除确认框展示不可撤销、SQL资产与修订级联删除范围，成功返回应用列表首页', async () => {
+  it('应用删除确认框仅允许无接口应用，展示不可撤销、SQL资产与修订删除范围并成功返回应用列表首页', async () => {
     const { state } = await mountView()
+    state.app = emptyMockApp1
     state.promptDeleteApp()
 
     expect(state.appToDelete?.id).toBe('app-1')
+    expect(state.appToDelete?.endpointCount).toBe(0)
     expect(state.appDeletePromptText).toContain('不可撤销')
+    expect(state.appDeletePromptText).toContain('没有接口')
     expect(state.appDeletePromptText).toContain('SQL 资产与历史版本修订')
-    expect(state.appDeletePromptText).toContain('所属已发布接口将停止新请求调用')
     expect(state.appDeletePromptText).toContain('业务数据库数据、共享数据源与历史调用日志将保留')
 
     // 渲染应用删除确认弹窗真实 HTML
     const { html } = await renderAppApisViewHtml({
-      initialAppToDelete: mockApp1,
+      initialAppToDelete: emptyMockApp1,
     })
     expect(html).toContain('role="dialog"')
     expect(html).toContain('aria-label="确认删除应用"')
     expect(html).toContain('订单中心')
     expect(html).toContain('SQL 资产与历史版本修订')
-    expect(html).toContain('2</strong> 个已配置的接口')
+    expect(html).not.toContain('已配置的接口')
 
     // 确认删除应用
     await state.confirmDeleteApp()
     expect(api.deleteApp).toHaveBeenCalledWith('app-1')
     expect(pushMock).toHaveBeenCalledWith('/')
+  })
+
+  it('有接口的应用不能打开或提交删除，并在详情页明确提示先删除所有接口', async () => {
+    const { state } = await mountView()
+    state.promptDeleteApp()
+
+    expect(state.appToDelete).toBeNull()
+    expect(api.deleteApp).not.toHaveBeenCalled()
+
+    const { html } = await renderAppApisViewHtml({
+      initialAppToDelete: mockApp1,
+    })
+    expect(html).toContain('请先删除该应用下的所有接口')
+    expect(html).toMatch(/<button[^>]*class="[^\"]*btn-del-app[^\"]*"[^>]*disabled/)
+    expect(html).toMatch(/<button[^>]*class="[^\"]*danger[^\"]*"[^>]*disabled/)
   })
 
   it('真实路由竞态与代次保护：慢请求 delayedApp1 迟到完成不覆盖已切换的新应用页面（A → B → A 代次）', async () => {
@@ -504,6 +525,7 @@ describe('AppApisView 应用与接口删除功能', () => {
 
     // 测试卸载保护：app-1 应用删除 pending 时 unmount
     currentRoute.params.appId = 'app-1'
+    state.app = emptyMockApp1
     state.promptDeleteApp()
     const deleteAppDeferred = createDeferred<void>()
     vi.mocked(api.deleteApp).mockImplementationOnce(() => deleteAppDeferred.promise)
@@ -558,6 +580,7 @@ describe('AppApisView 应用与接口删除功能', () => {
   it('pending删除应用时切换响应式route app-2，modal马上消失，旧resolve/reject不改变新页', async () => {
     const { state } = await mountView()
     expect(state.app?.id).toBe('app-1')
+    state.app = emptyMockApp1
     state.promptDeleteApp()
     expect(state.appToDelete?.id).toBe('app-1')
 

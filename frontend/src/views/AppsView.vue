@@ -82,6 +82,7 @@ async function create() {
 
 function promptDelete(app: App) {
   if (deleting.value) return
+  if ((app.endpointCount || 0) > 0) return
   deleteError.value = ''
   appToDelete.value = app
 }
@@ -95,6 +96,10 @@ function cancelDelete() {
 async function confirmDelete() {
   const target = appToDelete.value
   if (!target || deleting.value) return
+  if ((target.endpointCount || 0) > 0) {
+    deleteError.value = '请先删除该应用下的所有接口后再删除应用'
+    return
+  }
   deleting.value = true
   deleteError.value = ''
   try {
@@ -131,7 +136,7 @@ async function retryRefresh() {
 
 const appDeletePromptText = computed(() => {
   if (!appToDelete.value) return ''
-  return `确定删除应用「${appToDelete.value.name}」（${appToDelete.value.code}）？此操作不可撤销。删除后将一并移除该应用及其包含的所有接口配置、SQL 资产与历史版本修订；所属已发布接口将停止新请求调用，在途请求可执行完成；业务数据库数据、共享数据源与历史调用日志将保留。`
+  return `确定删除应用「${appToDelete.value.name}」（${appToDelete.value.code}）？此操作不可撤销。仅允许删除当前没有接口的应用；删除后将移除该应用的 SQL 资产与历史版本修订；业务数据库数据、共享数据源与历史调用日志将保留。`
 })
 
 defineExpose({
@@ -236,8 +241,11 @@ defineExpose({
           </div>
           <button
             class="app-card-del-btn"
-            title="删除应用"
+            :class="{ 'is-disabled': app.endpointCount > 0 }"
+            :title="app.endpointCount > 0 ? '请先删除该应用下的所有接口' : '删除应用'"
             aria-label="删除应用"
+            :aria-disabled="app.endpointCount > 0 ? 'true' : undefined"
+            :disabled="app.endpointCount > 0"
             @click.stop="promptDelete(app)"
           >
             <Trash2 :size="13" />
@@ -347,10 +355,10 @@ defineExpose({
             确定删除应用 <strong>「{{ appToDelete.name }}」</strong>（<code>{{ appToDelete.code }}</code>）？
           </p>
           <p class="del-scope-note">
-            此操作不可撤销。删除后将一并移除该应用及其包含的所有接口配置、SQL 资产与历史版本修订；所属已发布接口将停止新请求调用，在途请求可执行完成；业务数据库数据、共享数据源与历史调用日志将保留。
+            此操作不可撤销。仅允许删除当前没有接口的应用；删除后将移除该应用的 SQL 资产与历史版本修订；业务数据库数据、共享数据源与历史调用日志将保留。
           </p>
           <p v-if="appToDelete.endpointCount" class="del-warn-note">
-            ⚠️ 注意：该应用当前挂载有 <strong>{{ appToDelete.endpointCount }}</strong> 个已配置的接口，删除应用将一并彻底移除它们！
+            ⚠️ 注意：该应用当前仍有 <strong>{{ appToDelete.endpointCount }}</strong> 个接口，请先删除所有接口后再删除应用。
           </p>
           <p v-if="deleteError" class="badbox del-error" role="alert">{{ deleteError }}</p>
         </div>
@@ -362,7 +370,7 @@ defineExpose({
           <button
             type="button"
             class="btn btn-sm danger"
-            :disabled="deleting"
+            :disabled="deleting || appToDelete.endpointCount > 0"
             @click="confirmDelete"
           >
             {{ deleting ? '删除中…' : '确认删除' }}
@@ -626,6 +634,16 @@ defineExpose({
 .app-card-del-btn:hover {
   background: #fee2e2;
   color: #b91c1c;
+}
+
+.app-card-del-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.app-card-del-btn:disabled:hover {
+  background: #fff5f5;
+  color: #dc2626;
 }
 
 .app-card-middle {
