@@ -755,11 +755,21 @@ public final class Platform implements AutoCloseable {
 
     private synchronized void deleteAppLocal(String id) {
         App app = requireApp(id);
+        int appIndex = apps.indexOf(app);
+        List<Endpoint> previousEndpoints = new ArrayList<>(endpoints);
+        ObjectNode previousExtras = catalogExtras == null ? null : catalogExtras.deepCopy();
         endpoints.removeIf(endpoint -> endpoint.appId.equals(id));
         ArrayNode assets=sqlAssets(); for(int i=assets.size()-1;i>=0;i--)if(assets.get(i).path("appId").asString().equals(id))assets.remove(i);
         apps.remove(app);
+        try { save(); }
+        catch (RuntimeException error) {
+            apps.add(appIndex, app);
+            endpoints.clear();
+            endpoints.addAll(previousEndpoints);
+            catalogExtras = previousExtras;
+            throw error;
+        }
         note("app.delete", app.name, "deleted");
-        save();
     }
 
     private List<Map<String, Object>> listSourcesLocal() { return sources.stream().map(this::sourceView).toList(); }
@@ -1024,9 +1034,11 @@ public final class Platform implements AutoCloseable {
 
     private synchronized void deleteEndpointLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
+        int index = endpoints.indexOf(endpoint);
         endpoints.remove(endpoint);
+        try { save(); }
+        catch (RuntimeException error) { endpoints.add(index, endpoint); throw error; }
         note("endpoint.delete", endpoint.name, "deleted");
-        save();
     }
 
     public SqlAnalysis.Analysis analyzeSql(JsonNode body) {
