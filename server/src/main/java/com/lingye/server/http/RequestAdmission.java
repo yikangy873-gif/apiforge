@@ -103,6 +103,7 @@ public final class RequestAdmission {
         return "/api/sql/agent/status".equals(path) || "/api/sql/analyze".equals(path) || "/api/sql/tables".equals(path)
                 || "/api/apps".equals(path) || path.startsWith("/api/apps/")
                 || "/api/datasources".equals(path) || path.startsWith("/api/datasources/")
+                || "/api/cache/published/status".equals(path) || "/api/cache/published/refresh-all".equals(path)
                 || "/api/admin/call-logs".equals(path) || path.startsWith("/api/admin/infra/")
                 || "/actuator".equals(path) || path.startsWith("/actuator/");
     }
