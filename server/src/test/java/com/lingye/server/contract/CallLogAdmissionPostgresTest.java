@@ -4,10 +4,15 @@ import com.lingye.server.datasource.PgConnectionTester;
 import com.lingye.server.datasource.SourceAdmission;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.support.IsolatedPostgres;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,6 +47,88 @@ class CallLogAdmissionPostgresTest {
     }
 
     @AfterAll static void stop() throws Exception { if (pg != null) pg.close(); }
+
+    @Test void actualHttpReleasesItsOnlyPublishedSlotWhileTheJournalIsStillPending() throws Exception {
+        Path catalog = directory.resolve("http-catalog");
+        String markerPrefix = "http-" + UUID.randomUUID() + "-";
+        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).version(HttpClient.Version.HTTP_1_1).build();
+        try (var settings = settings().set("lingye.http.publishedLimit", 1).set("lingye.callLog.appendWaitMs", 50);
+             var fixture = new Fixture(catalog, false); var server = new ContractServer(fixture.platform)) {
+            int port = server.start(0);
+            try (var channel = FileChannel.open(catalog.resolve("open-calls.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 var journalLock = channel.lock()) {
+                long started = System.nanoTime();
+                var first = httpInvoke(http, port, markerPrefix + "first", "tcp-pending-first");
+                long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                assertEquals(200, first.statusCode(), first.body());
+                assertTrue(elapsedMs < 1050, "actual HTTP must return within appendWait plus scheduling/pool allowance: " + elapsedMs);
+                assertEquals(markerPrefix + "first", JSON.readTree(first.body()).path("rows").get(0).path("marker").asString());
+                JsonNode firstPending = httpLogs(http, port);
+                assertEquals(1, firstPending.path("persistence").path("pendingCount").asInt(), firstPending.toString());
+                assertFalse(firstPending.path("items").get(0).path("durable").asBoolean(true));
+                assertEquals(1, markerCount(markerPrefix));
+                assertNoIdleTransaction();
+
+                var second = httpInvoke(http, port, markerPrefix + "second", "tcp-pending-second");
+                assertEquals(200, second.statusCode(), "the only published HTTP slot must be reusable while journal force waits: " + second.body());
+                assertEquals(markerPrefix + "second", JSON.readTree(second.body()).path("rows").get(0).path("marker").asString());
+                var management = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/apps"))
+                        .timeout(Duration.ofSeconds(2)).GET().build(), HttpResponse.BodyHandlers.ofString());
+                assertEquals(200, management.statusCode(), management.body());
+                assertEquals(1, JSON.readTree(management.body()).size());
+                JsonNode pending = httpLogs(http, port);
+                assertEquals(2, pending.path("total").asInt(), pending.toString());
+                assertEquals(2, pending.path("persistence").path("pendingCount").asInt(), pending.toString());
+                assertFalse(pending.path("persistence").path("durable").asBoolean(true));
+                assertEquals(0, pending.path("persistence").path("droppedCount").asLong());
+                assertEquals(2, markerCount(markerPrefix), "both HTTP requests commit exactly one INSERT");
+                assertNoIdleTransaction();
+            }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            JsonNode durable;
+            do {
+                durable = httpLogs(http, port);
+                if (durable.path("persistence").path("durable").asBoolean()
+                        && durable.path("persistence").path("pendingCount").asInt(-1) == 0) break;
+                Thread.sleep(10);
+            } while (System.nanoTime() < deadline);
+            assertEquals(2, durable.path("total").asInt(), durable.toString());
+            assertEquals(0, durable.path("persistence").path("pendingCount").asInt(-1), durable.toString());
+            assertTrue(durable.path("persistence").path("durable").asBoolean(), durable.toString());
+            var requestIds = new HashSet<String>();
+            for (JsonNode row : durable.path("items")) {
+                assertTrue(row.path("durable").asBoolean(), row.toString());
+                assertTrue(requestIds.add(row.path("requestId").asString()), "persistence retries must not duplicate HTTP calls");
+            }
+            assertEquals(java.util.Set.of("tcp-pending-first", "tcp-pending-second"), requestIds);
+            assertEquals(2, markerCount(markerPrefix));
+        } finally {
+            http.shutdown();
+            if (!http.awaitTermination(Duration.ofSeconds(2))) {
+                http.shutdownNow();
+                assertTrue(http.awaitTermination(Duration.ofSeconds(2)), "the owned HTTP client must terminate");
+            }
+        }
+        try (var settings = settings(); var restarted = Platform.open(catalog)) {
+            JsonNode restored = awaitDurable(restarted, 2);
+            assertEquals(2, restored.path("items").size());
+            assertEquals(2, markerCount(markerPrefix), "journal recovery must not replay either HTTP request's SQL");
+            assertNoIdleTransaction();
+        }
+    }
+
+    private static HttpResponse<String> httpInvoke(HttpClient http, int port, String marker, String requestId) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/open/admission/write"))
+                .timeout(Duration.ofSeconds(2)).header("Content-Type", "application/json").header("X-Request-Id", requestId)
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("marker", marker)))).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static JsonNode httpLogs(HttpClient http, int port) throws Exception {
+        var response = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/admin/call-logs?limit=200&offset=0"))
+                .timeout(Duration.ofSeconds(2)).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return JSON.readTree(response.body());
+    }
 
     @Test void fullPendingQueueRejectsBeforeTheNextInsertAndPreservesEveryAcceptedCall() throws Exception {
         Path catalog = directory.resolve("count-catalog");
