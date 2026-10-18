@@ -4,6 +4,7 @@ import com.lingye.server.RuleException;
 import com.lingye.server.support.RequestIds;
 import com.lingye.server.http.RequestAdmission;
 import com.lingye.server.http.HttpTransport;
+import com.lingye.server.http.ResponseIoGuard;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -26,6 +27,7 @@ public final class ContractServer implements AutoCloseable {
     private final com.lingye.server.sqlagent.SqlAgentHttp sqlAgentHttp;
     private final RequestAdmission admission;
     private final java.util.concurrent.ExecutorService requests;
+    private final ResponseIoGuard responseIo;
     private final java.util.concurrent.atomic.AtomicBoolean stopped = new java.util.concurrent.atomic.AtomicBoolean();
 
     public ContractServer(Platform platform) { this(platform, RequestAdmission.Limits.configured()); }
@@ -35,6 +37,7 @@ public final class ContractServer implements AutoCloseable {
     }
 
     public ContractServer(Platform platform, RequestAdmission.Limits limits, com.lingye.server.sqlagent.SqlAgentSettings settings) {
+        this.responseIo = new ResponseIoGuard(ResponseIoGuard.Settings.configured());
         this.platform = platform;
         this.metadata = new com.lingye.server.metadata.MetadataService(platform);
         this.sqlAgent = new com.lingye.server.sqlagent.SqlAgentService(settings,
@@ -61,6 +64,7 @@ public final class ContractServer implements AutoCloseable {
         if (!stopped.compareAndSet(false, true)) return;
         admission.stopAccepting();
         admission.awaitDrained(admission.limits().drainTimeout());
+        responseIo.close();
         if (server != null) server.stop(0);
         requests.shutdownNow();
         try { requests.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS); }
@@ -75,7 +79,7 @@ public final class ContractServer implements AutoCloseable {
         try (RequestAdmission.Permit permit = admission.tryAcquire(lane)) {
             if (permit == null) {
                 exchange.getResponseHeaders().set("Connection", "close");
-                write(exchange, 429, lane.busyBody(), resolveRequestId(exchange), true);
+                write(exchange, 429, lane.busyBody(), resolveRequestId(exchange), true, true);
                 return;
             }
             handleRequest(exchange);
@@ -276,18 +280,38 @@ public final class ContractServer implements AutoCloseable {
     }
 
     private void write(HttpExchange exchange, int status, Object body, String requestId, boolean attachBody) throws IOException {
-        Object out = attachBody ? RequestIds.attach(body, requestId) : body;
-        byte[] bytes = mapper.writeValueAsBytes(out);
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        exchange.getResponseHeaders().set(RequestIds.HEADER, requestId);
-        exchange.sendResponseHeaders(status, bytes.length);
-        exchange.getResponseBody().write(bytes);
-        exchange.close();
+        write(exchange, status, body, requestId, attachBody, false);
     }
 
-    private static void writeEmpty(HttpExchange exchange, String requestId) throws IOException {
-        exchange.getResponseHeaders().set(RequestIds.HEADER, requestId);
-        exchange.sendResponseHeaders(204, -1);
-        exchange.close();
+    private void write(HttpExchange exchange, int status, Object body, String requestId, boolean attachBody, boolean rejected) throws IOException {
+        try (var scope = responseIo.scope(exchange::close)) {
+            scope.armWrite();
+            try {
+                Object out = attachBody ? RequestIds.attach(body, requestId) : body;
+                var bytes = new java.io.ByteArrayOutputStream();
+                mapper.writeValue(scope.output(bytes), out);
+                scope.check();
+                exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+                exchange.getResponseHeaders().set(RequestIds.HEADER, requestId);
+                exchange.sendResponseHeaders(status, bytes.size());
+                bytes.writeTo(scope.output(exchange.getResponseBody()));
+                exchange.getResponseBody().flush();
+                if (rejected) responseIo.discardRejectedBody(exchange.getRequestBody(), scope);
+                exchange.close();
+                scope.check();
+            } catch (RuntimeException error) {
+                if (scope.expired()) throw new IOException("HTTP response I/O deadline exceeded", error);
+                throw error;
+            }
+        }
+    }
+
+    private void writeEmpty(HttpExchange exchange, String requestId) throws IOException {
+        try (var scope = responseIo.scope(exchange::close)) {
+            scope.armWrite();
+            exchange.getResponseHeaders().set(RequestIds.HEADER, requestId);
+            exchange.sendResponseHeaders(204, -1);
+            scope.check();
+        }
     }
 }

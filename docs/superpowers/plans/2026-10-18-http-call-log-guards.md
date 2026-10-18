@@ -36,14 +36,14 @@ LANG=C LC_ALL=C JAVA_HOME=/Users/yangyikang/Library/Java/JavaVirtualMachines/jdk
 
 **Files:** `http/HttpTransport.java`、新增`http/ResponseWriteDeadline.java`等小型工具、`contract/ContractServer.java`、`bootstrap/web/RequestAdmissionFilter.java`、新增Boot响应序列化/网络关闭适配；测试位于`http/`和`contract/`。
 
-- [ ] 先补原生Socket RED：小接收窗口不读合法大响应，证明实际占住HTTP槽；短写期限过后同lane快速请求恢复。JDK、Boot两个入口均验证。
-- [ ] 补真实PG长SQL：持锁时间超过写期限数倍，解除锁后正常返回，证明写期限不包含SQL。观察连接/事务归还，无SQL重放。
-- [ ] 补过载RED：先占满lane，第二个POST先发完整headers，稍后才发预算内普通body，要求完整429、原有code/requestId及正常EOF；原实现提前关闭应复现reset/不完整响应。
-- [ ] 补partial/超大/持续发送请求的有界清理；这些超预算连接允许EOF/reset，但不得进入SQL或无限drain。
-- [ ] 为每次真正响应写出登记独立正数期限，覆盖JSON序列化、headers、body和flush。完成立即取消；取消和超时动作串行，不能迟到中断后续请求。
-- [ ] JDK保留覆盖3600秒SQL的maxRspTime；超时仅打断当前写出。Boot薄适配捕获不可池化的原生SocketChannel，关闭channel后由正常容器栈回收，禁止提前回收在用processor。
-- [ ] 429写完正文后按独立字节/时间预算丢弃请求体，再关闭；保持隐藏drain关闭，避免慢上传无限等待。
-- [ ] 复验keepalive、正常完成/超时竞态、关闭服务时慢写，确认定时器、清理任务和HTTP槽无泄漏；规格审查后做质量审查，根代理独立复跑再提交。
+- [x] 先补原生Socket RED：小接收窗口不读合法大响应，证明实际占住HTTP槽；短写期限过后同lane快速请求恢复。JDK、Boot两个入口均验证。
+- [x] 补真实PG长SQL：持锁时间超过写期限数倍，解除锁后正常返回，证明写期限不包含SQL。观察连接/事务归还，无SQL重放。
+- [x] 补过载RED：先占满lane，第二个POST先发完整headers，稍后才发预算内普通body，要求完整429、原有code/requestId及正常EOF；原实现提前关闭已复现reset/不完整响应。
+- [x] 补partial/超大/持续发送请求的有界清理；这些超预算连接允许EOF/reset，但不得进入SQL或无限drain。
+- [x] 为每次真正响应写出登记独立正数期限，覆盖JSON序列化、headers、body和flush。完成立即取消；取消和超时动作串行，不能迟到中断后续请求。
+- [x] JDK保留覆盖3600秒SQL的maxRspTime；超时仅打断当前写出。Boot薄适配捕获不可池化的原生SocketChannel，关闭channel后由正常容器栈回收。
+- [x] 429写完正文后按字节/时间预算丢弃请求体，再关闭；drain进一步收紧原写截止时间，保持隐藏drain关闭，避免慢上传无限等待。
+- [x] 复验keepalive、正常完成/超时竞态、关闭服务时慢写，确认定时器、清理任务和HTTP槽无泄漏；规格/质量审查无阻断，根代理独立49项通过后提交本批。
 
 ## 第二批A：日志累计内存与原日志保护
 

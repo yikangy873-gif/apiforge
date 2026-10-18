@@ -14,8 +14,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class HttpTransportTest {
     @TempDir Path dir;
 
-    @Test void rejectedIncompleteBodiesReceiveComplete429AndCloseWithoutDraining() throws Exception {
-        try (var server = start(64, 16, 10); var first = request(server.port, body())) {
+    @Test void rejectedIncompleteBodiesReceiveComplete429AndCloseAfterBoundedDiscard() throws Exception {
+        // Forty bounded 250ms discards must not first expire the separate request holding the lane.
+        try (var server = start(64, 16, 30); var first = request(server.port, body())) {
             Thread.sleep(100);
             for (int i = 0; i < 40; i++) {
                 try (var rejected = request(server.port, body())) {

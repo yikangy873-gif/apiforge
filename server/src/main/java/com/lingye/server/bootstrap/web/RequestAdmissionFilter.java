@@ -1,6 +1,7 @@
 package com.lingye.server.bootstrap.web;
 
 import com.lingye.server.http.RequestAdmission;
+import com.lingye.server.http.ResponseIoGuard;
 import com.lingye.server.support.RequestIds;
 import jakarta.annotation.PreDestroy;
 import jakarta.servlet.FilterChain;
@@ -24,8 +25,10 @@ import tools.jackson.databind.ObjectMapper;
 public final class RequestAdmissionFilter extends OncePerRequestFilter {
     private final RequestAdmission admission;
     private final ObjectMapper json = new ObjectMapper();
+    private final ResponseIoGuard responseIo;
 
-    public RequestAdmissionFilter(Environment environment, com.lingye.server.contract.Platform platform) {
+    public RequestAdmissionFilter(Environment environment, com.lingye.server.contract.Platform platform, ResponseIoGuard responseIo) {
+        this.responseIo = responseIo;
         RequestAdmission.Limits defaults = RequestAdmission.Limits.configured();
         admission = new RequestAdmission(new RequestAdmission.Limits(
                 environment.getProperty("lingye.http.management-limit", Integer.class, defaults.management()),
@@ -43,25 +46,57 @@ public final class RequestAdmissionFilter extends OncePerRequestFilter {
         String path = request.getServletPath();
         if (path == null || path.isBlank()) path = request.getRequestURI();
         RequestAdmission.Lane lane = RequestAdmission.lane(request.getMethod(), path);
+        java.nio.channels.SocketChannel channel = DeadlineHttp11NioProtocol.currentChannel();
+        if (channel == null) throw new IllegalStateException("The bounded HTTP response transport is unavailable");
+        Runnable abort = () -> {
+            try { channel.close(); }
+            catch (IOException ignored) { /* The scope also wakes a blocked container thread. */ }
+        };
         try (RequestAdmission.Permit permit = admission.tryAcquire(lane)) {
             if (permit == null) {
                 String requestId = RequestIdFilter.current(request);
                 if (requestId == null) requestId = RequestIds.resolve(request.getHeader(RequestIds.HEADER));
-                response.setStatus(429);
-                response.setHeader("Connection", "close");
-                response.setContentType("application/json; charset=utf-8");
-                response.setHeader(RequestIds.HEADER, requestId);
-                response.getOutputStream().write(json.writeValueAsBytes(RequestIds.attach(lane.busyBody(), requestId)));
+                try (var scope = responseIo.scope(abort)) {
+                    scope.armWrite();
+                    byte[] bytes = json.writeValueAsBytes(RequestIds.attach(lane.busyBody(), requestId));
+                    response.setStatus(429);
+                    response.setHeader("Connection", "close");
+                    response.setContentType("application/json; charset=utf-8");
+                    response.setHeader(RequestIds.HEADER, requestId);
+                    // Tomcat closes the servlet input as soon as Content-Length bytes are written.
+                    // Keep its existing chunked framing until the bounded input discard finishes.
+                    response.getOutputStream().write(bytes);
+                    response.flushBuffer();
+                    scope.check();
+                    responseIo.discardRejectedBody(request.getInputStream(), scope);
+                    if (!scope.expired()) {
+                        response.getOutputStream().close();
+                        scope.check();
+                    }
+                }
                 return;
             }
-            chain.doFilter(request, response);
+            try (var scope = responseIo.scope(abort)) {
+                request.setAttribute(ResponseDeadlineAdvice.SCOPE, scope);
+                var bounded = new DeadlineServletResponse(response, scope);
+                try {
+                    chain.doFilter(request, bounded);
+                    if (!scope.expired()) bounded.finish();
+                } finally { request.removeAttribute(ResponseDeadlineAdvice.SCOPE); }
+            }
         }
     }
 
-    @EventListener public void stopAccepting(ContextClosedEvent event) { admission.stopAccepting(); }
+    @EventListener public void stopAccepting(ContextClosedEvent event) {
+        admission.stopAccepting();
+        // This event precedes Tomcat's graceful-stop lifecycle. Abort slow writers after our drain budget.
+        admission.awaitDrained(admission.limits().drainTimeout());
+        responseIo.close();
+    }
 
     @PreDestroy public void drain() {
         admission.stopAccepting();
         admission.awaitDrained(admission.limits().drainTimeout());
+        responseIo.close();
     }
 }

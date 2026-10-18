@@ -23,7 +23,7 @@ public final class HttpTransport {
     /**
      * The JDK captures these process-wide settings when its first HttpServer is constructed.
      * Call before that point (including embedded deployments); configure JVM properties at startup.
-     * No drain is safe: incomplete requests close their connection instead of reading peer bytes.
+     * Disable implicit close-time drain; overload uses its own byte/time-bounded input discard.
      */
     public static void configureJdk() {
         boundedJdkProperty("jdk.httpserver.maxConnections", setting("maxConnections", "MAX_CONNECTIONS", 256));
