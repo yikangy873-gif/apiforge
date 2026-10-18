@@ -48,12 +48,11 @@ import tools.jackson.databind.json.JsonMapper;
  * file, including during atomic replacement; no journal channel remains open between operations.
  * An incomplete final line is recoverable. Complete malformed lines are never discarded.
  *
- * <p>Failures never escape into the business response. Pending records remain in this process
- * and are retried by append, snapshot and close; status exposes the loss of durability. The retry
- * queue retains at most min(maxCount, 100) records; evictions are counted and that loss marker is
- * forced on recovery. Pending records cannot survive a crash while storage is unavailable. Disk
- * operations never hold the state monitor; a blocked force cannot stall later callers beyond their
- * lock budget, although the caller already inside the operating-system force must wait for it.</p>
+ * <p>One daemon worker owns filesystem mutations. Callers only wait a finite append budget;
+ * an incomplete force remains visible as pending and can be lost on process crash. Pending
+ * records and executing business reservations share count and encoded-byte budgets. Accepted
+ * pending records are never evicted. A close timeout reports the worker honestly and does not
+ * interrupt an operating-system force or pretend that it completed.</p>
  */
 public final class DurableCallLogStore implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(DurableCallLogStore.class);
@@ -71,6 +70,23 @@ public final class DurableCallLogStore implements AutoCloseable {
     private final int maxCount;
     private final int pendingLimit;
     private final long cacheByteLimit;
+    private final long pendingByteLimit;
+    private final long appendWaitNanos;
+    private final long closeWaitNanos;
+    private long pendingBytes;
+    private long reservedBytes;
+    private int reservedCount;
+    private long rejectedCount;
+    private long reservationRejectedCount;
+    private final Thread worker;
+    private boolean workerRunning = true;
+    private boolean closeRequested;
+    private long requestedSequence;
+    private long completedSequence;
+    private long activeFileBytes;
+    private long archiveFileBytes;
+    private long usableSpaceBytes;
+    private Instant storageSampledAt;
     private final LinkedHashMap<Locator, byte[]> payloadCache = new LinkedHashMap<>(16, 0.75f, true);
     private long cacheBytes;
     private final Duration maxAge;
@@ -117,39 +133,115 @@ public final class DurableCallLogStore implements AutoCloseable {
         this.maxCount = maxCount;
         this.pendingLimit = Math.min(maxCount, 100);
         this.cacheByteLimit = cacheByteLimit();
+        this.pendingByteLimit = setting("pendingBytes", "LINGYE_CALL_LOG_PENDING_BYTES", 224L * 1024 * 1024, false);
+        this.appendWaitNanos = TimeUnit.MILLISECONDS.toNanos(setting("appendWaitMs", "LINGYE_CALL_LOG_APPEND_WAIT_MS", 250, false));
+        this.closeWaitNanos = TimeUnit.MILLISECONDS.toNanos(setting("closeWaitMs", "LINGYE_CALL_LOG_CLOSE_WAIT_MS", 1000, false));
         this.maxAge = maxAge;
         this.clock = Objects.requireNonNull(clock);
         this.force = Objects.requireNonNull(force);
         this.compactedAt = clock.instant();
-        synchronizeJournal();
+        this.worker = new Thread(this::drain, "lingye-call-log-" + UUID.randomUUID());
+        this.worker.setDaemon(true);
+        this.worker.start();
+        // Complete the initial retained view before this store can serve queries. Startup is
+        // outside HTTP admission; a large cold journal must not look like an empty history.
+        synchronized (state) {
+            long ticket = ++requestedSequence;
+            state.notifyAll();
+            while (completedSequence < ticket && workerRunning) {
+                try { state.wait(); }
+                catch (InterruptedException interrupted) {
+                    closeRequested = true; state.notifyAll();
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Call-log initialization interrupted", interrupted);
+                }
+            }
+        }
+    }
+
+    /** A capacity handle held across SQL execution; close and consumption are idempotent. */
+    public final class Reservation implements AutoCloseable {
+        private final DurableCallLogStore owner = DurableCallLogStore.this;
+        private final long bytes;
+        private boolean active = true;
+        private Reservation(long bytes) { this.bytes = bytes; }
+        @Override public void close() {
+            synchronized (state) { releaseReservation(this); state.notifyAll(); }
+        }
+    }
+
+    /** Returns null before business work when pending plus executing work would exceed capacity. */
+    public Reservation reserve(long encodedBytes) {
+        if (encodedBytes < 1) throw new IllegalArgumentException("Invalid call-log reservation");
+        synchronized (state) {
+            if (closeRequested || pending.size() + reservedCount >= pendingLimit
+                    || encodedBytes > pendingByteLimit - pendingBytes - reservedBytes) {
+                reservationRejectedCount++;
+                return null;
+            }
+            reservedCount++;
+            reservedBytes += encodedBytes;
+            return new Reservation(encodedBytes);
+        }
+    }
+
+    /** Measures the exact masked request/envelope and adds conservative response capacity. */
+    public Reservation reserve(Map<String, Object> skeleton, long additionalBytes) {
+        if (additionalBytes < 0) throw new IllegalArgumentException("Invalid call-log reservation");
+        long envelope = newEntry(skeleton).bytes.length;
+        long bytes;
+        try { bytes = Math.addExact(envelope, additionalBytes); }
+        catch (ArithmeticException tooLarge) { bytes = Long.MAX_VALUE; }
+        return reserve(bytes);
+    }
+
+    private void releaseReservation(Reservation reservation) {
+        if (reservation != null && reservation.owner == this && reservation.active) {
+            reservation.active = false;
+            reservedCount--;
+            reservedBytes -= reservation.bytes;
+        }
+    }
+
+    private Entry newEntry(Map<String, Object> record) {
+        Map<String, Object> copy = json.convertValue(record, OBJECT_MAP);
+        copy.remove("durable");
+        String token = UUID.randomUUID().toString();
+        Instant storedAt = recordTime(copy);
+        return new Entry(token, storedAt, jsonLine(Map.of("token", token, "storedAt", storedAt.toString(), "record", copy)));
     }
 
     /** Returns true only after the complete record has been forced to storage. */
-    public boolean append(Map<String, Object> record) {
+    public boolean append(Map<String, Object> record) { return append(record, null); }
+
+    public boolean append(Map<String, Object> record, Reservation reservation) {
         Entry entry;
         boolean warnDropped = false;
         try {
-            Map<String, Object> copy = json.convertValue(record, OBJECT_MAP);
-            copy.remove("durable");
-            String token = UUID.randomUUID().toString();
-            Instant storedAt = recordTime(copy);
-            entry = new Entry(token, storedAt, jsonLine(Map.of("token", token, "storedAt", storedAt.toString(), "record", copy)));
+            entry = newEntry(record);
             synchronized (state) {
-                pending.put(entry.token, entry);
-                if (pending.size() > pendingLimit) {
-                    pending.remove(pending.keySet().iterator().next());
+                boolean owned = reservation != null && reservation.owner == this && reservation.active;
+                if (reservation != null && !owned) return false;
+                releaseReservation(reservation);
+                if ((!owned && closeRequested) || pending.size() + reservedCount >= pendingLimit
+                        || entry.bytes.length > pendingByteLimit - pendingBytes - reservedBytes) {
+                    rejectedCount++;
                     warnDropped = dropped();
+                    entry = null;
+                } else {
+                    pending.put(entry.token, entry);
+                    pendingBytes += entry.bytes.length;
                 }
             }
         } catch (RuntimeException failure) {
-            synchronized (state) { warnDropped = dropped(); }
+            synchronized (state) { releaseReservation(reservation); warnDropped = dropped(); state.notifyAll(); }
             warnDropped(warnDropped);
             failed();
             return false;
         }
         warnDropped(warnDropped);
         synchronizeJournal();
-        return entry.forced.get();
+        return entry != null && entry.forced.get();
     }
 
     /** Compatibility API: returns detached eager maps. Platform pagination uses query instead. */
@@ -210,7 +302,8 @@ public final class DurableCallLogStore implements AutoCloseable {
     }
 
     private byte[] encoded(Entry entry) throws IOException {
-        if (entry.bytes != null) return entry.bytes;
+        byte[] pendingPayload = entry.bytes;
+        if (pendingPayload != null) return pendingPayload;
         synchronized (state) {
             byte[] cached = payloadCache.get(entry.locator);
             if (cached != null) return cached;
@@ -273,6 +366,20 @@ public final class DurableCallLogStore implements AutoCloseable {
             status.put("failureCount", failureCount);
             status.put("pendingCount", pending.size());
             status.put("pendingLimit", pendingLimit);
+            status.put("pendingBytes", pendingBytes);
+            status.put("pendingByteLimit", pendingByteLimit);
+            status.put("reservedCount", reservedCount);
+            status.put("reservedBytes", reservedBytes);
+            status.put("rejectedCount", rejectedCount);
+            status.put("reservationRejectedCount", reservationRejectedCount);
+            status.put("appendWaitMs", TimeUnit.NANOSECONDS.toMillis(appendWaitNanos));
+            status.put("closeWaitMs", TimeUnit.NANOSECONDS.toMillis(closeWaitNanos));
+            status.put("workerRunning", workerRunning);
+            status.put("closed", closeRequested);
+            status.put("activeFileBytes", activeFileBytes);
+            status.put("archiveFileBytes", archiveFileBytes);
+            status.put("usableSpaceBytes", usableSpaceBytes);
+            status.put("storageSampledAt", storageSampledAt == null ? "" : storageSampledAt.toString());
             status.put("cacheBytes", cacheBytes);
             status.put("cacheByteLimit", cacheByteLimit);
             status.put("droppedCount", droppedCount);
@@ -283,10 +390,69 @@ public final class DurableCallLogStore implements AutoCloseable {
         }
     }
 
-    /** No background worker or retained file handles; close makes a final best-effort flush. */
-    @Override public void close() { synchronizeJournal(); }
+    /** Waits at most closeWaitMs; a blocked OS operation may outlive this call on the daemon. */
+    @Override public void close() {
+        long deadline = System.nanoTime() + closeWaitNanos;
+        synchronized (state) {
+            if (!closeRequested) { closeRequested = true; requestedSequence++; state.notifyAll(); }
+            while (workerRunning) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) break;
+                try { TimeUnit.NANOSECONDS.timedWait(state, remaining); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); break; }
+            }
+        }
+    }
 
+    /** A single coalescing ticket: no per-record tasks or caller-thread filesystem mutations. */
     private boolean synchronizeJournal() {
+        long deadline = System.nanoTime() + appendWaitNanos;
+        synchronized (state) {
+            if (!workerRunning) return false;
+            long ticket = ++requestedSequence;
+            state.notifyAll();
+            while (completedSequence < ticket && workerRunning) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) return false;
+                try { TimeUnit.NANOSECONDS.timedWait(state, remaining); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
+            }
+            return healthy && !verificationPending;
+        }
+    }
+
+    private void drain() {
+        try {
+            while (true) {
+                long ticket;
+                synchronized (state) {
+                    while (requestedSequence == completedSequence) {
+                        if (closeRequested && pending.isEmpty() && reservedCount == 0) return;
+                        if (!pending.isEmpty()) {
+                            try { state.wait(100); }
+                            catch (InterruptedException ignored) { /* The worker is not externally interrupted. */ }
+                            if (requestedSequence == completedSequence) requestedSequence++;
+                        } else {
+                            try { state.wait(); }
+                            catch (InterruptedException ignored) { /* See above. */ }
+                        }
+                    }
+                    ticket = requestedSequence;
+                }
+                boolean succeeded = synchronizeJournalOnWorker();
+                synchronized (state) {
+                    completedSequence = ticket;
+                    state.notifyAll();
+                    if (closeRequested && reservedCount == 0 && (!succeeded || pending.isEmpty())
+                            && requestedSequence == ticket) return;
+                }
+            }
+        } finally {
+            synchronized (state) { workerRunning = false; state.notifyAll(); }
+        }
+    }
+
+    private boolean synchronizeJournalOnWorker() {
         long deadline = System.nanoTime() + LOCK_WAIT_NANOS;
         try {
             if (!io.tryLock(LOCK_WAIT_NANOS, TimeUnit.NANOSECONDS)) { failed(); return false; }
@@ -312,6 +478,7 @@ public final class DurableCallLogStore implements AutoCloseable {
                 refresh();
                 flushPending();
                 compactIfNeeded();
+                sampleStorage();
                 synchronized (state) { healthy = true; }
                 return true;
             } finally { local.unlock(); }
@@ -320,6 +487,27 @@ public final class DurableCallLogStore implements AutoCloseable {
             failed();
             return false;
         } finally { io.unlock(); }
+    }
+
+    /** Archive size and free space are sampled on the worker, at most once per minute. */
+    private void sampleStorage() throws IOException {
+        long active = Files.size(journal);
+        Instant now = clock.instant();
+        boolean sample;
+        synchronized (state) {
+            activeFileBytes = active;
+            sample = storageSampledAt == null || Duration.between(storageSampledAt, now).compareTo(COMPACTION_INTERVAL) >= 0;
+        }
+        if (!sample) return;
+        long archived = 0;
+        Path archives = directory.resolve("open-calls-archive");
+        if (Files.isDirectory(archives)) {
+            try (var paths = Files.newDirectoryStream(archives, "*.jsonl")) {
+                for (Path archive : paths) archived += Files.size(archive);
+            }
+        }
+        long available = Files.getFileStore(directory).getUsableSpace();
+        synchronized (state) { archiveFileBytes = archived; usableSpaceBytes = available; storageSampledAt = now; }
     }
 
     private static FileLock acquireFileLock(FileChannel channel, long deadline) throws IOException {
@@ -355,7 +543,7 @@ public final class DurableCallLogStore implements AutoCloseable {
     }
 
     private static void warnDropped(boolean warn) {
-        if (warn) LOG.warn("Call-log record discarded from bounded retry queue; code=CALL_LOG_RECORDS_DROPPED");
+        if (warn) LOG.warn("Call-log new record rejected by bounded pending capacity; code=CALL_LOG_RECORDS_DROPPED");
     }
 
     private long droppedCount() {
@@ -583,8 +771,15 @@ public final class DurableCallLogStore implements AutoCloseable {
             // Appends can arrive while force is blocked. Remove only the batch actually forced,
             // in the same state update that makes its records visible to concurrent snapshots.
             for (Entry entry : forced) {
+                Entry located = unconfirmedRecords.get(entry.token);
+                if (located == null) throw new IllegalStateException("Forced call-log locator missing");
+                // Locator publication precedes clearing bytes. Readers capture bytes once; any
+                // reader that observes null also sees the stable locator, including frozen pages.
+                entry.locator = located.locator;
+                long charged = entry.bytes == null ? 0 : entry.bytes.length;
+                entry.bytes = null;
                 entry.forced.set(true);
-                pending.remove(entry.token);
+                if (pending.remove(entry.token) != null) pendingBytes -= charged;
             }
             visibleRecords = snapshot;
             visibleLosses = losses;
@@ -726,8 +921,26 @@ public final class DurableCallLogStore implements AutoCloseable {
 
     private record LegacyLocator(long offset, long length, Instant storedAt) {}
     private record Locator(String generation, long offset, long length) {}
-    private record Entry(String token, Instant storedAt, Locator locator, byte[] bytes, AtomicBoolean forced) {
+    private static final class Entry {
+        final String token;
+        final Instant storedAt;
+        volatile Locator locator;
+        volatile byte[] bytes;
+        final AtomicBoolean forced;
+        Entry(String token, Instant storedAt, Locator locator, byte[] bytes, AtomicBoolean forced) {
+            this.token = token; this.storedAt = storedAt; this.locator = locator; this.bytes = bytes; this.forced = forced;
+        }
         Entry(String token, Instant storedAt, byte[] bytes) { this(token, storedAt, null, bytes, new AtomicBoolean()); }
+    }
+
+    private static long setting(String property, String environment, long fallback, boolean allowZero) {
+        String raw = System.getProperty("lingye.callLog." + property, System.getenv(environment));
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            long value = Long.parseLong(raw.trim());
+            if (value < (allowZero ? 0 : 1)) throw new NumberFormatException();
+            return value;
+        } catch (NumberFormatException failure) { throw new IllegalArgumentException("Invalid call-log " + property); }
     }
 
     @FunctionalInterface interface ForceOperation { void force(FileChannel channel) throws IOException; }

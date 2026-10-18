@@ -99,6 +99,7 @@ public final class Platform implements AutoCloseable {
         this.sourceAdmission = new SourceAdmission(businessSettings.admission());
         this.pools = new com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry(businessSettings.sourceRevisionCapacity(), businessSettings.testRevisionCapacity());
         if (repository != null) repository.retain();
+        com.lingye.server.store.DurableCallLogStore initializedCallLogs = null;
         try {
             Files.createDirectories(dataDir);
             this.dataDir = dataDir;
@@ -112,12 +113,15 @@ public final class Platform implements AutoCloseable {
             this.pooledSessions = sessions == null;
             this.sessions = sessions;
             this.callLogs = new com.lingye.server.store.DurableCallLogStore(dataDir, callLogMax, callLogRetention());
+            initializedCallLogs = this.callLogs;
             if (repository == null) load();
             else try (var transaction = repository.beginRead()) { loadRoot(transaction.read()); transaction.commit(); }
         } catch (RuleException e) {
+            if (initializedCallLogs != null) initializedCallLogs.close();
             if (repository != null) repository.release();
             throw e;
         } catch (Exception e) {
+            if (initializedCallLogs != null) initializedCallLogs.close();
             if (repository != null) repository.release();
             throw new IllegalStateException("无法打开目录", e);
         }
@@ -302,42 +306,64 @@ public final class Platform implements AutoCloseable {
         catch (NumberFormatException error) { return java.time.Duration.ZERO; }
     }
 
-    private void recordOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId, Object responseBody) {
+    private void recordOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId, Object responseBody, com.lingye.server.store.DurableCallLogStore.Reservation reservation) {
         if (hit == null || !hit.recordable) return;
         if (callOwner != null) {
-            callOwner.recordOpenCall(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody);
+            callOwner.recordOpenCall(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody, reservation);
             return;
         }
-        {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", id());
-            row.put("at", now());
-            row.put("appId", hit.appId);
-            row.put("appCode", hit.appCode);
-            row.put("appName", hit.appName);
-            row.put("endpointId", hit.endpointId);
-            row.put("endpointName", hit.endpointName);
-            row.put("method", hit.method);
-            row.put("path", hit.path);
-            row.put("revisionId", hit.revisionId);
-            row.put("revisionNumber", hit.revisionNumber);
-            row.put("clientAddress", clientAddress == null ? "" : clientAddress);
-            row.put("requestParams", maskParams(requestParams));
-            row.put("outcome", outcome);
-            row.put("resultCode", resultCode);
-            row.put("httpStatus", httpStatus);
-            row.put("durationMs", durationMs);
-            row.put("rowCount", rowCount);
-            row.put("errorMessage", errorMessage);
-            row.put("errorId", errorId);
-            row.put("requestId", com.lingye.server.support.RequestIds.resolve(requestId));
-            row.put("test", false);
-            row.put("source", "published");
-            // JSON nodes and ordinary maps must pass through the same recursive masking before disk.
-            // A captured JSON null is distinct from an older record without a responseBody field.
-            row.put("responseBody", maskValue(mapper.convertValue(responseBody, Object.class)));
-            callLogs.append(row);
-        }
+        Map<String, Object> row = openCallRow(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody);
+        callLogs.append(row, reservation);
+    }
+
+    private Map<String, Object> openCallRow(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId, Object responseBody) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", id());
+        row.put("at", now());
+        row.put("appId", hit.appId);
+        row.put("appCode", hit.appCode);
+        row.put("appName", hit.appName);
+        row.put("endpointId", hit.endpointId);
+        row.put("endpointName", hit.endpointName);
+        row.put("method", hit.method);
+        row.put("path", hit.path);
+        row.put("revisionId", hit.revisionId);
+        row.put("revisionNumber", hit.revisionNumber);
+        row.put("clientAddress", clientAddress == null ? "" : clientAddress);
+        row.put("requestParams", maskParams(requestParams));
+        row.put("outcome", outcome);
+        row.put("resultCode", resultCode);
+        row.put("httpStatus", httpStatus);
+        row.put("durationMs", durationMs);
+        row.put("rowCount", rowCount);
+        row.put("errorMessage", errorMessage);
+        row.put("errorId", errorId);
+        row.put("requestId", com.lingye.server.support.RequestIds.resolve(requestId));
+        row.put("test", false);
+        row.put("source", "published");
+        // JSON nodes and ordinary maps must pass through the same recursive masking before disk.
+        // A captured JSON null is distinct from an older record without a responseBody field.
+        row.put("responseBody", maskValue(mapper.convertValue(responseBody, Object.class)));
+        return row;
+    }
+
+    private com.lingye.server.store.DurableCallLogStore.Reservation reserveOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String requestId) {
+        PublishedSnapshot snap = hit.snap;
+        String success = shown(snap.successCode, "0000");
+        String failure = shown(snap.failureCode, "9999");
+        String fallback = mapper.writeValueAsBytes(success).length >= mapper.writeValueAsBytes(failure).length ? success : failure;
+        Map<String, Object> skeleton = openCallRow(hit, clientAddress, requestParams, "unknown", fallback, 500,
+                Long.MAX_VALUE, Integer.MAX_VALUE, null, "00000000000000000000000000000000", requestId, null);
+        long allowance;
+        // Masking a shortest sensitive key (pwd) can grow its one-byte value by four
+        // bytes, at most half the original JSON size. Existing Map/List code extraction
+        // adds at most one space per list element, also at most half its JSON size.
+        // Reserve 1.5 responses for each copy, plus bounded diagnostic/envelope slack.
+        try { allowance = Math.addExact(Math.multiplyExact(3, ResponseBudget.configured().maxBytes()), 64L * 1024); }
+        catch (ArithmeticException tooLarge) { allowance = Long.MAX_VALUE; }
+        var reservation = callLogs.reserve(skeleton, allowance);
+        if (reservation == null) throw new RuleException(429, "调用日志繁忙，请稍后重试", null, null, null, null, "CALL_LOG_BUSY");
+        return reservation;
     }
 
     private Map<String, Object> listCallsLocal(String appId, String endpointId, int limit, int offset) {
@@ -1501,6 +1527,7 @@ public final class Platform implements AutoCloseable {
         CallHit hit = new CallHit();
         hit.requestPath = requestPath;
         Map<String, Object> requestParams = Map.of();
+        com.lingye.server.store.DurableCallLogStore.Reservation logReservation = null;
         try {
             resolveCall(hit, httpMethod, requestPath);
             PublishedSnapshot snap = hit.snap;
@@ -1520,10 +1547,11 @@ public final class Platform implements AutoCloseable {
             if (!"connected".equals(activeStatus(source))) throw RuleException.coded(503, "数据库不可用：数据源还没连接成功");
             Map<String, Object> safeHeaders = headers == null ? Map.of() : headers;
             if ("workflow".equals(snap.mode)) {
+                logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
                 long deadline = operationDeadline(snap.timeoutSec);
                 var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), openSession(source, snap.timeoutSec, deadline, SourceAdmission.Kind.PUBLISHED), true, snap.responseEncoding, deadline);
                 if (!result.ok()) throw new RuleException("TIMEOUT".equals(result.code()) ? 504 : "unknown".equals(result.transactionStatus()) ? 500 : 400, result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
-                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, result.body());
+                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, result.body(), logReservation);
                 return new InvocationResponse(snap.successHttpStatus, result.body());
             }
             Map<String, Object> payload;
@@ -1531,6 +1559,7 @@ public final class Platform implements AutoCloseable {
             else payload = payload(node);
             requestParams = maskParams(payload);
             Map<String, Object> values = ParamBinder.bind(snap.params, payload);
+            logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
             long deadline = operationDeadline(snap.timeoutSec);
             try {
                 ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(snap.sql, snap.method, secrets.decrypt(source.passwordCipher));
@@ -1543,7 +1572,7 @@ public final class Platform implements AutoCloseable {
                     if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw openFault(report);
                     List<Map<String, Object>> rows = ResultSelector.select(report).rows();
                     Object presented = rendered[0];
-                    recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null, requestId, presented);
+                    recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null, requestId, presented, logReservation);
                     note("endpoint.invoke", hit.endpoint.name, "ok");
                     return new InvocationResponse(snap.successHttpStatus, presented);
                 }
@@ -1558,17 +1587,20 @@ public final class Platform implements AutoCloseable {
             RuleException mapped = error instanceof RuleException rule ? rule : classifyUnexpected(error);
             if (!(error instanceof RuleException)) logError(mapped.errorId, error);
             RuleException err = mapped.errorId == null ? mapped.withErrorId() : mapped;
-            if (err.responseShell == null) err.responseShell = failureShell(hit.snap, err);
+            if ("CALL_LOG_BUSY".equals(err.resolvedCode())) err.responseShell = failureShell(null, err);
+            else if (err.responseShell == null) err.responseShell = failureShell(hit.snap, err);
             err.responseShell = com.lingye.server.support.RequestIds.attach(err.responseShell, requestId);
             // No transaction began. As with HTTP-lane refusals, do not make overload
             // rejection wait for durable business-journal I/O while holding an HTTP slot.
-            if (sourceBusy(err)) throw err;
+            if (sourceBusy(err) || "CALL_LOG_BUSY".equals(err.resolvedCode())) throw err;
             String outcome = "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
             if (hit.recordable) {
-                recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId, requestId, err.responseShell);
+                recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId, requestId, err.responseShell, logReservation);
             }
             if (hit.endpoint != null) note("endpoint.invoke", hit.endpoint.name, outcome);
             throw err;
+        } finally {
+            if (logReservation != null) logReservation.close();
         }
     }
 

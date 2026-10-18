@@ -308,7 +308,7 @@ class DurableCallLogStoreTest {
                 assertTrue(holding.await(5, TimeUnit.SECONDS));
                 assertTimeoutPreemptively(Duration.ofSeconds(2), () -> assertFalse(second.append(row("second"))));
             } finally { release.countDown(); }
-            assertTrue(writing.get(10, TimeUnit.SECONDS));
+            assertFalse(writing.get(10, TimeUnit.SECONDS), "the first caller times out while its force remains blocked");
             assertEquals(List.of("second", "first"), ids(second.snapshot()));
             assertEquals(true, second.status().get("durable"));
         }
@@ -365,9 +365,9 @@ class DurableCallLogStoreTest {
                     assertEquals(2, store.status().get("pendingCount"));
                     assertEquals(false, store.status().get("durable"));
                 });
-                assertTimeoutPreemptively(Duration.ofSeconds(1), store::close);
+                assertTimeoutPreemptively(Duration.ofMillis(1500), store::close);
             } finally { release.countDown(); }
-            assertTrue(original.get(5, TimeUnit.SECONDS));
+            assertFalse(original.get(5, TimeUnit.SECONDS), "the force was not confirmed inside appendWait");
             assertEquals(List.of("second", "first"), ids(store.snapshot()));
             assertEquals(0, store.status().get("pendingCount"));
             assertEquals(0L, store.status().get("droppedCount"));
@@ -420,7 +420,8 @@ class DurableCallLogStoreTest {
                 assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertTrue(reader.snapshot().isEmpty(),
                         "a concurrent snapshot may only expose the previously confirmed cache"));
             } finally { release.countDown(); }
-            var confirmed = verifying.get(5, TimeUnit.SECONDS);
+            assertTrue(verifying.get(5, TimeUnit.SECONDS).isEmpty(), "a timed-out refresh preserves its previously confirmed view");
+            var confirmed = reader.snapshot();
             assertEquals(List.of("foreign"), ids(confirmed));
             assertEquals(true, confirmed.getFirst().get("durable"));
             assertEquals(true, reader.status().get("durable"));
