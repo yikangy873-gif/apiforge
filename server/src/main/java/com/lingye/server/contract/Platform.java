@@ -362,6 +362,14 @@ public final class Platform implements AutoCloseable {
                                                   String requestKeyword, String responseKeyword,
                                                   String startTime, String endTime,
                                                   String limitRaw, String offsetRaw) {
+        return listCallLogsLocal(appId, endpointId, outcome, appKeyword, endpointKeyword, payloadKeyword, requestKeyword, responseKeyword,
+                startTime, endTime, limitRaw, offsetRaw, false);
+    }
+
+    private Map<String, Object> listCallLogsLocal(String appId, String endpointId, String outcome,
+                                                  String appKeyword, String endpointKeyword, String payloadKeyword,
+                                                  String requestKeyword, String responseKeyword, String startTime, String endTime,
+                                                  String limitRaw, String offsetRaw, boolean streamed) {
         String outcomeFilter = filterText(outcome);
         if (!outcomeFilter.isEmpty() && !"success".equals(outcomeFilter) && !"failed".equals(outcomeFilter) && !"unknown".equals(outcomeFilter)) {
             throw RuleException.bad("结果只能是 success、failed 或 unknown", "outcome");
@@ -378,14 +386,14 @@ public final class Platform implements AutoCloseable {
                 filterText(requestKeyword),
                 filterText(responseKeyword),
                 filterText(startTime),
-                filterText(endTime)), limit, offset, true);
+                filterText(endTime)), limit, offset, true, streamed);
     }
 
-    private List<Map<String, Object>> selectCalls(String appId, String endpointId, String outcome) {
+    private java.util.function.Predicate<Map<String, Object>> selectCalls(String appId, String endpointId, String outcome) {
         return selectCalls(appId, endpointId, outcome, "", "", "", "", "", "", "");
     }
 
-    private List<Map<String, Object>> selectCalls(String appId, String endpointId, String outcome,
+    private java.util.function.Predicate<Map<String, Object>> selectCalls(String appId, String endpointId, String outcome,
                                                   String appKeyword, String endpointKeyword, String payloadKeyword,
                                                   String requestKeyword, String responseKeyword,
                                                   String startTime, String endTime) {
@@ -402,21 +410,19 @@ public final class Platform implements AutoCloseable {
         Instant startInstant = parseCallTimeBound(startRaw, false);
         Instant endInstant = parseCallTimeBound(endRaw, true);
 
-        List<Map<String, Object>> matched = new ArrayList<>();
-        for (Map<String, Object> row : callLogs.snapshot()) {
-            if (!confirmableCall(row)) continue;
-            if (!appFilter.isEmpty() && !appFilter.equals(String.valueOf(row.get("appId")))) continue;
-            if (!endpointFilter.isEmpty() && !endpointFilter.equals(String.valueOf(row.get("endpointId")))) continue;
-            if (!outcomeFilter.isEmpty() && !outcomeFilter.equals(String.valueOf(row.get("outcome")))) continue;
-            if ((!startRaw.isEmpty() || !endRaw.isEmpty()) && !matchesCallTime(row.get("at"), startRaw, startInstant, endRaw, endInstant)) continue;
-            if (!appKw.isEmpty() && !matchesAnyField(appKw, row.get("appName"), row.get("appCode"), row.get("appId"))) continue;
-            if (!epKw.isEmpty() && !matchesAnyField(epKw, row.get("endpointName"), row.get("path"), row.get("method"), row.get("endpointId"))) continue;
-            if (!payloadKw.isEmpty() && !matchesPayload(row, payloadKw)) continue;
-            if (!reqKw.isEmpty() && !matchesRequestPayload(row, reqKw)) continue;
-            if (!respKw.isEmpty() && !matchesResponsePayload(row, respKw)) continue;
-            matched.add(row);
-        }
-        return matched;
+        return row -> {
+            if (!confirmableCall(row)) return false;
+            if (!appFilter.isEmpty() && !appFilter.equals(String.valueOf(row.get("appId")))) return false;
+            if (!endpointFilter.isEmpty() && !endpointFilter.equals(String.valueOf(row.get("endpointId")))) return false;
+            if (!outcomeFilter.isEmpty() && !outcomeFilter.equals(String.valueOf(row.get("outcome")))) return false;
+            if ((!startRaw.isEmpty() || !endRaw.isEmpty()) && !matchesCallTime(row.get("at"), startRaw, startInstant, endRaw, endInstant)) return false;
+            if (!appKw.isEmpty() && !matchesAnyField(appKw, row.get("appName"), row.get("appCode"), row.get("appId"))) return false;
+            if (!epKw.isEmpty() && !matchesAnyField(epKw, row.get("endpointName"), row.get("path"), row.get("method"), row.get("endpointId"))) return false;
+            if (!payloadKw.isEmpty() && !matchesPayload(row, payloadKw)) return false;
+            if (!reqKw.isEmpty() && !matchesRequestPayload(row, reqKw)) return false;
+            if (!respKw.isEmpty() && !matchesResponsePayload(row, respKw)) return false;
+            return true;
+        };
     }
 
     private static boolean matchesAnyField(String keywordLower, Object... values) {
@@ -532,20 +538,32 @@ public final class Platform implements AutoCloseable {
         return raw.trim().replace('T', ' ').toLowerCase(java.util.Locale.ROOT);
     }
 
-    private Map<String, Object> pageCalls(List<Map<String, Object>> matched, int limit, int offset, boolean admin) {
-        int total = matched.size();
-        int from = Math.min(Math.max(offset, 0), total);
-        int to = Math.min(total, from + limit);
-        List<Map<String, Object>> items = new ArrayList<>();
-        for (int i = from; i < to; i++) items.add(presentCall(matched.get(i)));
+    private Map<String, Object> pageCalls(java.util.function.Predicate<Map<String, Object>> filter, int limit, int offset, boolean admin) {
+        return pageCalls(filter, limit, offset, admin, false);
+    }
+
+    private Map<String, Object> pageCalls(java.util.function.Predicate<Map<String, Object>> filter, int limit, int offset, boolean admin, boolean streamed) {
+        var page = callLogs.query(filter, limit, offset);
+        Iterable<Map<String, Object>> presented = () -> new java.util.Iterator<>() {
+            private final java.util.Iterator<Map<String, Object>> entries = page.items().iterator();
+            public boolean hasNext() { return entries.hasNext(); }
+            public Map<String, Object> next() { return presentCall(entries.next()); }
+        };
+        Object items;
+        if (streamed) items = presented;
+        else {
+            List<Map<String, Object>> eager = new ArrayList<>();
+            presented.forEach(eager::add);
+            items = eager;
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         if (admin) {
             body.put("items", items);
-            body.put("total", total);
+            body.put("total", page.total());
             body.put("limit", limit);
             body.put("offset", offset);
         } else {
-            body.put("total", total);
+            body.put("total", page.total());
             body.put("items", items);
         }
         body.put("persistence", callLogs.status());
@@ -3056,6 +3074,20 @@ public final class Platform implements AutoCloseable {
         snapshot.extensions = ((ObjectNode)node).deepCopy();
         if (node.path("frozenSource").isObject()) snapshot.frozenSource = ((ObjectNode) node.path("frozenSource")).deepCopy();
         return snapshot;
+    }
+
+    /** HTTP-only page: serialize its Iterable items directly; do not convert the whole body to a tree first. */
+    public Map<String, Object> listCallLogsStreamed(String appId, String endpointId, String outcome,
+            String appKeyword, String endpointKeyword, String payloadKeyword, String requestKeyword, String responseKeyword,
+            String startTime, String endTime, String limit, String offset) {
+        return listCallLogsLocal(appId, endpointId, outcome, appKeyword, endpointKeyword, payloadKeyword, requestKeyword, responseKeyword,
+                startTime, endTime, limit, offset, true);
+    }
+
+    /** HTTP-only counterpart of listCalls; the direct API retains detached eager List semantics. */
+    public Map<String, Object> listCallsStreamed(String appId, String endpointId, int limit, int offset) {
+        int safeLimit = limit < 1 ? 50 : Math.min(limit, 200);
+        return pageCalls(selectCalls(appId, endpointId, ""), safeLimit, Math.max(0, offset), false, true);
     }
 
     public Map<String, Object> listCalls(String appId, String endpointId, int limit, int offset) { return listCallsLocal(appId, endpointId, limit, offset); }
