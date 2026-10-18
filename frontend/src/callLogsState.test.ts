@@ -190,6 +190,42 @@ describe('callLogsState - 独立调用日志状态与查询参数流转', () => 
         page: 1,
       })
       expect(qDefault).toEqual({})
+
+      const qFuzzy = serializeCallLogsQuery({
+        appId: '',
+        endpointId: '',
+        outcome: 'all',
+        appKeyword: ' 订单 ',
+        endpointKeyword: ' /order ',
+        payloadKeyword: ' ORD-1 ',
+        requestKeyword: ' REQ-1 ',
+        responseKeyword: ' RESP-1 ',
+        startTime: '2026-10-17T10:00',
+        endTime: '2026-10-17T12:00',
+        page: 1,
+      })
+      expect(qFuzzy).toEqual({
+        appKeyword: '订单',
+        endpointKeyword: '/order',
+        payloadKeyword: 'ORD-1',
+        requestKeyword: 'REQ-1',
+        responseKeyword: 'RESP-1',
+        startTime: '2026-10-17T10:00',
+        endTime: '2026-10-17T12:00',
+      })
+      expect(parseCallLogsQuery(qFuzzy)).toEqual({
+        appId: '',
+        endpointId: '',
+        outcome: 'all',
+        page: 1,
+        appKeyword: '订单',
+        endpointKeyword: '/order',
+        payloadKeyword: 'ORD-1',
+        requestKeyword: 'REQ-1',
+        responseKeyword: 'RESP-1',
+        startTime: '2026-10-17T10:00',
+        endTime: '2026-10-17T12:00',
+      })
     })
   })
 

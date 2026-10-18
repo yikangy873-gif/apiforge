@@ -474,6 +474,51 @@ class IndependentCallLogTest {
         }
     }
 
+    @Test void callLogsSupportTimeRangeAndFuzzyMatchingForAppEndpointAndMaskedPayload(@TempDir Path dir) throws Exception {
+        Map<String, Object> row1 = legacy("log-1", "app-order", "ep-create", "rev-1", false, "published",
+                Map.of("orderNo", "ORD-20261017-001", "secretPassword", NESTED_PASSWORD), "success");
+        row1.put("at", "2026-10-17T10:15:30+08:00");
+        row1.put("appCode", "order_center");
+        row1.put("appName", "订单中心");
+        row1.put("endpointName", "创建订单");
+        row1.put("method", "POST");
+        row1.put("path", "/api/open/order_center/create");
+        row1.put("responseBody", Map.of("code", "0000", "data", Map.of("traceTag", "TRACE-ALPHA-99")));
+
+        Map<String, Object> row2 = legacy("log-2", "app-member", "ep-profile", "rev-2", false, "published",
+                Map.of("memberId", "MEM-888"), "failed");
+        row2.put("at", "2026-10-17T14:40:00+08:00");
+        row2.put("appCode", "member_hub");
+        row2.put("appName", "会员中心");
+        row2.put("endpointName", "查询会员画像");
+        row2.put("method", "GET");
+        row2.put("path", "/api/open/member_hub/profile");
+        row2.put("errorMessage", "上游连接超时: member-db");
+        row2.put("responseBody", Map.of("code", "9999", "message", "上游连接超时: member-db"));
+
+        Files.writeString(dir.resolve("open-calls.json"), json.writeValueAsString(List.of(row1, row2)));
+        try (Platform platform = open(dir)) {
+            assertEquals(1, platform.listCallLogs(null, null, null, "订单", null, null, null, null, "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, "MEMBER_HUB", null, null, null, null, "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, null, "会员画像", null, null, null, "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, null, "/order_center/create", null, null, null, "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, null, null, "ORD-20261017-001", null, null, "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, null, null, "TRACE-ALPHA-99", null, null, "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, null, null, "上游连接超时", null, null, "50", "0").get("total"));
+            assertEquals(0, platform.listCallLogs(null, null, null, null, null, NESTED_PASSWORD, null, null, "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, null, null, null, "ORD-20261017-001", null, null, null, "50", "0").get("total"));
+            assertEquals(0, platform.listCallLogs(null, null, null, null, null, null, "TRACE-ALPHA-99", null, null, null, "50", "0").get("total"));
+            assertEquals(0, platform.listCallLogs(null, null, null, null, null, null, NESTED_PASSWORD, null, null, null, "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, null, null, null, null, "TRACE-ALPHA-99", null, null, "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, null, null, null, null, "上游连接超时", null, null, "50", "0").get("total"));
+            assertEquals(0, platform.listCallLogs(null, null, null, null, null, null, null, "ORD-20261017-001", null, null, "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, null, null, null, "2026-10-17T10:00", "2026-10-17T11:00", "50", "0").get("total"));
+            assertEquals(1, platform.listCallLogs(null, null, null, null, null, null, "2026-10-17T12:00", "2026-10-17T15:00", "50", "0").get("total"));
+            assertEquals(2, platform.listCallLogs(null, null, null, null, null, null, "2026-10-17", "2026-10-17", "50", "0").get("total"));
+            assertEquals(0, platform.listCallLogs(null, null, null, null, null, null, "2026-10-18T00:00", null, "50", "0").get("total"));
+        }
+    }
+
     private String publishWorkflow(Platform platform, String app, String source, String name, String method, String path) {
         ObjectNode node = endpoint(source, name, path, false, "SELECT 1 AS n", List.of());
         node.put("method", method);

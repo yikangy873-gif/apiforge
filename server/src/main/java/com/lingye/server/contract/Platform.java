@@ -304,27 +304,189 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> listCallLogsLocal(String appId, String endpointId, String outcome, String limitRaw, String offsetRaw) {
+        return listCallLogsLocal(appId, endpointId, outcome, null, null, null, null, null, null, null, limitRaw, offsetRaw);
+    }
+
+    private Map<String, Object> listCallLogsLocal(String appId, String endpointId, String outcome,
+                                                  String appKeyword, String endpointKeyword, String payloadKeyword,
+                                                  String startTime, String endTime,
+                                                  String limitRaw, String offsetRaw) {
+        return listCallLogsLocal(appId, endpointId, outcome, appKeyword, endpointKeyword, payloadKeyword, null, null, startTime, endTime, limitRaw, offsetRaw);
+    }
+
+    private Map<String, Object> listCallLogsLocal(String appId, String endpointId, String outcome,
+                                                  String appKeyword, String endpointKeyword, String payloadKeyword,
+                                                  String requestKeyword, String responseKeyword,
+                                                  String startTime, String endTime,
+                                                  String limitRaw, String offsetRaw) {
         String outcomeFilter = filterText(outcome);
         if (!outcomeFilter.isEmpty() && !"success".equals(outcomeFilter) && !"failed".equals(outcomeFilter) && !"unknown".equals(outcomeFilter)) {
             throw RuleException.bad("结果只能是 success、failed 或 unknown", "outcome");
         }
         int limit = queryBound(limitRaw, "limit", 50, true);
         int offset = queryBound(offsetRaw, "offset", 0, false);
-        return pageCalls(selectCalls(filterText(appId), filterText(endpointId), outcomeFilter), limit, offset, true);
+        return pageCalls(selectCalls(
+                filterText(appId),
+                filterText(endpointId),
+                outcomeFilter,
+                filterText(appKeyword),
+                filterText(endpointKeyword),
+                filterText(payloadKeyword),
+                filterText(requestKeyword),
+                filterText(responseKeyword),
+                filterText(startTime),
+                filterText(endTime)), limit, offset, true);
     }
 
     private List<Map<String, Object>> selectCalls(String appId, String endpointId, String outcome) {
+        return selectCalls(appId, endpointId, outcome, "", "", "", "", "", "", "");
+    }
+
+    private List<Map<String, Object>> selectCalls(String appId, String endpointId, String outcome,
+                                                  String appKeyword, String endpointKeyword, String payloadKeyword,
+                                                  String requestKeyword, String responseKeyword,
+                                                  String startTime, String endTime) {
+        String appFilter = filterText(appId);
+        String endpointFilter = filterText(endpointId);
+        String outcomeFilter = filterText(outcome);
+        String appKw = filterText(appKeyword).toLowerCase(java.util.Locale.ROOT);
+        String epKw = filterText(endpointKeyword).toLowerCase(java.util.Locale.ROOT);
+        String payloadKw = filterText(payloadKeyword).toLowerCase(java.util.Locale.ROOT);
+        String reqKw = filterText(requestKeyword).toLowerCase(java.util.Locale.ROOT);
+        String respKw = filterText(responseKeyword).toLowerCase(java.util.Locale.ROOT);
+        String startRaw = filterText(startTime);
+        String endRaw = filterText(endTime);
+        Instant startInstant = parseCallTimeBound(startRaw, false);
+        Instant endInstant = parseCallTimeBound(endRaw, true);
+
         List<Map<String, Object>> matched = new ArrayList<>();
-        {
-            for (Map<String, Object> row : callLogs.snapshot()) {
-                if (!confirmableCall(row)) continue;
-                if (!filterText(appId).isEmpty() && !filterText(appId).equals(String.valueOf(row.get("appId")))) continue;
-                if (!filterText(endpointId).isEmpty() && !filterText(endpointId).equals(String.valueOf(row.get("endpointId")))) continue;
-                if (!filterText(outcome).isEmpty() && !filterText(outcome).equals(String.valueOf(row.get("outcome")))) continue;
-                matched.add(row);
-            }
+        for (Map<String, Object> row : callLogs.snapshot()) {
+            if (!confirmableCall(row)) continue;
+            if (!appFilter.isEmpty() && !appFilter.equals(String.valueOf(row.get("appId")))) continue;
+            if (!endpointFilter.isEmpty() && !endpointFilter.equals(String.valueOf(row.get("endpointId")))) continue;
+            if (!outcomeFilter.isEmpty() && !outcomeFilter.equals(String.valueOf(row.get("outcome")))) continue;
+            if ((!startRaw.isEmpty() || !endRaw.isEmpty()) && !matchesCallTime(row.get("at"), startRaw, startInstant, endRaw, endInstant)) continue;
+            if (!appKw.isEmpty() && !matchesAnyField(appKw, row.get("appName"), row.get("appCode"), row.get("appId"))) continue;
+            if (!epKw.isEmpty() && !matchesAnyField(epKw, row.get("endpointName"), row.get("path"), row.get("method"), row.get("endpointId"))) continue;
+            if (!payloadKw.isEmpty() && !matchesPayload(row, payloadKw)) continue;
+            if (!reqKw.isEmpty() && !matchesRequestPayload(row, reqKw)) continue;
+            if (!respKw.isEmpty() && !matchesResponsePayload(row, respKw)) continue;
+            matched.add(row);
         }
         return matched;
+    }
+
+    private static boolean matchesAnyField(String keywordLower, Object... values) {
+        for (Object val : values) {
+            if (val == null) continue;
+            if (String.valueOf(val).toLowerCase(java.util.Locale.ROOT).contains(keywordLower)) return true;
+        }
+        return false;
+    }
+
+    private boolean matchesRequestPayload(Map<String, Object> row, String keywordLower) {
+        Object maskedParams = maskValue(row.get("requestParams") == null ? Map.of() : row.get("requestParams"));
+        return containsInPayloadValue(maskedParams, keywordLower);
+    }
+
+    private boolean matchesResponsePayload(Map<String, Object> row, String keywordLower) {
+        if (row.containsKey("responseBody")) {
+            Object maskedResponse = maskValue(row.get("responseBody"));
+            if (containsInPayloadValue(maskedResponse, keywordLower)) return true;
+        }
+        return matchesAnyField(keywordLower, row.get("errorMessage"), row.get("resultCode"), row.get("requestId"), row.get("errorId"));
+    }
+
+    private boolean matchesPayload(Map<String, Object> row, String keywordLower) {
+        return matchesRequestPayload(row, keywordLower) || matchesResponsePayload(row, keywordLower);
+    }
+
+    private boolean containsInPayloadValue(Object maskedValue, String keywordLower) {
+        if (maskedValue == null) {
+            return "null".contains(keywordLower);
+        }
+        if (maskedValue instanceof String s && s.toLowerCase(java.util.Locale.ROOT).contains(keywordLower)) {
+            return true;
+        }
+        try {
+            String serialized = mapper.writeValueAsString(maskedValue);
+            if (serialized != null && serialized.toLowerCase(java.util.Locale.ROOT).contains(keywordLower)) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return String.valueOf(maskedValue).toLowerCase(java.util.Locale.ROOT).contains(keywordLower);
+    }
+
+    private static Instant parseCallTimeBound(String raw, boolean isEnd) {
+        if (raw == null || raw.isBlank()) return null;
+        String text = raw.trim();
+        try {
+            return java.time.OffsetDateTime.parse(text).toInstant();
+        } catch (Exception ignored) {
+        }
+        try {
+            return Instant.parse(text);
+        } catch (Exception ignored) {
+        }
+        String normalized = text.replace(' ', 'T');
+        try {
+            if (normalized.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                java.time.LocalDate date = java.time.LocalDate.parse(normalized);
+                java.time.LocalDateTime ldt = isEnd ? date.atTime(23, 59, 59, 999_999_999) : date.atStartOfDay();
+                return ldt.atZone(TAIPEI).toInstant();
+            }
+            if (normalized.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}")) {
+                java.time.LocalDateTime ldt = java.time.LocalDateTime.parse(normalized);
+                if (isEnd) ldt = ldt.withSecond(59).withNano(999_999_999);
+                return ldt.atZone(TAIPEI).toInstant();
+            }
+            if (normalized.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}")) {
+                java.time.LocalDateTime ldt = java.time.LocalDateTime.parse(normalized);
+                if (isEnd) ldt = ldt.withNano(999_999_999);
+                return ldt.atZone(TAIPEI).toInstant();
+            }
+            java.time.LocalDateTime ldt = java.time.LocalDateTime.parse(normalized);
+            return ldt.atZone(TAIPEI).toInstant();
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static boolean matchesCallTime(Object rowAtObj, String startRaw, Instant startInstant, String endRaw, Instant endInstant) {
+        if (rowAtObj == null) return false;
+        String rowAtText = String.valueOf(rowAtObj).trim();
+        if (rowAtText.isEmpty()) return false;
+        Instant rowInstant = parseCallTimeBound(rowAtText, false);
+        if (rowInstant != null) {
+            if (!startRaw.isEmpty()) {
+                if (startInstant != null) {
+                    if (rowInstant.isBefore(startInstant)) return false;
+                } else if (!normalizeTimeDisplay(rowAtText).contains(startRaw.toLowerCase(java.util.Locale.ROOT))) {
+                    return false;
+                }
+            }
+            if (!endRaw.isEmpty()) {
+                if (endInstant != null) {
+                    if (rowInstant.isAfter(endInstant)) return false;
+                } else if (!normalizeTimeDisplay(rowAtText).contains(endRaw.toLowerCase(java.util.Locale.ROOT))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        String normRow = normalizeTimeDisplay(rowAtText);
+        if (!startRaw.isEmpty() && normRow.compareTo(normalizeTimeDisplay(startRaw)) < 0 && !normRow.contains(startRaw.toLowerCase(java.util.Locale.ROOT))) {
+            return false;
+        }
+        if (!endRaw.isEmpty() && normRow.compareTo(normalizeTimeDisplay(endRaw)) > 0 && !normRow.contains(endRaw.toLowerCase(java.util.Locale.ROOT))) {
+            return false;
+        }
+        return true;
+    }
+
+    private static String normalizeTimeDisplay(String raw) {
+        return raw.trim().replace('T', ' ').toLowerCase(java.util.Locale.ROOT);
     }
 
     private Map<String, Object> pageCalls(List<Map<String, Object>> matched, int limit, int offset, boolean admin) {
@@ -2765,6 +2927,12 @@ public final class Platform implements AutoCloseable {
     public Map<String, Object> listCalls(String appId, String endpointId, int limit, int offset) { return listCallsLocal(appId, endpointId, limit, offset); }
     public Map<String, Object> listCallLogs(String appId, String endpointId, String outcome, String limit, String offset) {
         return listCallLogsLocal(appId, endpointId, outcome, limit, offset);
+    }
+    public Map<String, Object> listCallLogs(String appId, String endpointId, String outcome, String appKeyword, String endpointKeyword, String payloadKeyword, String startTime, String endTime, String limit, String offset) {
+        return listCallLogsLocal(appId, endpointId, outcome, appKeyword, endpointKeyword, payloadKeyword, startTime, endTime, limit, offset);
+    }
+    public Map<String, Object> listCallLogs(String appId, String endpointId, String outcome, String appKeyword, String endpointKeyword, String payloadKeyword, String requestKeyword, String responseKeyword, String startTime, String endTime, String limit, String offset) {
+        return listCallLogsLocal(appId, endpointId, outcome, appKeyword, endpointKeyword, payloadKeyword, requestKeyword, responseKeyword, startTime, endTime, limit, offset);
     }
     public List<Map<String, Object>> listApps() { return catalogRead(p -> p.listAppsLocal()); }
     public Map<String, Object> getApp(String id) { return catalogRead(p -> p.getAppLocal(id)); }

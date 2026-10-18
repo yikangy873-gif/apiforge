@@ -9,7 +9,7 @@ import { transformSync } from 'esbuild'
 const descriptor = parse(readFileSync(new URL('./CallLogsView.vue', import.meta.url), 'utf8')).descriptor
 const script = compileScript(descriptor, { id: 'log-persistence-behavior', genDefaultAs: 'component' })
 const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
-const factory = new Function('context', `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, useRoute, useRouter, api, formatAuditTime, copyText, parseCallLogsQuery, serializeCallLogsQuery, createRequestSequenceGuard, computePagination, normalizePageBound, deriveAppOptions, deriveEndpointOptions, callLogPersistenceWarning, PAGE_SIZE } = context; const _defineComponent=defineComponent; const ScrollText={},RefreshCw={},ChevronLeft={},ChevronRight={},AlertCircle={},AlertTriangle={},Check={},Copy={},X={},Loader2={},UiSelect={}; ${code}; return component`)
+const factory = new Function('context', `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, useRoute, useRouter, api, formatAuditTime, copyText, parseCallLogsQuery, serializeCallLogsQuery, createRequestSequenceGuard, computePagination, normalizePageBound, deriveAppOptions, deriveEndpointOptions, callLogPersistenceWarning, PAGE_SIZE } = context; const _defineComponent=defineComponent; const ScrollText={},RefreshCw={},ChevronLeft={},ChevronRight={},AlertCircle={},AlertTriangle={},Check={},Copy={},X={},Loader2={},Search={},RotateCcw={},UiSelect={}; ${code}; return component`)
 const renderer = Vue.createRenderer<any, any>({ createElement: () => ({}), createText: () => ({}), createComment: () => ({}), insert: () => {}, remove: () => {}, setText: () => {}, setElementText: () => {}, patchProp: () => {}, parentNode: () => null, nextSibling: () => null })
 const persistence = (patch: Record<string, unknown> = {}) => ({ durable: false, failureCount: 1, pendingCount: 2, pendingLimit: 100, droppedCount: 0, lastFailureAt: '2026-10-15T04:00:00Z', lastFailureCode: 'LOG_PERSIST_FAILED', ...patch })
 const tick = async () => { await Promise.resolve(); await Vue.nextTick(); await Promise.resolve(); await Vue.nextTick() }
@@ -240,4 +240,51 @@ it('openDetail integrates structured availability correctly for request and resp
   expect(state.formatTableCell(row1, 'active')).toBe('—')
   expect(state.formatTableCell(row1, 'count')).toBe('—')
   expect(state.formatTableCell(row1, 'name')).toBe('beta')
+})
+
+it('onSearch and onResetFilters forward time range and fuzzy keywords to listCallLogs', async () => {
+  const { state, api } = mount(persistence({ durable: true, pendingCount: 0 })); await tick()
+
+  state.filterAppKeyword.value = '订单'
+  state.filterEndpointKeyword.value = '/order/create'
+  state.filterRequestKeyword.value = 'ORD-001'
+  state.filterResponseKeyword.value = 'TRACE-99'
+  state.filterStartTime.value = '2026-10-17T10:00'
+  state.filterEndTime.value = '2026-10-17T12:00'
+  expect(state.hasActiveFilters.value).toBe(true)
+
+  state.onSearch()
+  await tick()
+  expect(api.listCallLogs).toHaveBeenLastCalledWith({
+    appId: undefined,
+    endpointId: undefined,
+    outcome: 'all',
+    appKeyword: '订单',
+    endpointKeyword: '/order/create',
+    payloadKeyword: undefined,
+    requestKeyword: 'ORD-001',
+    responseKeyword: 'TRACE-99',
+    startTime: '2026-10-17T10:00',
+    endTime: '2026-10-17T12:00',
+    limit: 50,
+    offset: 0,
+  })
+
+  state.onResetFilters()
+  await tick()
+  expect(state.hasActiveFilters.value).toBe(false)
+  expect(api.listCallLogs).toHaveBeenLastCalledWith({
+    appId: undefined,
+    endpointId: undefined,
+    outcome: 'all',
+    appKeyword: undefined,
+    endpointKeyword: undefined,
+    payloadKeyword: undefined,
+    requestKeyword: undefined,
+    responseKeyword: undefined,
+    startTime: undefined,
+    endTime: undefined,
+    limit: 50,
+    offset: 0,
+  })
 })

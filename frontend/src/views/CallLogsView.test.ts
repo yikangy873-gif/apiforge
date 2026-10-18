@@ -74,13 +74,18 @@ describe('CallLogsView 独立调用日志页面渲染', () => {
     expect(html).toContain('成功')
     expect(html).toContain('失败')
     expect(html).toContain('未知')
+    expect(html).toContain('调用时间')
+    expect(html).toContain('入参报文')
+    expect(html).toContain('出参报文')
+    expect(html).toContain('查询')
+    expect(html).toContain('重置')
 
     // 空态与分页条
     expect(html).toContain('暂无调用记录')
     expect(html).toContain('上一页')
     expect(html).toContain('下一页')
 
-    // 深链选中的应用与接口即使元数据未完成也拥有对应 option，避免下拉框空白
+    // 深链选中的应用与接口即使元数据未完成也拥有对应选中展示，避免筛选框空白
     expect(html).toContain('value="app-test"')
     expect(html).toContain('value="ep-test"')
   })

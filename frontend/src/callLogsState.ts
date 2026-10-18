@@ -19,6 +19,13 @@ export interface CallLogsFilter {
   endpointId: string
   outcome: CallLogOutcomeFilter
   page: number
+  appKeyword?: string
+  endpointKeyword?: string
+  payloadKeyword?: string
+  requestKeyword?: string
+  responseKeyword?: string
+  startTime?: string
+  endTime?: string
 }
 
 export const PAGE_SIZE = 50
@@ -65,8 +72,25 @@ export function parseCallLogsQuery(query: Record<string, unknown>): CallLogsFilt
     rawOutcome === 'success' || rawOutcome === 'failed' || rawOutcome === 'unknown' ? rawOutcome : 'all'
 
   const page = parsePageNumber(query.page)
+  const result: CallLogsFilter = { appId, endpointId, outcome, page }
 
-  return { appId, endpointId, outcome, page }
+  const appKeyword = typeof query.appKeyword === 'string' ? query.appKeyword.trim() : ''
+  const endpointKeyword = typeof query.endpointKeyword === 'string' ? query.endpointKeyword.trim() : ''
+  const payloadKeyword = typeof query.payloadKeyword === 'string' ? query.payloadKeyword.trim() : ''
+  const requestKeyword = typeof query.requestKeyword === 'string' ? query.requestKeyword.trim() : ''
+  const responseKeyword = typeof query.responseKeyword === 'string' ? query.responseKeyword.trim() : ''
+  const startTime = typeof query.startTime === 'string' ? query.startTime.trim() : ''
+  const endTime = typeof query.endTime === 'string' ? query.endTime.trim() : ''
+
+  if (appKeyword) result.appKeyword = appKeyword
+  if (endpointKeyword) result.endpointKeyword = endpointKeyword
+  if (payloadKeyword) result.payloadKeyword = payloadKeyword
+  if (requestKeyword) result.requestKeyword = requestKeyword
+  if (responseKeyword) result.responseKeyword = responseKeyword
+  if (startTime) result.startTime = startTime
+  if (endTime) result.endTime = endTime
+
+  return result
 }
 
 /**
@@ -78,6 +102,13 @@ export function serializeCallLogsQuery(filter: {
   endpointId?: string
   outcome?: string
   page?: number
+  appKeyword?: string
+  endpointKeyword?: string
+  payloadKeyword?: string
+  requestKeyword?: string
+  responseKeyword?: string
+  startTime?: string
+  endTime?: string
 }): Record<string, string> {
   const q: Record<string, string> = {}
   if (filter.appId?.trim()) {
@@ -88,6 +119,27 @@ export function serializeCallLogsQuery(filter: {
   }
   if (filter.outcome && filter.outcome !== 'all') {
     q.outcome = filter.outcome.trim()
+  }
+  if (filter.appKeyword?.trim()) {
+    q.appKeyword = filter.appKeyword.trim()
+  }
+  if (filter.endpointKeyword?.trim()) {
+    q.endpointKeyword = filter.endpointKeyword.trim()
+  }
+  if (filter.payloadKeyword?.trim()) {
+    q.payloadKeyword = filter.payloadKeyword.trim()
+  }
+  if (filter.requestKeyword?.trim()) {
+    q.requestKeyword = filter.requestKeyword.trim()
+  }
+  if (filter.responseKeyword?.trim()) {
+    q.responseKeyword = filter.responseKeyword.trim()
+  }
+  if (filter.startTime?.trim()) {
+    q.startTime = filter.startTime.trim()
+  }
+  if (filter.endTime?.trim()) {
+    q.endTime = filter.endTime.trim()
   }
   if (filter.page !== undefined && filter.page > 1) {
     q.page = String(filter.page)
