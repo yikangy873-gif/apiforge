@@ -242,6 +242,7 @@ public final class Platform implements AutoCloseable {
     private void applyCacheMutations(Object result, RouteCacheMutationJournal journal) {
         if (!routeCache.enabled() || journal == null || journal.isEmpty()) return;
         try {
+            routeCache.noteCatalogCommit();
             routeCache.apply(journal, path -> loadInvocationRoot("", path));
             if (result instanceof Map<?, ?> map) ((Map<Object, Object>) map).put("cacheReady", true);
         } catch (RuntimeException error) {

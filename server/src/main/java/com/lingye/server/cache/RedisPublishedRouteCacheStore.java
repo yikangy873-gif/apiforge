@@ -36,5 +36,6 @@ public final class RedisPublishedRouteCacheStore implements PublishedRouteCacheS
         return "OK".equalsIgnoreCase(result);
     }
     @Override public void release(String key, String token) { commands.eval(RELEASE, ScriptOutputType.INTEGER, new String[]{key}, token); }
+    @Override public long increment(String key) { return commands.incr(key); }
     @Override public void close() { try { connection.close(); } finally { client.shutdown(); } }
 }

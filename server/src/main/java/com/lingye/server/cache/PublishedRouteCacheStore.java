@@ -10,5 +10,7 @@ public interface PublishedRouteCacheStore extends AutoCloseable {
     void delete(String key);
     boolean tryAcquire(String key, String token, Duration ttl);
     void release(String key, String token);
+    /** Monotonic catalog version used to fence a full rebuild against newer commits. */
+    default long increment(String key) { throw new UnsupportedOperationException("store does not support counters"); }
     @Override default void close() {}
 }

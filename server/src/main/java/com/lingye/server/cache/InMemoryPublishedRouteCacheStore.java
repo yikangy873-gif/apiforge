@@ -28,6 +28,16 @@ public final class InMemoryPublishedRouteCacheStore implements PublishedRouteCac
         }
     }
     @Override public void release(String key, String token) { values.computeIfPresent(key, (k, v) -> v.value.equals(token) ? null : v); }
+    @Override public long increment(String key) {
+        for (;;) {
+            Entry old = values.get(key);
+            long current = old == null ? 0 : Long.parseLong(old.value);
+            Entry next = entry(Long.toString(current + 1), Duration.ZERO);
+            if (old == null) {
+                if (values.putIfAbsent(key, next) == null) return current + 1;
+            } else if (values.replace(key, old, next)) return current + 1;
+        }
+    }
 
     public void setActiveNamespace(String namespace) { put(ACTIVE, namespace, Duration.ZERO); }
     public Optional<String> getActiveNamespace() { return get(ACTIVE); }

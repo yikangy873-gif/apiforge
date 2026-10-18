@@ -104,6 +104,22 @@ class PublishedRouteCacheTest {
         assertEquals(false, cache.status().get("healthy"));
     }
 
+    @Test
+    void rebuildDoesNotSwitchNamespaceWhenCatalogChangesDuringLoad(@TempDir Path temp) {
+        InMemoryPublishedRouteCacheStore store = new InMemoryPublishedRouteCacheStore();
+        PublishedRouteCache cache = new PublishedRouteCache(config(), SecretBox.load(temp), JSON, store);
+        cache.refreshAfterCommit("/old", () -> JSON.createObjectNode().put("version", 1));
+        String before = store.get("test:route:active").orElseThrow();
+
+        PublishedRouteCache.RefreshResult result = cache.rebuildAll(() -> {
+            cache.noteCatalogCommit();
+            return Map.of("/new", JSON.createObjectNode().put("version", 2));
+        });
+
+        assertFalse(result.cacheReady());
+        assertEquals(before, store.get("test:route:active").orElseThrow());
+    }
+
     private static PublishedRouteCacheConfig config() {
         return new PublishedRouteCacheConfig(PublishedRouteCacheConfig.Mode.REDIS, "redis://unused", "test:route:",
                 Duration.ZERO, Duration.ofMillis(100), Duration.ofSeconds(2), Duration.ZERO, Duration.ZERO);

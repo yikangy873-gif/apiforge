@@ -31,7 +31,7 @@ public final class PublishedRouteCache implements AutoCloseable {
     private final PublishedRouteCacheStore store;
     private final ConcurrentHashMap<String, CompletableFuture<Void>> singleFlights = new ConcurrentHashMap<>();
     private final AtomicLong hits = new AtomicLong(), misses = new AtomicLong(), backfills = new AtomicLong(), waiters = new AtomicLong();
-    private final AtomicLong failures = new AtomicLong(), invalidations = new AtomicLong();
+    private final AtomicLong failures = new AtomicLong(), invalidations = new AtomicLong(), epochConflicts = new AtomicLong();
     private volatile Instant lastFailureAt;
 
     public PublishedRouteCache(PublishedRouteCacheConfig config, SecretBox secrets, ObjectMapper mapper, PublishedRouteCacheStore store) {
@@ -135,21 +135,38 @@ public final class PublishedRouteCache implements AutoCloseable {
         String token = UUID.randomUUID().toString();
         String lock = leaseKey("rebuild");
         if (!store.tryAcquire(lock, token, config.lease())) throw unavailable("已有全量缓存刷新正在进行", null);
-        String namespace = UUID.randomUUID().toString();
+        String namespace = null;
         int written = 0;
         try {
-            Map<String, ObjectNode> routes = authoritativeLoad.get();
-            for (Map.Entry<String, ObjectNode> entry : routes.entrySet()) {
-                String path = normalize(entry.getKey());
-                String hash = hash(path);
-                store.put(routeKey(namespace, hash), encode(path, entry.getValue()), config.ttl());
-                store.put(knownKey(namespace, hash), "1", Duration.ZERO);
-                written++;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                namespace = UUID.randomUUID().toString();
+                written = 0;
+                long epoch = catalogEpoch();
+                Map<String, ObjectNode> routes = authoritativeLoad.get();
+                for (Map.Entry<String, ObjectNode> entry : routes.entrySet()) {
+                    String path = normalize(entry.getKey());
+                    String hash = hash(path);
+                    store.put(routeKey(namespace, hash), encode(path, entry.getValue()), config.ttl());
+                    store.put(knownKey(namespace, hash), "1", Duration.ZERO);
+                    written++;
+                }
+                if (catalogEpoch() != epoch) {
+                    epochConflicts.incrementAndGet();
+                    continue;
+                }
+                store.put(activeKey(), namespace, Duration.ZERO);
+                return new RefreshResult(true, written, 0, namespace);
             }
-            store.put(activeKey(), namespace, Duration.ZERO);
-            return new RefreshResult(true, written, 0, namespace);
+            return new RefreshResult(false, written, 1, namespace);
         } catch (RuntimeException error) { failures.incrementAndGet(); lastFailureAt = Instant.now(); return new RefreshResult(false, written, 1, namespace); }
         finally { store.release(lock, token); }
+    }
+
+    /** Called after a committed catalog mutation and before applying its route journal. */
+    public void noteCatalogCommit() {
+        if (!enabled()) return;
+        try { store.increment(epochKey()); }
+        catch (RuntimeException error) { failures.incrementAndGet(); lastFailureAt = Instant.now(); throw unavailable("缓存版本围栏更新失败", error); }
     }
 
     public Map<String, Object> status() {
@@ -163,7 +180,8 @@ public final class PublishedRouteCache implements AutoCloseable {
         result.put("activeNamespace", activeNamespace);
         result.put("hits", hits.get()); result.put("misses", misses.get()); result.put("backfills", backfills.get());
         result.put("singleFlightWaiters", waiters.get()); result.put("backendFailures", failures.get());
-        result.put("invalidations", invalidations.get()); result.put("lastFailureAt", lastFailureAt == null ? null : lastFailureAt.toString());
+        result.put("invalidations", invalidations.get()); result.put("epochConflicts", epochConflicts.get());
+        result.put("lastFailureAt", lastFailureAt == null ? null : lastFailureAt.toString());
         return result;
     }
 
@@ -202,10 +220,12 @@ public final class PublishedRouteCache implements AutoCloseable {
         catch (Exception error) { throw unavailable("接口缓存载荷无法读取", error); }
     }
     private String activeKey() { return config.prefix() + "active"; }
+    private String epochKey() { return config.prefix() + "catalog-epoch"; }
     private String routeKey(String namespace, String hash) { return config.prefix() + namespace + ":route:" + hash; }
     private String knownKey(String namespace, String hash) { return config.prefix() + namespace + ":known:" + hash; }
     private String invalidKey(String namespace, String hash) { return config.prefix() + namespace + ":invalid:" + hash; }
     private String leaseKey(String suffix) { return config.prefix() + "lease:" + suffix; }
+    private long catalogEpoch() { return store.get(epochKey()).map(Long::parseLong).orElse(0L); }
     private static String normalize(String value) { String path = EndpointRoutePolicy.routingKey(value); return path == null ? "" : path; }
     private static String hash(String value) { try { byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)); StringBuilder out = new StringBuilder(); for (byte item : digest) out.append(String.format("%02x", item)); return out.toString(); } catch (Exception error) { throw new IllegalStateException(error); } }
     private static void sleep(Duration duration) { if (duration == null || duration.isZero()) return; try { Thread.sleep(duration.toMillis()); } catch (InterruptedException error) { Thread.currentThread().interrupt(); throw unavailable("接口缓存刷新被中断", error); } }
