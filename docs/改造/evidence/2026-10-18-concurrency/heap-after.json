@@ -1,0 +1,15 @@
+{
+  "heapMaximumBytes" : 100663296,
+  "requestedFieldBytes" : 134217728,
+  "outcome" : "未知",
+  "error" : "结果未知",
+  "limit" : null,
+  "committed" : false,
+  "rollbackAcknowledged" : false,
+  "attempts" : 1,
+  "observedBusinessRows" : 0,
+  "subsequentQueryPassed" : true,
+  "ownedPostgresStopped" : true,
+  "sumOfHeapPoolPeakBytes" : 25887192,
+  "peakDefinition" : "sum of each heap pool peak; peaks need not occur simultaneously"
+}

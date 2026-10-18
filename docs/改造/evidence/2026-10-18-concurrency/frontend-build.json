@@ -1,0 +1,17 @@
+{
+  "commit": "3c752931fce26f531e0036a15da5e89169ebe41b",
+  "frontendSourceTree": "294c8339a45a11dc31d3024438ecba88f410ea7c",
+  "independentTests": 639,
+  "testFiles": 49,
+  "failures": 0,
+  "durationSeconds": 4.13,
+  "testCommand": "npm test",
+  "buildCommand": "npm run build",
+  "typeCheckAndBuildPassed": true,
+  "diffCheckPassed": true,
+  "implementation": "actual agy CLI",
+  "independentLogsDirectory": "/tmp/lingye-concurrency-20261018",
+  "warnings": [
+    "existing Vite chunk size > 500 kB"
+  ]
+}

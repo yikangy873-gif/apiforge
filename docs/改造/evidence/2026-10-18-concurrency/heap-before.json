@@ -1,0 +1,15 @@
+{
+  "heapMaximumBytes" : 100663296,
+  "requestedFieldBytes" : 134217728,
+  "outcome" : "失败",
+  "error" : "语句执行失败：获取查询结果时出现内存不足。后续语句未执行，已回滚",
+  "limit" : null,
+  "committed" : false,
+  "rollbackAcknowledged" : true,
+  "attempts" : 1,
+  "observedBusinessRows" : 0,
+  "subsequentQueryPassed" : true,
+  "ownedPostgresStopped" : true,
+  "sumOfHeapPoolPeakBytes" : 25710064,
+  "peakDefinition" : "sum of each heap pool peak; peaks need not occur simultaneously"
+}

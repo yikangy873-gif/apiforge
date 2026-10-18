@@ -1,0 +1,11 @@
+{
+  "backendCommit": "40fcb261e0ffec2e90e56ffc955be6217b9b82d9",
+  "mainSourceTree": "a5dbd5b29864b53aab262827a174251da48eb103",
+  "cleanVerifyTests": 470,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "jarSha256": "7f516877bcd7aa27b60f4db47541ddad164bd8126ef0693d47b622bb950f76fd",
+  "platformClassSha256": "e8af68499bbf58c5294106c2ef9820930f8379d1fa03353c1ef6e434a4107b7b",
+  "postAsyncAssertionRegressionTests": 15
+}

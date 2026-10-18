@@ -30,6 +30,8 @@ public final class ResultMemoryHeapAcceptance {
                         "POST", null), Map.of(), new ScriptExecutor.Limits(15, 10, 10), session, true);
                 require(!report.ok() && !report.committed(), "Oversized result must never commit");
                 evidence.put("outcome", report.outcome());
+                evidence.put("error", report.error());
+                evidence.put("limit", report.limit());
                 evidence.put("committed", report.committed());
                 evidence.put("rollbackAcknowledged", report.rolledBack());
                 evidence.put("attempts", report.attempts());

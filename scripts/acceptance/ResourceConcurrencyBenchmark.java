@@ -338,7 +338,9 @@ public final class ResourceConcurrencyBenchmark {
             for (var entry : business.entrySet()) {
                 String source = entry.getKey().split("@", 2)[0];
                 String label = sourceNames.getOrDefault(source, "business_other") + "@" + entry.getKey().split("@", 2)[1];
-                result.put(label, (HikariDataSource) field(entry.getValue(), "ds"));
+                Object pool = entry.getValue();
+                if (!(pool instanceof com.lingye.server.datasource.BusinessDataSourcePool)) pool = field(pool, "pool");
+                result.put(label, (HikariDataSource) field(pool, "ds"));
             }
             Object repository = field(platform, "repository");
             result.put("catalog_read", (HikariDataSource) field(repository, "readers"));
