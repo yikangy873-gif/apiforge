@@ -174,6 +174,9 @@ public final class ContractServer implements AutoCloseable {
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/test")) return platform.testEndpoint(seg(path, 3), seg(path, 5), body,requestId);
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/publish")) return platform.publish(seg(path, 3), seg(path, 5), body);
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/offline")) return platform.offline(seg(path, 3), seg(path, 5));
+        if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/cache/refresh")) return platform.refreshEndpointCache(seg(path, 3), seg(path, 5));
+        if ("POST".equals(method) && "/api/cache/published/refresh-all".equals(path)) return platform.refreshPublishedRouteCache();
+        if ("GET".equals(method) && "/api/cache/published/status".equals(path)) return platform.publishedRouteCacheStatus();
         if ("POST".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/rollback")) return platform.rollback(seg(path, 3), seg(path, 5), body);
         if ("POST".equals(method) && path.matches("/api/datasources/[^/]+/invalidate-active")) return platform.invalidateActive(seg(path, 3));
         if ("GET".equals(method) && path.matches("/api/apps/[^/]+/endpoints/[^/]+/calls")) {

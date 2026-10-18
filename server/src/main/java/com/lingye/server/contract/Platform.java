@@ -13,6 +13,11 @@ import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.PgConnectionTester;
 import com.lingye.server.datasource.PgConnections;
 import com.lingye.server.datasource.SecretBox;
+import com.lingye.server.cache.PublishedRouteCache;
+import com.lingye.server.cache.PublishedRouteCacheConfig;
+import com.lingye.server.cache.PublishedRouteCacheStore;
+import com.lingye.server.cache.RedisPublishedRouteCacheStore;
+import com.lingye.server.cache.RouteCacheMutationJournal;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.sql.ExecutionReport;
 import com.lingye.server.sql.ExecutionDeadline;
@@ -84,6 +89,8 @@ public final class Platform implements AutoCloseable {
     private Platform callOwner;
     private long executionStartedNanos;
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+    private final PublishedRouteCache routeCache;
+    private RouteCacheMutationJournal activeCacheJournal;
 
     public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions) {
         this(dataDir, connections, versions, sessions, null);
@@ -100,6 +107,7 @@ public final class Platform implements AutoCloseable {
         this.pools = new com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry(businessSettings.sourceRevisionCapacity(), businessSettings.testRevisionCapacity());
         if (repository != null) repository.retain();
         com.lingye.server.store.DurableCallLogStore initializedCallLogs = null;
+        PublishedRouteCache initializedRouteCache = null;
         try {
             Files.createDirectories(dataDir);
             this.dataDir = dataDir;
@@ -107,6 +115,10 @@ public final class Platform implements AutoCloseable {
             this.errorLog = dataDir.resolve("error.log");
             this.callLogMax = callLogMaxFromEnv();
             this.secrets = SecretBox.load(dataDir);
+            PublishedRouteCacheConfig cacheConfig = repository == null ? PublishedRouteCacheConfig.disabled() : PublishedRouteCacheConfig.fromEnvironment();
+            PublishedRouteCacheStore cacheStore = cacheConfig.enabled() ? new RedisPublishedRouteCacheStore(cacheConfig) : null;
+            initializedRouteCache = new PublishedRouteCache(cacheConfig, this.secrets, this.mapper, cacheStore);
+            this.routeCache = initializedRouteCache;
             this.audit = new AuditLog();
             this.connections = connections;
             this.versions = versions;
@@ -118,10 +130,12 @@ public final class Platform implements AutoCloseable {
             else try (var transaction = repository.beginRead()) { loadRoot(transaction.read()); transaction.commit(); }
         } catch (RuleException e) {
             if (initializedCallLogs != null) initializedCallLogs.close();
+            try { if (initializedRouteCache != null) initializedRouteCache.close(); } catch (Exception ignored) {}
             if (repository != null) repository.release();
             throw e;
         } catch (Exception e) {
             if (initializedCallLogs != null) initializedCallLogs.close();
+            try { if (initializedRouteCache != null) initializedRouteCache.close(); } catch (Exception ignored) {}
             if (repository != null) repository.release();
             throw new IllegalStateException("无法打开目录", e);
         }
@@ -134,6 +148,7 @@ public final class Platform implements AutoCloseable {
         this.dataDir = owner.dataDir; this.file = owner.file; this.callLogs = owner.callLogs;
         this.errorLog = owner.errorLog; this.callLogMax = owner.callLogMax;
         this.secrets = owner.secrets; this.audit = owner.audit;
+        this.routeCache = owner.routeCache;
         this.connections = owner.connections; this.versions = owner.versions; this.sessions = owner.sessions;
         this.pooledSessions = owner.pooledSessions;
         this.listenPort = owner.listenPort; this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
@@ -165,7 +180,7 @@ public final class Platform implements AutoCloseable {
             try { pools.closeAll(); }
             finally {
                 try { callLogs.close(); }
-                finally { if (repository != null) repository.release(); }
+                finally { try { routeCache.close(); } finally { if (repository != null) repository.release(); } }
             }
         }
     }
@@ -174,15 +189,19 @@ public final class Platform implements AutoCloseable {
         if (repository == null) { synchronized (this) { return action.get(); } }
         synchronized (this) {
         if (catalogSession != null) return action.get();
+        RouteCacheMutationJournal journal = new RouteCacheMutationJournal();
+        activeCacheJournal = journal;
         try (var transaction = repository.begin()) {
             catalogSession = transaction;
             loadRoot(transaction.read());
             T result = action.get();
             transaction.commit();
+            activeCacheJournal = null;
+            applyCacheMutations(result, journal);
             return result;
         } catch (RuntimeException e) { throw e; }
         catch (Exception e) { throw new IllegalStateException("无法读取元库", e); }
-        finally { catalogSession = null; }
+        finally { catalogSession = null; if (activeCacheJournal == journal) activeCacheJournal = null; }
         }
     }
 
@@ -207,13 +226,35 @@ public final class Platform implements AutoCloseable {
         if (repository == null) return action.apply(this);
         long started = System.nanoTime();
         String path = EndpointRoutePolicy.routingKey(rawPath);
-        ObjectNode root;
-        try (var transaction = repository.beginRead()) {
-            root = transaction.readInvocation(method, path == null ? "" : path);
-            transaction.commit();
-        }
+        ObjectNode root = routeCache.enabled() ? routeCache.resolve(path == null ? "" : path) : loadInvocationRoot(method, path);
         return action.apply(new Platform(this, root, started));
     }
+
+    private ObjectNode loadInvocationRoot(String method, String path) {
+        try (var transaction = repository.beginRead()) {
+            ObjectNode root = transaction.readInvocation(method, path == null ? "" : path);
+            transaction.commit();
+            return root;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void applyCacheMutations(Object result, RouteCacheMutationJournal journal) {
+        if (!routeCache.enabled() || journal == null || journal.isEmpty()) return;
+        try {
+            routeCache.apply(journal, path -> loadInvocationRoot("", path));
+            if (result instanceof Map<?, ?> map) ((Map<Object, Object>) map).put("cacheReady", true);
+        } catch (RuntimeException error) {
+            if (result instanceof Map<?, ?> map) {
+                ((Map<Object, Object>) map).put("cacheReady", false);
+                ((Map<Object, Object>) map).put("cacheError", "发布已提交，但接口缓存尚未就绪，请刷新缓存");
+            }
+            note("route-cache", "mutation", "failed");
+        }
+    }
+
+    private void markCacheRefresh(String path) { if (activeCacheJournal != null) activeCacheJournal.refresh(path); }
+    private void markCacheInvalidate(String path) { if (activeCacheJournal != null) activeCacheJournal.invalidate(path); }
 
     private long operationDeadline(int timeoutSec) {
         return (executionStartedNanos == 0 ? System.nanoTime() : executionStartedNanos) + timeoutSec * 1_000_000_000L;
@@ -727,6 +768,7 @@ public final class Platform implements AutoCloseable {
 
     private synchronized Map<String, Object> updateAppLocal(String id, JsonNode body) {
         App app = requireApp(id);
+        List<String> oldPublishedPaths = endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).map(this::publishedRoutePath).filter(Objects::nonNull).toList();
         requireCurrentRowVersion(body, app.rowVersion);
         long updatedVersion = nextRowVersion(app.rowVersion);
         String name = requiredName(body, "应用名称");
@@ -749,6 +791,8 @@ public final class Platform implements AutoCloseable {
             app.rowVersion = oldVersion;
             throw e;
         }
+        oldPublishedPaths.forEach(this::markCacheInvalidate);
+        endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).map(this::publishedRoutePath).filter(Objects::nonNull).forEach(this::markCacheRefresh);
         note("app.update", app.name, "updated");
         return appView(app);
     }
@@ -1039,10 +1083,12 @@ public final class Platform implements AutoCloseable {
 
     private synchronized void deleteEndpointLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
+        String publishedPath = publishedRoutePath(endpoint);
         int index = endpoints.indexOf(endpoint);
         endpoints.remove(endpoint);
         try { save(); }
         catch (RuntimeException error) { endpoints.add(index, endpoint); throw error; }
+        markCacheInvalidate(publishedPath);
         note("endpoint.delete", endpoint.name, "deleted");
     }
 
@@ -1184,6 +1230,7 @@ public final class Platform implements AutoCloseable {
                 endpoint.updatedAt = endpoint.publishedAt;
                 ensureRoutesUnique();
                 callUrl = buildCallUrl(endpoint);
+                markCacheRefresh(publishedRoutePath(endpoint));
                 message = "发布成功。正式调用地址：" + callUrl;
                 save();
             } catch (RuntimeException e) {
@@ -1215,6 +1262,7 @@ public final class Platform implements AutoCloseable {
     private synchronized Map<String, Object> offlineLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
         boolean was = endpoint.published;
+        String publishedPath = publishedRoutePath(endpoint);
         PublishedMemory before = PublishedMemory.capture(endpoint);
         clearPublished(endpoint);
         endpoint.updatedAt = now();
@@ -1224,6 +1272,7 @@ public final class Platform implements AutoCloseable {
             before.restore(endpoint);
             throw e;
         }
+        markCacheInvalidate(publishedPath);
         note("endpoint.offline", endpoint.name, was ? "off" : "noop");
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
@@ -2688,6 +2737,13 @@ public final class Platform implements AutoCloseable {
         return method + " http://127.0.0.1:" + listenPort + EndpointRoutePolicy.requestPath(app.code, mode, path);
     }
 
+    private String publishedRoutePath(Endpoint endpoint) {
+        if (endpoint == null || !endpoint.published || endpoint.publishedSnapshot == null) return null;
+        App app = requireApp(endpoint.appId);
+        PublishedSnapshot snapshot = endpoint.publishedSnapshot;
+        return EndpointRoutePolicy.requestPath(app.code, snapshot.pathMode, snapshot.path);
+    }
+
     private Map<String, Object> appView(App app) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("rowVersion", app.rowVersion);
@@ -3196,6 +3252,34 @@ public final class Platform implements AutoCloseable {
         });
     }
     public Map<String, Object> offline(String appId, String id) { return catalogOperation(() -> offlineLocal(appId, id)); }
+    public Map<String, Object> refreshEndpointCache(String appId, String id) {
+        if (!routeCache.enabled()) throw new RuleException(503, "已发布接口缓存未启用", null, null, null, RuleException.newErrorId(), "ROUTE_CACHE_UNAVAILABLE");
+        return catalogRead(current -> {
+            Endpoint endpoint = current.requireEndpoint(appId, id);
+            String path = current.publishedRoutePath(endpoint);
+            if (path == null) throw RuleException.bad("接口当前未发布");
+            routeCache.refreshAfterCommit(path, () -> loadInvocationRoot("", path));
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("cacheReady", true); result.put("requestPath", path); result.put("message", "接口缓存已刷新");
+            return result;
+        });
+    }
+    public Map<String, Object> refreshPublishedRouteCache() {
+        if (!routeCache.enabled()) throw new RuleException(503, "已发布接口缓存未启用", null, null, null, RuleException.newErrorId(), "ROUTE_CACHE_UNAVAILABLE");
+        PublishedRouteCache.RefreshResult result = routeCache.rebuildAll(() -> {
+            try (var transaction = repository.beginRead()) {
+                Map<String, ObjectNode> roots = transaction.readInvocationBuckets();
+                transaction.commit();
+                return roots;
+            }
+        });
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("cacheReady", result.cacheReady()); response.put("written", result.written());
+        response.put("failed", result.failed()); response.put("namespace", result.namespace());
+        response.put("message", result.cacheReady() ? "已完成全部接口缓存刷新" : "全量缓存刷新失败");
+        return response;
+    }
+    public Map<String, Object> publishedRouteCacheStatus() { return routeCache.status(); }
     public Map<String, Object> rollback(String appId, String id, JsonNode body) { return catalogOperation(() -> rollbackLocal(appId, id, body)); }
     public List<Map<String, Object>> listRevisions(String appId, String id) { return catalogRead(p -> p.listRevisionsLocal(appId, id)); }
 

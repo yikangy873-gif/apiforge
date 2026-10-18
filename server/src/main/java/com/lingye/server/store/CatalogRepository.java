@@ -1,6 +1,7 @@
 package com.lingye.server.store;
 
 import tools.jackson.databind.node.ObjectNode;
+import java.util.Map;
 
 /** Transactional catalog boundary. A session holds a consistent catalog until commit/close. */
 public interface CatalogRepository extends AutoCloseable {
@@ -16,6 +17,8 @@ public interface CatalogRepository extends AutoCloseable {
         ObjectNode read();
         /** Minimal catalog containing the route candidates for one invocation. */
         default ObjectNode readInvocation(String method, String requestPath) { return read(); }
+        /** All route buckets for the administrative cache rebuild path. */
+        default Map<String, ObjectNode> readInvocationBuckets() { return Map.of(); }
         void save(ObjectNode catalog);
         void commit();
         @Override void close();

@@ -1,0 +1,40 @@
+package com.lingye.server.cache;
+
+import io.lettuce.core.RedisClient;
+import io.lettuce.core.ScriptOutputType;
+import io.lettuce.core.SetArgs;
+import io.lettuce.core.api.StatefulRedisConnection;
+import io.lettuce.core.api.sync.RedisCommands;
+import java.time.Duration;
+import java.util.Optional;
+
+/** Lettuce-backed store. Business payload encoding stays in PublishedRouteCache. */
+public final class RedisPublishedRouteCacheStore implements PublishedRouteCacheStore {
+    private static final String RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+    private final RedisClient client;
+    private final StatefulRedisConnection<String, String> connection;
+    private final RedisCommands<String, String> commands;
+    private final Duration timeout;
+
+    public RedisPublishedRouteCacheStore(PublishedRouteCacheConfig config) {
+        this.timeout = config.commandTimeout();
+        this.client = RedisClient.create(config.url());
+        this.client.setDefaultTimeout(timeout);
+        this.connection = client.connect();
+        this.commands = connection.sync();
+        commands.ping();
+    }
+
+    @Override public Optional<String> get(String key) { return Optional.ofNullable(commands.get(key)); }
+    @Override public void put(String key, String value, Duration ttl) {
+        if (ttl == null || ttl.isZero()) commands.set(key, value);
+        else commands.set(key, value, SetArgs.Builder.ex(ttl));
+    }
+    @Override public void delete(String key) { commands.del(key); }
+    @Override public boolean tryAcquire(String key, String token, Duration ttl) {
+        String result = commands.set(key, token, SetArgs.Builder.nx().ex(ttl));
+        return "OK".equalsIgnoreCase(result);
+    }
+    @Override public void release(String key, String token) { commands.eval(RELEASE, ScriptOutputType.INTEGER, new String[]{key}, token); }
+    @Override public void close() { try { connection.close(); } finally { client.shutdown(); } }
+}

@@ -246,6 +246,22 @@ public final class PostgresCatalogRepository implements CatalogRepository {
                 return root;
             } catch (Exception error) { throw failure(error); }
         }
+        @Override public Map<String, ObjectNode> readInvocationBuckets() {
+            Map<String, ObjectNode> result = new LinkedHashMap<>();
+            try (var query = c.createStatement(); var rows = query.executeQuery("""
+                    SELECT DISTINCT request_path FROM ly_active_route
+                    UNION
+                    SELECT DISTINCT CASE WHEN d.path_mode='custom' THEN d.path ELSE '/api/open/'||a.code||d.path END
+                      FROM ly_endpoint_draft_state d JOIN ly_endpoint e ON e.id=d.endpoint_id JOIN ly_app a ON a.id=e.app_id
+                     WHERE NOT EXISTS (SELECT 1 FROM ly_active_route ar WHERE ar.endpoint_id=e.id)
+                    """)) {
+                while (rows.next()) {
+                    String path = rows.getString(1);
+                    if (path != null && !path.isBlank()) result.put(path, readInvocation("", path));
+                }
+                return result;
+            } catch (Exception error) { throw failure(error); }
+        }
         private static ObjectNode invocationApp(JsonNode row) {
             return JSON.createObjectNode().put("id", row.path("id").asString()).put("name", row.path("name").asString())
                     .put("code", row.path("code").asString()).put("createdAt", row.path("created_at").asString())
