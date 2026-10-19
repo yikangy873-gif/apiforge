@@ -9,6 +9,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.ArrayList;
@@ -32,6 +33,20 @@ class PublishedRouteCacheTest {
         ObjectNode result = cache.resolve("/api/open/demo/query");
         assertEquals(2, result.path("schemaVersion").asInt());
         assertNotSame(root, result);
+    }
+
+    @Test
+    void refreshTimeReadsRoutePayloadTimestampAndDisappearsAfterInvalidation(@TempDir Path temp) {
+        InMemoryPublishedRouteCacheStore store = new InMemoryPublishedRouteCacheStore();
+        PublishedRouteCache cache = new PublishedRouteCache(config(), SecretBox.load(temp), JSON, store);
+        cache.refreshAfterCommit("/timestamped", () -> JSON.createObjectNode().put("version", 1));
+
+        String refreshedAt = cache.refreshTime("/timestamped").orElseThrow();
+        assertDoesNotThrow(() -> Instant.parse(refreshedAt));
+        assertTrue(cache.refreshTime("/missing").isEmpty());
+
+        cache.invalidateAfterCommit("/timestamped");
+        assertTrue(cache.refreshTime("/timestamped").isEmpty());
     }
 
     @Test

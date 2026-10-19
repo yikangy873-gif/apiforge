@@ -189,6 +189,22 @@ public final class PublishedRouteCache implements AutoCloseable {
         finally { store.release(lock, token); }
     }
 
+    /** Reads the timestamp embedded in a published route payload without affecting hit/miss metrics. */
+    public Optional<String> refreshTime(String requestPath) {
+        if (!enabled()) return Optional.empty();
+        String path = normalize(requestPath);
+        try {
+            Optional<String> namespace = store.get(activeKey());
+            if (namespace.isEmpty()) return Optional.empty();
+            Optional<String> payload = store.get(routeKey(namespace.get(), hash(path)));
+            if (payload.isEmpty()) return Optional.empty();
+            String loadedAt = decodeEnvelope(payload.get(), path).path("loadedAt").asString("").trim();
+            return loadedAt.isBlank() ? Optional.empty() : Optional.of(loadedAt);
+        } catch (RuntimeException ignored) {
+            return Optional.empty();
+        }
+    }
+
     private void recordRebuild(boolean success, int routeCount, int written, int failed, long startedAt) {
         if (success) rebuilds.incrementAndGet(); else rebuildFailures.incrementAndGet();
         lastRebuildAt = Instant.now();
@@ -254,10 +270,16 @@ public final class PublishedRouteCache implements AutoCloseable {
         } catch (Exception error) { throw new IllegalStateException("无法编码接口缓存", error); }
     }
     private ObjectNode decode(String payload, String expectedPath) {
+        JsonNode envelope = decodeEnvelope(payload, expectedPath);
+        return (ObjectNode) envelope.path("root");
+    }
+    private JsonNode decodeEnvelope(String payload, String expectedPath) {
         try {
             JsonNode envelope = mapper.readTree(secrets.decrypt(payload));
-            if (!envelope.isObject() || envelope.path("schema").asInt(-1) != 1 || !expectedPath.equals(envelope.path("requestPath").asString()) || !envelope.path("root").isObject()) throw unavailable("接口缓存载荷无效", null);
-            return (ObjectNode) envelope.path("root");
+            if (!envelope.isObject() || envelope.path("schema").asInt(-1) != 1
+                    || !expectedPath.equals(envelope.path("requestPath").asString())
+                    || !envelope.path("root").isObject()) throw unavailable("接口缓存载荷无效", null);
+            return envelope;
         } catch (RuleException error) { throw error; }
         catch (Exception error) { throw unavailable("接口缓存载荷无法读取", error); }
     }

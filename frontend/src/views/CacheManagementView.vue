@@ -42,7 +42,17 @@ const hitRate = computed(() => {
   const total = hits + misses
   return total > 0 ? `${((hits / total) * 100).toFixed(1)}%` : '暂无数据'
 })
-const latestRefresh = computed(() => formatRefreshTime(status.value?.lastRebuildAt))
+const latestRefresh = computed(() => {
+  const timestamps = filteredRows.value
+    .map(row => row.cacheRefreshedAt)
+    .filter((value): value is string => Boolean(value))
+    .sort((left, right) => Date.parse(right) - Date.parse(left))
+  return formatRefreshTime(timestamps[0])
+})
+
+function refreshTimeFor(row?: CacheRow): string {
+  return row?.cacheRefreshedAt || ''
+}
 
 function cacheState(row: CacheRow): 'cached' | 'uncached' {
   return rowState.value[row.id] || (healthy.value ? 'cached' : 'uncached')
@@ -119,7 +129,7 @@ async function refreshRow(row: CacheRow) {
     if (!result.cacheReady) throw new Error(result.message || '接口缓存未就绪')
     rowState.value = { ...rowState.value, [row.id]: 'cached' }
     notice.value = `接口「${row.name}」缓存已刷新`
-    await loadStatus()
+    await reload()
   } catch (err) {
     notice.value = err instanceof Error ? err.message : '接口缓存刷新失败'
   } finally {
@@ -145,7 +155,7 @@ async function refreshSelected() {
       }
     }
     notice.value = `已刷新 ${success} 个接口${failed ? `，失败 ${failed} 个` : ''}`
-    await loadStatus()
+    await reload()
   } finally {
     busyAction.value = ''
   }
@@ -161,7 +171,7 @@ async function refreshAll() {
     rowState.value = Object.fromEntries(publishedRows.value.map(row => [row.id, 'cached']))
     selectedIds.value = new Set()
     notice.value = result.message || `全部缓存已刷新，成功写入 ${result.written} 个`
-    await loadStatus()
+    await reload()
   } catch (err) {
     notice.value = err instanceof Error ? err.message : '全量缓存刷新失败'
   } finally {
@@ -178,6 +188,8 @@ defineExpose({
   status,
   hitRate,
   latestRefresh,
+  refreshTimeFor,
+  formatRefreshTime,
   search,
   appFilter,
   cacheFilter,
@@ -243,8 +255,8 @@ onMounted(reload)
         <span class="stat-badge verify" :title="statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存')">
           <Info :size="12" /> {{ statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存') }}
         </span>
-        <span class="stat-badge refresh-time" title="全量缓存最近完成时间">
-          全量缓存最近完成时间
+        <span class="stat-badge refresh-time" title="当前已发布接口最近一次缓存刷新时间">
+          接口缓存最近完成时间
         </span>
       </div>
     </div>
@@ -367,7 +379,7 @@ onMounted(reload)
                 </span>
               </td>
               <td>
-                <span class="refresh-time-text">{{ latestRefresh }}</span>
+                <span class="refresh-time-text">{{ formatRefreshTime(row.cacheRefreshedAt) }}</span>
               </td>
               <td style="text-align: right">
                 <button

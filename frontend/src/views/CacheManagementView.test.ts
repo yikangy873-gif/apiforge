@@ -75,6 +75,9 @@ const status = {
   lastRebuildAt: '2026-10-18T12:00:00Z',
 }
 
+;(endpoints[0] as EndpointSummary & { cacheRefreshedAt?: string }).cacheRefreshedAt = '2026-10-19T12:05:00Z'
+;(endpoints[2] as EndpointSummary & { cacheRefreshedAt?: string }).cacheRefreshedAt = '2026-10-19T12:03:00Z'
+
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/cache-management', query: {} }),
   useRouter: () => ({ push: vi.fn() }),
@@ -161,6 +164,17 @@ describe('CacheManagementView 已发布接口缓存管理', () => {
     state.appFilter = 'all'
     state.search = '用户'
     expect(state.filteredRows).toHaveLength(1)
+  })
+
+  it('按接口自己的缓存刷新时间展示，并忽略全量刷新时间', async () => {
+    const { state } = await mountView()
+
+    const first = state.rows.find((row: EndpointSummary) => row.id === 'ep-order-list')
+    const second = state.rows.find((row: EndpointSummary) => row.id === 'ep-user-list')
+    expect(state.refreshTimeFor(first)).toBe('2026-10-19T12:05:00Z')
+    expect(state.refreshTimeFor(second)).toBe('2026-10-19T12:03:00Z')
+    expect(state.latestRefresh).toBe(state.formatRefreshTime('2026-10-19T12:05:00Z'))
+    expect(state.latestRefresh).not.toBe(state.formatRefreshTime(status.lastRebuildAt))
   })
 
   it('支持单接口和全量刷新', async () => {

@@ -2801,6 +2801,7 @@ public final class Platform implements AutoCloseable {
         view.put("testCurrent", hasCurrentTest(endpoint));
         view.put("published", endpoint.published);
         view.put("publishedAt", endpoint.publishedAt);
+        view.put("cacheRefreshedAt", endpoint.published ? routeCache.refreshTime(publishedRoutePath(endpoint)).orElse(null) : null);
         view.put("responseScript", endpoint.responseScript);
         view.put("responseEncoding", endpoint.responseEncoding);
         view.put("responseShape", endpoint.responseShape == null || endpoint.responseShape.isBlank() ? "rows" : endpoint.responseShape);
@@ -2846,6 +2847,7 @@ public final class Platform implements AutoCloseable {
         view.put("outputFields", endpoint.outputFields);
         view.put("published", endpoint.published);
         view.put("publishedAt", endpoint.publishedAt);
+        view.put("cacheRefreshedAt", endpoint.published ? routeCache.refreshTime(publishedRoutePath(endpoint)).orElse(null) : null);
         view.put("publishedRevisionId", endpoint.publishedRevisionId);
         view.put("publishedRevisionNumber", endpoint.publishedRevisionNumber);
         view.put("publishedContract", publishedContract(endpoint));
@@ -3262,6 +3264,7 @@ public final class Platform implements AutoCloseable {
             routeCache.refreshAfterCommit(path, () -> loadInvocationRoot("", path));
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("cacheReady", true); result.put("requestPath", path); result.put("message", "接口缓存已刷新");
+            routeCache.refreshTime(path).ifPresent(value -> result.put("cacheRefreshedAt", value));
             return result;
         });
     }

@@ -903,6 +903,7 @@ export function createSqlAsset(appId: string, body: import('../types').SqlAssetI
 export interface RefreshEndpointCacheResult {
   cacheReady: boolean
   requestPath?: string
+  cacheRefreshedAt?: string | null
   message?: string
   [key: string]: unknown
 }

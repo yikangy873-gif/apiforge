@@ -74,6 +74,8 @@ export interface EndpointSummary {
   /** 列表摘要可选；缺省当未发布 */
   published?: boolean
   publishedAt?: string | null
+  /** Redis 中该已发布接口配置快照最近一次写入时间 */
+  cacheRefreshedAt?: string | null
   /** 列表摘要可选；缺省显示 — */
   responseEncoding?: 'legacy' | 'structured'
   responseShape?: ResponseShape
