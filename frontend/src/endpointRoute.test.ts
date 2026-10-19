@@ -167,6 +167,8 @@ describe('endpointRoute - 路径与状态码契约', () => {
       expect(shouldBypassProxy('/sql-specification')).toBe(true)
       expect(shouldBypassProxy('/model-services')).toBe(true)
       expect(shouldBypassProxy('/models')).toBe(true)
+      expect(shouldBypassProxy('/cache-management')).toBe(true)
+      expect(shouldBypassProxy('/cache-management/')).toBe(true)
     })
 
     it('对业务自定义路径、管理 API 与接口路径不 bypass，交由代理转发后端', () => {

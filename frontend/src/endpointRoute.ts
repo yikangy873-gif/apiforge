@@ -208,6 +208,9 @@ export function shouldBypassProxy(urlOrPath: string): boolean {
   if (pathname === '/models' || pathname.startsWith('/models/')) {
     return true
   }
+  if (pathname === '/cache-management' || pathname.startsWith('/cache-management/')) {
+    return true
+  }
 
   // 3. Vite 内部路径
   if (['/@vite', '/@id', '/@fs', '/@react-refresh', '/__vite', '/__open-in-editor'].some(prefix => pathname === prefix || pathname.startsWith(prefix + '/'))) {
