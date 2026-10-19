@@ -1,0 +1,33 @@
+{
+  "generatedAt": "2026-10-19",
+  "environment": {
+    "redis": "127.0.0.1:16380",
+    "backends": ["127.0.0.1:18082", "127.0.0.1:18083"],
+    "catalog": "PostgreSQL 127.0.0.1:16332/lingye_meta_ab_20261012",
+    "route": "POST /qryStaff",
+    "payload": "read-only phone lookup"
+  },
+  "sharedNamespace": {
+    "refreshWritten": 2,
+    "instanceAHealthyAfterRefresh": true,
+    "instanceBHealthyAfterRefresh": true,
+    "sameActiveNamespace": true
+  },
+  "redisFailure": {
+    "stoppedRedis": true,
+    "bothInstancesReturned": 503,
+    "errorCode": "ROUTE_CACHE_UNAVAILABLE",
+    "businessSqlExecutedDuringFailure": false
+  },
+  "recovery": {
+    "redisRestarted": true,
+    "immediateRefreshResult": "504 while Lettuce connection was still reconnecting",
+    "retryRefresh": {"cacheReady": true, "written": 2, "failed": 0},
+    "bothInstancesReturned": 202,
+    "businessCode": 200
+  },
+  "notes": [
+    "Temporary Redis and backend instances were stopped after validation.",
+    "The existing 18080 backend and 16379 Redis remained running."
+  ]
+}

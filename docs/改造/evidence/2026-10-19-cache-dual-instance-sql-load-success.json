@@ -1,0 +1,620 @@
+{
+  "generatedAt": 1792392269.260603,
+  "reports": [
+    {
+      "concurrencyPerInstance": 1,
+      "instances": [
+        18082,
+        18083
+      ],
+      "requestsPerInstance": 25,
+      "totalRequests": 50,
+      "acceptedRequests": 50,
+      "rejected429": 0,
+      "elapsedMs": 5169.67,
+      "throughputPerSecond": 9.67,
+      "httpStatusCounts": {
+        "202": 50
+      },
+      "businessCodeCounts": {
+        "200": 50
+      },
+      "latencyMsAll": {
+        "count": 50,
+        "p50": 135.73,
+        "p95": 725.11,
+        "p99": 1084.63,
+        "max": 1105.91,
+        "mean": 205.05
+      },
+      "latencyMsAccepted": {
+        "count": 50,
+        "p50": 135.73,
+        "p95": 725.11,
+        "p99": 1084.63,
+        "max": 1105.91,
+        "mean": 205.05
+      },
+      "latencyMsAcceptedByInstance": {
+        "18082": {
+          "count": 25,
+          "p50": 107.8,
+          "p95": 184.4,
+          "p99": 1084.63,
+          "max": 1105.91,
+          "mean": 193.47
+        },
+        "18083": {
+          "count": 25,
+          "p50": 144.21,
+          "p95": 418.84,
+          "p99": 725.11,
+          "max": 753.01,
+          "mean": 216.63
+        }
+      },
+      "cacheBefore": {
+        "18082": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 0,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 1,
+          "rebuildFailures": 0,
+          "lastRebuildAt": "2026-10-19T06:42:09.571019Z",
+          "lastRebuildDurationMs": 51,
+          "lastRebuildRouteCount": 2,
+          "lastRebuildWritten": 2,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "f15070c9-653c-4fa1-91ac-f2538e744d65"
+        },
+        "18083": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 0,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 0,
+          "rebuildFailures": 0,
+          "lastRebuildAt": null,
+          "lastRebuildDurationMs": -1,
+          "lastRebuildRouteCount": 0,
+          "lastRebuildWritten": 0,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "9e413041-5266-49aa-b0bd-20f74a042459"
+        }
+      },
+      "cacheAfter": {
+        "18082": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 25,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 1,
+          "rebuildFailures": 0,
+          "lastRebuildAt": "2026-10-19T06:42:09.571019Z",
+          "lastRebuildDurationMs": 51,
+          "lastRebuildRouteCount": 2,
+          "lastRebuildWritten": 2,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "7f75c8dd-c3a5-4df3-947c-fc83f9fda30b"
+        },
+        "18083": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 25,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 0,
+          "rebuildFailures": 0,
+          "lastRebuildAt": null,
+          "lastRebuildDurationMs": -1,
+          "lastRebuildRouteCount": 0,
+          "lastRebuildWritten": 0,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "71d24914-4c09-45b8-b931-583d0dae9124"
+        }
+      },
+      "cacheHitDelta": {
+        "18082": 25,
+        "18083": 25
+      },
+      "cacheMissDelta": {
+        "18082": 0,
+        "18083": 0
+      },
+      "backendFailureDelta": {
+        "18082": 0,
+        "18083": 0
+      }
+    },
+    {
+      "concurrencyPerInstance": 4,
+      "instances": [
+        18082,
+        18083
+      ],
+      "requestsPerInstance": 25,
+      "totalRequests": 50,
+      "acceptedRequests": 14,
+      "rejected429": 36,
+      "elapsedMs": 1393.3,
+      "throughputPerSecond": 35.89,
+      "httpStatusCounts": {
+        "202": 14,
+        "429": 36
+      },
+      "businessCodeCounts": {
+        "200": 14
+      },
+      "latencyMsAll": {
+        "count": 50,
+        "p50": 11.78,
+        "p95": 575.69,
+        "p99": 644.0,
+        "max": 774.51,
+        "mean": 165.72
+      },
+      "latencyMsAccepted": {
+        "count": 14,
+        "p50": 513.33,
+        "p95": 644.0,
+        "p99": 644.0,
+        "max": 774.51,
+        "mean": 518.38
+      },
+      "latencyMsAcceptedByInstance": {
+        "18082": {
+          "count": 4,
+          "p50": 513.33,
+          "p95": 644.0,
+          "p99": 644.0,
+          "max": 774.51,
+          "mean": 574.9
+        },
+        "18083": {
+          "count": 10,
+          "p50": 445.22,
+          "p95": 575.69,
+          "p99": 575.69,
+          "max": 624.41,
+          "mean": 495.77
+        }
+      },
+      "cacheBefore": {
+        "18082": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 25,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 1,
+          "rebuildFailures": 0,
+          "lastRebuildAt": "2026-10-19T06:42:09.571019Z",
+          "lastRebuildDurationMs": 51,
+          "lastRebuildRouteCount": 2,
+          "lastRebuildWritten": 2,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "a22240bd-d5e9-44ca-a77e-5edbed78d2a8"
+        },
+        "18083": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 25,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 0,
+          "rebuildFailures": 0,
+          "lastRebuildAt": null,
+          "lastRebuildDurationMs": -1,
+          "lastRebuildRouteCount": 0,
+          "lastRebuildWritten": 0,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "bf16a958-ca29-490e-b38e-4a739ff2e09a"
+        }
+      },
+      "cacheAfter": {
+        "18082": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 50,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 1,
+          "rebuildFailures": 0,
+          "lastRebuildAt": "2026-10-19T06:42:09.571019Z",
+          "lastRebuildDurationMs": 51,
+          "lastRebuildRouteCount": 2,
+          "lastRebuildWritten": 2,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "6c5b49a4-bd1d-4fb1-ad7f-08c2315bd7de"
+        },
+        "18083": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 50,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 0,
+          "rebuildFailures": 0,
+          "lastRebuildAt": null,
+          "lastRebuildDurationMs": -1,
+          "lastRebuildRouteCount": 0,
+          "lastRebuildWritten": 0,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "61d03d04-f155-4d82-81aa-49f8824d3906"
+        }
+      },
+      "cacheHitDelta": {
+        "18082": 25,
+        "18083": 25
+      },
+      "cacheMissDelta": {
+        "18082": 0,
+        "18083": 0
+      },
+      "backendFailureDelta": {
+        "18082": 0,
+        "18083": 0
+      }
+    },
+    {
+      "concurrencyPerInstance": 8,
+      "instances": [
+        18082,
+        18083
+      ],
+      "requestsPerInstance": 25,
+      "totalRequests": 50,
+      "acceptedRequests": 10,
+      "rejected429": 40,
+      "elapsedMs": 383.78,
+      "throughputPerSecond": 130.28,
+      "httpStatusCounts": {
+        "202": 10,
+        "429": 40
+      },
+      "businessCodeCounts": {
+        "200": 10
+      },
+      "latencyMsAll": {
+        "count": 50,
+        "p50": 15.11,
+        "p95": 312.8,
+        "p99": 336.28,
+        "max": 337.0,
+        "mean": 76.53
+      },
+      "latencyMsAccepted": {
+        "count": 10,
+        "p50": 289.74,
+        "p95": 336.28,
+        "p99": 336.28,
+        "max": 337.0,
+        "mean": 280.87
+      },
+      "latencyMsAcceptedByInstance": {
+        "18082": {
+          "count": 4,
+          "p50": 289.74,
+          "p95": 310.07,
+          "p99": 310.07,
+          "max": 337.0,
+          "mean": 292.38
+        },
+        "18083": {
+          "count": 6,
+          "p50": 268.33,
+          "p95": 318.35,
+          "p99": 318.35,
+          "max": 336.28,
+          "mean": 273.2
+        }
+      },
+      "cacheBefore": {
+        "18082": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 50,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 1,
+          "rebuildFailures": 0,
+          "lastRebuildAt": "2026-10-19T06:42:09.571019Z",
+          "lastRebuildDurationMs": 51,
+          "lastRebuildRouteCount": 2,
+          "lastRebuildWritten": 2,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "7bba54fa-0544-4f6b-9257-808a9ce46290"
+        },
+        "18083": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 50,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 0,
+          "rebuildFailures": 0,
+          "lastRebuildAt": null,
+          "lastRebuildDurationMs": -1,
+          "lastRebuildRouteCount": 0,
+          "lastRebuildWritten": 0,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "4834c68b-9d6c-4af7-8810-63089f1e00a9"
+        }
+      },
+      "cacheAfter": {
+        "18082": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 75,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 1,
+          "rebuildFailures": 0,
+          "lastRebuildAt": "2026-10-19T06:42:09.571019Z",
+          "lastRebuildDurationMs": 51,
+          "lastRebuildRouteCount": 2,
+          "lastRebuildWritten": 2,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "5ca03239-49c1-41c7-9b9c-cdc7d00b6ac8"
+        },
+        "18083": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 75,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 0,
+          "rebuildFailures": 0,
+          "lastRebuildAt": null,
+          "lastRebuildDurationMs": -1,
+          "lastRebuildRouteCount": 0,
+          "lastRebuildWritten": 0,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "d56c5806-14be-4366-b600-d76924828915"
+        }
+      },
+      "cacheHitDelta": {
+        "18082": 25,
+        "18083": 25
+      },
+      "cacheMissDelta": {
+        "18082": 0,
+        "18083": 0
+      },
+      "backendFailureDelta": {
+        "18082": 0,
+        "18083": 0
+      }
+    },
+    {
+      "concurrencyPerInstance": 16,
+      "instances": [
+        18082,
+        18083
+      ],
+      "requestsPerInstance": 25,
+      "totalRequests": 50,
+      "acceptedRequests": 12,
+      "rejected429": 38,
+      "elapsedMs": 530.69,
+      "throughputPerSecond": 94.22,
+      "httpStatusCounts": {
+        "202": 12,
+        "429": 38
+      },
+      "businessCodeCounts": {
+        "200": 12
+      },
+      "latencyMsAll": {
+        "count": 50,
+        "p50": 42.68,
+        "p95": 478.82,
+        "p99": 492.29,
+        "max": 506.81,
+        "mean": 114.64
+      },
+      "latencyMsAccepted": {
+        "count": 12,
+        "p50": 441.05,
+        "p95": 492.29,
+        "p99": 492.29,
+        "max": 506.81,
+        "mean": 362.9
+      },
+      "latencyMsAcceptedByInstance": {
+        "18082": {
+          "count": 6,
+          "p50": 468.5,
+          "p95": 482.54,
+          "p99": 482.54,
+          "max": 492.29,
+          "mean": 376.77
+        },
+        "18083": {
+          "count": 6,
+          "p50": 255.66,
+          "p95": 447.26,
+          "p99": 447.26,
+          "max": 506.81,
+          "mean": 349.02
+        }
+      },
+      "cacheBefore": {
+        "18082": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 75,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 1,
+          "rebuildFailures": 0,
+          "lastRebuildAt": "2026-10-19T06:42:09.571019Z",
+          "lastRebuildDurationMs": 51,
+          "lastRebuildRouteCount": 2,
+          "lastRebuildWritten": 2,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "a0f73410-a023-42bd-b1be-9b9a5520e9c4"
+        },
+        "18083": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 75,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 0,
+          "rebuildFailures": 0,
+          "lastRebuildAt": null,
+          "lastRebuildDurationMs": -1,
+          "lastRebuildRouteCount": 0,
+          "lastRebuildWritten": 0,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "de3b433e-16a3-48cf-b66a-1ca6b165f2b7"
+        }
+      },
+      "cacheAfter": {
+        "18082": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 94,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 1,
+          "rebuildFailures": 0,
+          "lastRebuildAt": "2026-10-19T06:42:09.571019Z",
+          "lastRebuildDurationMs": 51,
+          "lastRebuildRouteCount": 2,
+          "lastRebuildWritten": 2,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "d3a4f6e4-f96b-4705-a009-d2c0e521ba80"
+        },
+        "18083": {
+          "mode": "redis",
+          "healthy": true,
+          "activeNamespace": "2096dd48-0bf1-474c-97ea-2ee5e9718cf2",
+          "hits": 91,
+          "misses": 0,
+          "backfills": 0,
+          "singleFlightWaiters": 0,
+          "backendFailures": 0,
+          "invalidations": 0,
+          "epochConflicts": 0,
+          "rebuilds": 0,
+          "rebuildFailures": 0,
+          "lastRebuildAt": null,
+          "lastRebuildDurationMs": -1,
+          "lastRebuildRouteCount": 0,
+          "lastRebuildWritten": 0,
+          "lastRebuildFailed": 0,
+          "lastFailureAt": null,
+          "requestId": "25396a82-a11c-41d2-8ca5-7a272c90a6eb"
+        }
+      },
+      "cacheHitDelta": {
+        "18082": 19,
+        "18083": 16
+      },
+      "cacheMissDelta": {
+        "18082": 0,
+        "18083": 0
+      },
+      "backendFailureDelta": {
+        "18082": 0,
+        "18083": 0
+      }
+    }
+  ]
+}
