@@ -611,5 +611,8 @@ export interface RollbackResult extends Endpoint {
   ok?: boolean
   rolledBackFromRevisionId?: string
   rolledBackFromRevisionNumber?: number | null
+  cacheReady?: boolean
+  cacheRefreshedAt?: string | null
+  cacheRevisionNumber?: number | null
   message?: string
 }

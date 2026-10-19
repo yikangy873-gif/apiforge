@@ -47,6 +47,7 @@ import {
 import {
   REVISION_HISTORY_DESC,
   ROLLBACK_CONFIRM_PROMPT,
+  ROLLBACK_PUBLISH_CONFIRM_PROMPT,
   LEGACY_HISTORY_NOTICE,
   isDraftRevision,
   canRollbackRevision,
@@ -1268,6 +1269,71 @@ async function rollback(id: string) {
   }
 }
 
+async function rollbackAndPublish(id: string) {
+  if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value || conflict.value) return
+  if (endpoint.value.revisionId && id === endpoint.value.revisionId) return
+  const frozenRowVersion = api.validRowVersion(endpoint.value.rowVersion)
+  if (frozenRowVersion === undefined) {
+    errors.value = ['当前接口缺少有效版本信息，请先重新加载最新配置再直接回退发布。']
+    errorModalOpen.value = true
+    return
+  }
+  const frozenToken = session
+  const frozenAppId = app.value.id
+  const frozenEndpointId = endpoint.value.id
+  const frozenRevisionId = endpoint.value.revisionId
+  if (!await confirmAction(ROLLBACK_PUBLISH_CONFIRM_PROMPT)) return
+  if (
+    frozenToken !== session ||
+    !app.value ||
+    !endpoint.value ||
+    app.value.id !== frozenAppId ||
+    endpoint.value.id !== frozenEndpointId ||
+    api.validRowVersion(endpoint.value.rowVersion) !== frozenRowVersion ||
+    endpoint.value.revisionId !== frozenRevisionId ||
+    busy.value ||
+    refreshStateBusy.value ||
+    conflict.value
+  ) return
+
+  busy.value = 'rollback'
+  try {
+    const rolled = await api.rollbackAndPublishEndpoint(frozenAppId, frozenEndpointId, {
+      revisionId: id,
+      rowVersion: frozenRowVersion,
+    })
+    if (frozenToken !== session || !app.value || !endpoint.value || app.value.id !== frozenAppId || endpoint.value.id !== frozenEndpointId) return
+    const rolledVersion = api.validRowVersion(rolled?.rowVersion)
+    const validResult = Boolean(
+      rolled && rolled.id === frozenEndpointId && (!rolled.appId || rolled.appId === frozenAppId) &&
+      rolledVersion !== undefined && rolled.published === true
+    )
+    if (!validResult) {
+      errors.value = ['直接回退发布结果无效，已取消应用以保护当前配置。']
+      errorModalOpen.value = true
+      return
+    }
+    fill(rolled)
+    notice.value = rolled.cacheReady === false
+      ? '历史版本已发布，但缓存刷新失败，请到缓存管理页面重试。'
+      : `已回退并发布 v${rolled.publishedRevisionNumber ?? rolled.revisionNumber ?? '—'}，接口缓存已刷新。`
+    await loadRevisions()
+    await refreshOnlineState()
+  } catch (e) {
+    if (frozenToken !== session || app.value?.id !== frozenAppId || endpoint.value?.id !== frozenEndpointId) return
+    errors.value = [capture(e)]
+    if (e instanceof ApiError && e.status === 409) {
+      conflict.value = true
+      conflictType.value = 'save'
+      const serverVersion = api.readServerRowVersion(e.data)
+      errors.value = [`服务端配置已更新${serverVersion !== null ? `（版本 ${serverVersion}）` : ''}。请重新加载后再直接回退发布。`]
+    }
+    errorModalOpen.value = true
+  } finally {
+    if (frozenToken === session && busy.value === 'rollback') busy.value = ''
+  }
+}
+
 async function remove() {
   if (!endpoint.value || !app.value || busy.value || refreshStateBusy.value) return
 
@@ -1371,6 +1437,7 @@ defineExpose({
   saveAndRun,
   runTest,
   rollback,
+  rollbackAndPublish,
   remove,
   busy,
   dirty,
@@ -1953,6 +2020,7 @@ defineExpose({
         :revisions-error="versionsError"
         :busy="!!busy"
         @rollback="rollback"
+        @rollback-publish="rollbackAndPublish"
         @refresh="loadRevisions"
       />
 

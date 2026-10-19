@@ -579,6 +579,26 @@ export async function rollbackEndpoint(
   return normalizeEndpoint(data)
 }
 
+/** 将历史不可变快照直接作为新线上修订发布，并由后端在提交后刷新 Redis 缓存。 */
+export async function rollbackAndPublishEndpoint(
+  appId: string,
+  endpointId: string,
+  body: RollbackEndpointInput,
+): Promise<RollbackResult> {
+  const rowVersion = requireRowVersion(body?.rowVersion)
+  const data = await request<RollbackResult>('POST', `/api/apps/${appId}/endpoints/${endpointId}/rollback-publish`, {
+    revisionId: body.revisionId,
+    rowVersion,
+  })
+  if (data && 'rolledBackFromRevisionNumber' in data) {
+    data.rolledBackFromRevisionNumber = validRevisionNumber((data as any).rolledBackFromRevisionNumber)
+  }
+  if (data && 'cacheRevisionNumber' in data) {
+    data.cacheRevisionNumber = validRevisionNumber((data as any).cacheRevisionNumber)
+  }
+  return normalizeEndpoint(data) as RollbackResult
+}
+
 export async function listDatasources(): Promise<Datasource[]> {
   const data = await request<Datasource[]>('GET', '/api/datasources')
   return Array.isArray(data) ? data.map(normalizeRowVersionItem) : []

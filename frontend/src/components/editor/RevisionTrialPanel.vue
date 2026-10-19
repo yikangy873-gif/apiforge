@@ -27,6 +27,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'rollback', revisionId: string): void
+  (e: 'rollback-publish', revisionId: string): void
   (e: 'refresh'): void
 }>()
 
@@ -264,6 +265,11 @@ function emitRollback() {
   emit('rollback', selectedId.value)
 }
 
+function emitRollbackPublish() {
+  if (!selectedId.value || selectedId.value === props.currentDraftRevisionId || props.busy || trialBusy.value) return
+  emit('rollback-publish', selectedId.value)
+}
+
 function panelRevisionLabel(r?: { revisionNumber?: unknown; revisionId?: string | null; currentDraft?: boolean; published?: boolean } | null): string {
   if (!r) return '—'
   const n = validRevisionNumber(r.revisionNumber)
@@ -357,16 +363,28 @@ function panelDetailTitle(detail: { revisionNumber?: unknown; revisionId?: strin
               <span v-if="detail.published" class="v-badge published">线上运行</span>
               <span v-else class="v-badge history">历史快照</span>
             </div>
-            <button
-              type="button"
-              class="btn line btn-sm btn-rollback-action"
-              :disabled="busy || trialBusy || selectedId === currentDraftRevisionId"
-              @click="emitRollback"
-              title="将此版本复制为未测试的新草稿"
-            >
-              <RotateCcw :size="12" /> 恢复为草稿
-            </button>
+            <div class="revision-actions">
+              <button
+                type="button"
+                class="btn line btn-sm btn-rollback-action"
+                :disabled="busy || trialBusy || selectedId === currentDraftRevisionId"
+                @click="emitRollback"
+                title="将此版本复制为未测试的新草稿"
+              >
+                <RotateCcw :size="12" /> 恢复为草稿
+              </button>
+              <button
+                type="button"
+                class="btn primary btn-sm btn-rollback-publish-action"
+                :disabled="busy || trialBusy || selectedId === currentDraftRevisionId"
+                @click="emitRollbackPublish"
+                title="将此历史版本直接发布并刷新接口缓存"
+              >
+                <RotateCcw :size="12" /> 直接回退发布
+              </button>
+            </div>
           </div>
+          <p class="rollback-publish-hint">直接回退发布会生成新的线上版本，并在提交后刷新 Redis 缓存。</p>
 
           <!-- Config Summary Box (NO SQL DISPLAY) -->
           <div class="config-summary-box">
@@ -749,6 +767,18 @@ function panelDetailTitle(detail: { revisionNumber?: unknown; revisionId?: strin
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.revision-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rollback-publish-hint {
+  margin: -8px 0 0;
+  color: #64748b;
+  font-size: 12px;
 }
 
 .detail-title-group {

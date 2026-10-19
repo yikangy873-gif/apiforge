@@ -14,6 +14,10 @@ export const REVISION_HISTORY_DESC =
 export const ROLLBACK_CONFIRM_PROMPT =
   '将覆盖当前草稿，需重新测试后发布；线上版本不变'
 
+/** 直接回退发布确认提示：历史快照会生成新的线上版本并刷新接口缓存。 */
+export const ROLLBACK_PUBLISH_CONFIRM_PROMPT =
+  '将历史快照直接发布为新的线上版本，并刷新接口缓存；当前线上版本会被替换，确认继续？'
+
 /**
  * 旧数据保留辅助说明（冻结契约 10）。
  */

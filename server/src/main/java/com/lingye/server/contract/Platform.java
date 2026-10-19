@@ -1323,6 +1323,72 @@ public final class Platform implements AutoCloseable {
         return view;
     }
 
+    /**
+     * 将不可变历史快照直接作为新的线上修订发布。
+     *
+     * 这是显式的管理动作，与 rollback 保持分离：rollback 仍然只生成未测试草稿；
+     * 本方法在同一个目录事务中生成新修订、切换线上快照，并在事务提交后刷新 Redis。
+     */
+    private synchronized Map<String, Object> rollbackAndPublishLocal(String appId, String id, JsonNode body) {
+        Endpoint current = requireEndpoint(appId, id);
+        requireCurrentRowVersion(body, current.rowVersion);
+        long updatedVersion = nextRowVersion(current.rowVersion);
+        String targetRev = body == null ? "" : body.path("revisionId").asString("").trim();
+        if (targetRev.isEmpty() && body != null && body.has("releaseId")) {
+            targetRev = body.path("releaseId").asString("").trim();
+        }
+        if (targetRev.isEmpty()) {
+            throw RuleException.bad("请选择要直接回退发布的历史修订", "revisionId");
+        }
+        if (targetRev.equals(current.revisionId)) {
+            throw RuleException.bad("当前草稿不能作为历史版本直接回退", "revisionId");
+        }
+        PublishedSnapshot target = findRevisionSnapshot(current, targetRev);
+        if (target == null) throw RuleException.notFound("找不到修订 " + targetRev);
+
+        Endpoint previous = current;
+        Endpoint next = endpointNode(mapper.valueToTree(endpointRecord(previous)));
+        applySnapshotAsNewDraft(next, target);
+        next.revisionNumber = allocateNext(next);
+        next.testStatus = "passed";
+        next.testedRevisionId = next.revisionId;
+        next.testedRevisionNumber = next.revisionNumber;
+        next.testedStamp = configStamp(next);
+        next.testedAt = now();
+        next.testedSourceVersion = null;
+        next.outputFields = List.of();
+        next.published = true;
+        next.publishedAt = now();
+        next.publishedStamp = configStamp(next);
+        next.publishedRevisionId = next.revisionId;
+        next.publishedRevisionNumber = next.revisionNumber;
+        next.publishedSnapshot = snapshotOf(next);
+        next.updatedAt = next.publishedAt;
+        next.rowVersion = updatedVersion;
+        rememberRevision(next, next);
+        ensureRoutesUnique();
+        String callUrl = buildCallUrl(next);
+        String requestPath = publishedRoutePath(next);
+        int currentIndex = endpoints.indexOf(previous);
+        endpoints.set(currentIndex, next);
+        try {
+            markCacheRefresh(requestPath);
+            save();
+        } catch (RuntimeException error) {
+            endpoints.set(currentIndex, previous);
+            throw error;
+        }
+        note("endpoint.rollback-publish", next.name, "from:" + targetRev + "->" + next.revisionId);
+        Map<String, Object> view = endpointView(next);
+        view.put("ok", true);
+        view.put("published", true);
+        view.put("rolledBackFromRevisionId", targetRev);
+        view.put("rolledBackFromRevisionNumber", target.revisionNumber);
+        view.put("callUrl", callUrl);
+        view.put("message", "已回退并发布 v" + next.revisionNumber + "，接口缓存将在提交后刷新");
+        return view;
+    }
+
     /** 修订历史列表（含当前草稿与已归档快照）。 */
     private List<Map<String, Object>> listRevisionsLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
@@ -3297,6 +3363,19 @@ public final class Platform implements AutoCloseable {
     }
     public Map<String, Object> publishedRouteCacheStatus() { return routeCache.status(); }
     public Map<String, Object> rollback(String appId, String id, JsonNode body) { return catalogOperation(() -> rollbackLocal(appId, id, body)); }
+    public Map<String, Object> rollbackAndPublish(String appId, String id, JsonNode body) {
+        Map<String, Object> result = catalogOperation(() -> rollbackAndPublishLocal(appId, id, body));
+        if (Boolean.TRUE.equals(result.get("cacheReady")) && routeCache.enabled()) {
+            Object path = result.get("requestPath");
+            if (path != null) {
+                routeCache.metadata(String.valueOf(path), id).ifPresent(metadata -> {
+                    result.put("cacheRefreshedAt", metadata.loadedAt());
+                    result.put("cacheRevisionNumber", metadata.revisionNumber());
+                });
+            }
+        }
+        return result;
+    }
     public List<Map<String, Object>> listRevisions(String appId, String id) { return catalogRead(p -> p.listRevisionsLocal(appId, id)); }
 
     /** 只读取已保留快照。当前草稿没有快照时返回 404，不为它临时构造可测试历史。 */

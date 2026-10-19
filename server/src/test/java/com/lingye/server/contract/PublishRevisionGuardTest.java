@@ -86,6 +86,36 @@ class PublishRevisionGuardTest {
             } finally { server.stop(); }
         }
     }
+
+    @Test void historicalRevisionCanBeRolledBackAndPublishedAsNewRevision(@TempDir Path dir) throws Exception {
+        try (var p = platform(dir)) {
+            var server = new ContractServer(p); port = server.start(0);
+            try {
+                String path = setup();
+                String first = call("GET", path, null, 200).path("revisionId").asText();
+                call("POST", path + "/test", Map.of(), 200);
+                call("POST", path + "/publish", Map.of("expectedRevisionId", first), 200);
+
+                var changed = call("GET", path, null, 200).deepCopy();
+                ((tools.jackson.databind.node.ObjectNode) changed).put("sql", "SELECT 2 AS n");
+                String second = call("PUT", path, changed, 200).path("revisionId").asText();
+                call("POST", path + "/test", Map.of(), 200);
+                call("POST", path + "/publish", Map.of("expectedRevisionId", second), 200);
+
+                var beforeRollback = call("GET", path, null, 200);
+                var receipt = call("POST", path + "/rollback-publish", Map.of(
+                        "revisionId", first,
+                        "rowVersion", beforeRollback.path("rowVersion").asLong()), 200);
+                assertTrue(receipt.path("ok").asBoolean());
+                assertTrue(receipt.path("published").asBoolean());
+                assertEquals(first, receipt.path("rolledBackFromRevisionId").asText());
+                assertNotEquals(first, receipt.path("publishedRevisionId").asText());
+                var afterRollback = call("GET", path, null, 200);
+                assertEquals("SELECT 1 AS n", afterRollback.path("sql").asText());
+                assertEquals(receipt.path("publishedRevisionId"), afterRollback.path("publishedRevisionId"));
+            } finally { server.stop(); }
+        }
+    }
     @Test void postgresSecondInstanceCannotPublishAnotherEditorsTestedRevision(@TempDir Path dir) throws Exception {
         try (var pg = new com.lingye.server.support.IsolatedPostgres(dir)) {
             String url = "jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres";

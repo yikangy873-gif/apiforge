@@ -660,10 +660,18 @@ it('sends read rowVersion in updateApp, updateDatasource, updateEndpoint, and ro
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )
     }
+    if (url.endsWith('/api/apps/app-1/endpoints/ep-1/rollback-publish') && method === 'POST') {
+      return new Response(JSON.stringify({
+        id: 'ep-1', appId: 'app-1', name: 'ep', path: '/ep', method: 'POST', datasourceId: 'ds-1',
+        params: [], sql: 'SELECT 1', timeoutSec: 5, maxReturnRows: 100, maxAffectedRows: 0,
+        rowVersion: 10, published: true, publishedRevisionNumber: 5, cacheReady: true,
+        cacheRevisionNumber: 5, cacheRefreshedAt: '2026-10-19T13:00:00+08:00', outputFields: [],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
     throw new Error(`Unexpected request: ${method} ${url}`)
   }))
 
-  const { updateApp, updateDatasource, invalidateDatasource, updateEndpoint, rollbackEndpoint } = await import('./client')
+  const { updateApp, updateDatasource, invalidateDatasource, updateEndpoint, rollbackEndpoint, rollbackAndPublishEndpoint } = await import('./client')
 
   const updatedApp = await updateApp('app-1', { name: '新应用名', code: 'app_code', rowVersion: 4 })
   expect(requests[0].body).toEqual({ name: '新应用名', code: 'app_code', rowVersion: 4 })
@@ -706,6 +714,12 @@ it('sends read rowVersion in updateApp, updateDatasource, updateEndpoint, and ro
   const rolledEp = await rollbackEndpoint('app-1', 'ep-1', { revisionId: 'rev-old', rowVersion: 8 })
   expect(requests[4].body).toEqual({ revisionId: 'rev-old', rowVersion: 8 })
   expect(rolledEp.rowVersion).toBe(9)
+
+  const publishedRollback = await rollbackAndPublishEndpoint('app-1', 'ep-1', { revisionId: 'rev-old', rowVersion: 9 })
+  expect(requests[5].url).toContain('/rollback-publish')
+  expect(requests[5].body).toEqual({ revisionId: 'rev-old', rowVersion: 9 })
+  expect(publishedRollback.publishedRevisionNumber).toBe(5)
+  expect(publishedRollback.cacheRevisionNumber).toBe(5)
 })
 
 it('rejects missing or invalid rowVersion before sending network requests for updateApp, updateDatasource, updateEndpoint, and rollbackEndpoint', async () => {
