@@ -1044,32 +1044,32 @@ onMounted(reload)
   position: relative;
 }
 
-/* Cache Table Layout & Proportional Columns */
+/* Cache Table Layout & Single-Line Proportional Columns */
 .cache-table {
   width: 100%;
-  min-width: 880px;
+  min-width: 900px;
   border-collapse: collapse;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 .cache-table th {
   position: sticky;
   top: 0;
   z-index: 10;
-  height: 42px;
+  height: 38px;
   background: #f8fafc;
   color: #64748b;
   font-size: 12px;
   font-weight: 600;
   text-align: left;
-  padding: 12px 14px;
+  padding: 9px 12px;
   border-bottom: 1px solid #e2e8f0;
   box-shadow: 0 1px 0 #e2e8f0;
   white-space: nowrap;
 }
 
 .cache-table td {
-  padding: 13px 14px;
+  padding: 9px 12px;
   border-bottom: 1px solid #f1f5f9;
   color: #1e293b;
   vertical-align: middle;
@@ -1087,62 +1087,63 @@ onMounted(reload)
   background-color: #f0f7ff;
 }
 
-/* Balanced Column Width Distributions */
+/* Balanced Column Width Distributions (Single Line) */
 .col-check {
   width: 44px;
   min-width: 44px;
   text-align: center;
   padding-left: 12px !important;
-  padding-right: 8px !important;
+  padding-right: 6px !important;
 }
 
 .col-app {
-  width: 16%;
-  min-width: 140px;
+  width: 17%;
+  min-width: 150px;
 }
 
 .col-name {
-  width: 20%;
-  min-width: 160px;
+  width: 18%;
+  min-width: 150px;
 }
 
 .col-path {
-  width: 25%;
-  min-width: 180px;
+  width: 23%;
+  min-width: 170px;
 }
 
 .col-pub-status {
-  width: 13%;
-  min-width: 110px;
+  width: 14%;
+  min-width: 125px;
 }
 
 .col-cache-status {
-  width: 13%;
-  min-width: 110px;
+  width: 14%;
+  min-width: 125px;
 }
 
 .col-refresh-time {
-  width: 13%;
-  min-width: 115px;
+  width: 14%;
+  min-width: 110px;
 }
 
 .col-action {
-  width: 96px;
-  min-width: 96px;
+  width: 88px;
+  min-width: 88px;
   text-align: right;
-  padding-right: 18px !important;
+  padding-right: 16px !important;
   white-space: nowrap;
 }
 
 .app-info-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .app-info-cell strong {
   color: #0f172a;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -1154,26 +1155,26 @@ onMounted(reload)
   background: #f1f5f9;
   padding: 1px 6px;
   border-radius: 4px;
-  width: fit-content;
   line-height: 1.4;
 }
 
 .endpoint-name {
   color: #0f172a;
   font-weight: 600;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 .path-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  white-space: nowrap;
 }
 
 .method-tag {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-  padding: 2px 6px;
+  padding: 1.5px 5px;
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   text-transform: uppercase;
@@ -1198,33 +1199,34 @@ onMounted(reload)
 
 .path-code {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 12px;
+  font-size: 11.5px;
   color: #334155;
   background: #f1f5f9;
-  padding: 2px 6px;
+  padding: 1.5px 6px;
   border-radius: 4px;
 }
 
 .status-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  padding: 3px 8px;
+  gap: 5px;
+  font-size: 11.5px;
+  padding: 2px 7px;
   border-radius: 12px;
   font-weight: 500;
   width: fit-content;
 }
 
 .status-pill .dot-indicator {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: currentColor;
 }
@@ -1249,7 +1251,7 @@ onMounted(reload)
   color: #64748b;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .version-code {
@@ -1274,22 +1276,23 @@ onMounted(reload)
 }
 
 .refresh-time-text {
-  font-size: 12.5px;
+  font-size: 12px;
   color: #64748b;
+  white-space: nowrap;
 }
 
 .row-refresh {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 5px 12px;
-  font-size: 12.5px;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 12px;
   font-weight: 500;
   border: 1px solid #cbd5e1;
   background: #ffffff;
   color: #334155;
-  border-radius: 6px;
+  border-radius: 5px;
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.15s ease;
