@@ -1,9 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { AlertCircle, CheckCircle2, DatabaseZap, Info, Loader2, RefreshCw, Search, Server } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  CheckCircle2,
+  DatabaseZap,
+  Info,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Server,
+  X,
+} from 'lucide-vue-next'
 import * as api from '../api/client'
 import type { App, EndpointSummary } from '../types'
 import type { PublishedRouteCacheStatus } from '../api/client'
+import UiSelect from '../components/UiSelect.vue'
 import UiPagination from '../components/UiPagination.vue'
 
 type CacheFilter = 'all' | 'cached' | 'uncached'
@@ -27,12 +39,33 @@ const notice = ref('')
 const currentPage = ref(1)
 const pageSize = ref(10)
 
-const publishedRows = computed(() => rows.value.filter(row => Boolean(row.published)))
+const appOptions = computed(() => [
+  { label: '全部应用', value: 'all' },
+  ...apps.value.map((app) => ({
+    label: app.name,
+    value: app.id,
+    badge: app.code,
+  })),
+])
+
+const cacheStatusOptions = [
+  { label: '全部状态', value: 'all' },
+  { label: '已缓存', value: 'cached' },
+  { label: '待刷新', value: 'uncached' },
+]
+
+const publishedRows = computed(() => rows.value.filter((row) => Boolean(row.published)))
 const filteredRows = computed(() => {
   const query = search.value.trim().toLowerCase()
-  return publishedRows.value.filter(row => {
+  return publishedRows.value.filter((row) => {
     if (appFilter.value !== 'all' && row.appId !== appFilter.value) return false
-    if (query && ![row.name, row.path, row.appName, row.appCode].some(value => value.toLowerCase().includes(query))) return false
+    if (
+      query &&
+      ![row.name, row.path, row.appName, row.appCode].some((value) =>
+        value.toLowerCase().includes(query)
+      )
+    )
+      return false
     if (cacheFilter.value !== 'all' && cacheState(row) !== cacheFilter.value) return false
     return true
   })
@@ -55,8 +88,10 @@ watch([filteredRows, pageSize], () => {
   }
 })
 
-const selectedRows = computed(() => publishedRows.value.filter(row => selectedIds.value.has(row.id)))
-const allVisibleSelected = computed(() => pagedRows.value.length > 0 && pagedRows.value.every(row => selectedIds.value.has(row.id)))
+const selectedRows = computed(() => publishedRows.value.filter((row) => selectedIds.value.has(row.id)))
+const allVisibleSelected = computed(
+  () => pagedRows.value.length > 0 && pagedRows.value.every((row) => selectedIds.value.has(row.id))
+)
 const healthy = computed(() => status.value?.healthy === true)
 const hitRate = computed(() => {
   const hits = Number(status.value?.hits || 0)
@@ -66,7 +101,7 @@ const hitRate = computed(() => {
 })
 const latestRefresh = computed(() => {
   const timestamps = filteredRows.value
-    .map(row => row.cacheRefreshedAt)
+    .map((row) => row.cacheRefreshedAt)
     .filter((value): value is string => Boolean(value))
     .sort((left, right) => Date.parse(right) - Date.parse(left))
   return formatRefreshTime(timestamps[0])
@@ -89,9 +124,11 @@ function cachedVersionFor(row?: CacheRow): string {
 }
 
 function cacheVersionMismatch(row?: CacheRow): boolean {
-  return typeof row?.publishedRevisionNumber === 'number'
-    && typeof row?.cacheRevisionNumber === 'number'
-    && row.publishedRevisionNumber !== row.cacheRevisionNumber
+  return (
+    typeof row?.publishedRevisionNumber === 'number' &&
+    typeof row?.cacheRevisionNumber === 'number' &&
+    row.publishedRevisionNumber !== row.cacheRevisionNumber
+  )
 }
 
 function cacheState(row: CacheRow): 'cached' | 'uncached' {
@@ -108,7 +145,18 @@ function formatRefreshTime(value?: string | null): string {
   if (minutes < 60) return `${minutes} 分钟前`
   const hours = Math.floor(minutes / 60)
   if (hours < 24) return `${hours} 小时前`
-  return new Date(time).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+  return new Date(time).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function resetFilters() {
+  search.value = ''
+  appFilter.value = 'all'
+  cacheFilter.value = 'all'
 }
 
 async function loadStatus() {
@@ -130,10 +178,16 @@ async function loadRows() {
   try {
     const appList = await api.listApps()
     apps.value = appList
-    const results = await Promise.all(appList.map(async app => {
-      const endpoints = await api.listEndpoints(app.id)
-      return endpoints.map(endpoint => ({ ...endpoint, appName: app.name, appCode: app.code }))
-    }))
+    const results = await Promise.all(
+      appList.map(async (app) => {
+        const endpoints = await api.listEndpoints(app.id)
+        return endpoints.map((endpoint) => ({
+          ...endpoint,
+          appName: app.name,
+          appCode: app.code,
+        }))
+      })
+    )
     rows.value = results.flat()
   } catch (err) {
     rows.value = []
@@ -156,7 +210,7 @@ function toggleRow(id: string, checked: boolean) {
 
 function toggleAll(checked: boolean) {
   const next = new Set(selectedIds.value)
-  pagedRows.value.forEach(row => checked ? next.add(row.id) : next.delete(row.id))
+  pagedRows.value.forEach((row) => (checked ? next.add(row.id) : next.delete(row.id)))
   selectedIds.value = next
 }
 
@@ -207,8 +261,14 @@ async function refreshAll() {
   notice.value = ''
   try {
     const result = await api.refreshAllPublishedRouteCache()
-    if (!result.cacheReady) throw new Error(result.message || `全量刷新失败，写入 ${result.written} 个，失败 ${result.failed} 个`)
-    rowState.value = Object.fromEntries(publishedRows.value.map(row => [row.id, 'cached']))
+    if (!result.cacheReady)
+      throw new Error(
+        result.message ||
+          `全量刷新失败，写入 ${result.written} 个，失败 ${result.failed} 个`
+      )
+    rowState.value = Object.fromEntries(
+      publishedRows.value.map((row) => [row.id, 'cached'])
+    )
     selectedIds.value = new Set()
     notice.value = result.message || `全部缓存已刷新，成功写入 ${result.written} 个`
     await reload()
@@ -244,6 +304,7 @@ defineExpose({
   refreshSelected,
   refreshAll,
   reload,
+  resetFilters,
 })
 
 onMounted(reload)
@@ -252,8 +313,8 @@ onMounted(reload)
 <template>
   <div class="cache-management-page">
     <!-- Breadcrumb -->
-    <nav class="cache-crumb">
-      <span>接口管理</span>
+    <nav class="cache-crumb" aria-label="路径导航">
+      <span class="crumb-parent">接口管理</span>
       <span class="crumb-sep">/</span>
       <span class="crumb-current">缓存管理</span>
     </nav>
@@ -267,7 +328,9 @@ onMounted(reload)
           </div>
           <div>
             <h1>接口缓存管理</h1>
-            <p class="hero-sub">按应用和接口筛选已发布接口，集中刷新配置快照缓存。业务数据仍由配置的数据源实时查询。</p>
+            <p class="hero-sub">
+              按应用和接口筛选已发布接口，集中刷新配置快照缓存。业务数据仍由配置的数据源实时查询。
+            </p>
           </div>
         </div>
       </div>
@@ -275,34 +338,47 @@ onMounted(reload)
 
     <!-- Stats Overview Bar -->
     <div class="stats-overview-bar">
-      <div class="stat-item">
-        <span class="stat-label">缓存状态</span>
-        <span class="stat-num" :class="healthy ? 'color-green' : 'color-amber'">
-          <span class="status-dot" :class="healthy ? 'healthy' : 'unhealthy'"></span>
-          {{ statusLoading ? '检查中' : healthy ? '健康' : '待恢复' }}
+      <div class="stat-card">
+        <div class="stat-meta">
+          <span class="stat-label">缓存状态</span>
+          <span class="stat-num" :class="healthy ? 'color-green' : 'color-amber'">
+            <span class="status-dot" :class="healthy ? 'healthy' : 'unhealthy'"></span>
+            {{ statusLoading ? '检查中' : healthy ? '健康' : '待恢复' }}
+          </span>
+        </div>
+        <span class="stat-card-badge" :class="healthy ? 'badge-green' : 'badge-amber'">
+          {{ statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存') }}
         </span>
       </div>
+
       <div class="stat-divider"></div>
-      <div class="stat-item">
-        <span class="stat-label">已发布接口</span>
-        <span class="stat-num">{{ publishedRows.length }}</span>
+
+      <div class="stat-card">
+        <div class="stat-meta">
+          <span class="stat-label">已发布接口</span>
+          <span class="stat-num">{{ publishedRows.length }}</span>
+        </div>
+        <span class="stat-card-sub">在线路由总数</span>
       </div>
+
       <div class="stat-divider"></div>
-      <div class="stat-item">
-        <span class="stat-label">累计命中率</span>
-        <span class="stat-num color-blue">{{ hitRate }}</span>
+
+      <div class="stat-card">
+        <div class="stat-meta">
+          <span class="stat-label">累计命中率</span>
+          <span class="stat-num color-blue">{{ hitRate }}</span>
+        </div>
+        <span class="stat-card-sub">请求快照缓存</span>
       </div>
+
       <div class="stat-divider"></div>
-      <div class="stat-item">
-        <span class="stat-label">最近刷新</span>
-        <span class="stat-num color-slate">{{ latestRefresh }}</span>
-      </div>
-      <div class="stat-divider"></div>
-      <div class="stat-item stat-badges-group">
-        <span class="stat-badge verify" :title="statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存')">
-          <Info :size="12" /> {{ statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存') }}
-        </span>
-        <span class="stat-badge refresh-time" title="当前已发布接口最近一次缓存刷新时间">
+
+      <div class="stat-card">
+        <div class="stat-meta">
+          <span class="stat-label">最近刷新</span>
+          <span class="stat-num color-slate">{{ latestRefresh }}</span>
+        </div>
+        <span class="stat-card-badge badge-blue" title="当前已发布接口最近一次缓存刷新时间">
           接口缓存最近完成时间
         </span>
       </div>
@@ -321,22 +397,58 @@ onMounted(reload)
 
     <!-- Table Section Card -->
     <section class="cache-table-card">
+      <!-- Toolbar -->
       <div class="cache-toolbar">
         <div class="toolbar-left">
-          <select v-model="appFilter" class="toolbar-select" aria-label="按应用筛选">
-            <option value="all">全部应用</option>
-            <option v-for="app in apps" :key="app.id" :value="app.id">{{ app.name }}</option>
-          </select>
+          <UiSelect
+            v-model="appFilter"
+            :options="appOptions"
+            size="sm"
+            style="min-width: 140px"
+            aria-label="按应用筛选"
+          />
+
           <div class="search-input-wrap">
             <Search :size="14" class="search-ico" />
-            <input v-model="search" type="search" placeholder="搜索接口名称或路径" />
+            <input
+              v-model="search"
+              type="text"
+              class="search-input"
+              placeholder="搜索接口名称、路径或应用..."
+              aria-label="搜索接口名称或路径"
+            />
+            <button
+              v-if="search"
+              type="button"
+              class="search-clear-btn"
+              title="清空搜索"
+              aria-label="清空搜索"
+              @click="search = ''"
+            >
+              <X :size="12" />
+            </button>
           </div>
-          <select v-model="cacheFilter" class="toolbar-select" aria-label="按缓存状态筛选">
-            <option value="all">全部状态</option>
-            <option value="cached">已缓存</option>
-            <option value="uncached">待刷新</option>
-          </select>
+
+          <UiSelect
+            v-model="cacheFilter"
+            :options="cacheStatusOptions"
+            size="sm"
+            style="min-width: 110px"
+            aria-label="按缓存状态筛选"
+          />
+
+          <button
+            v-if="search.trim() || appFilter !== 'all' || cacheFilter !== 'all'"
+            type="button"
+            class="btn-reset-filters"
+            title="重置所有筛选条件"
+            @click="resetFilters"
+          >
+            <RotateCcw :size="12" />
+            <span>重置</span>
+          </button>
         </div>
+
         <div class="toolbar-right">
           <button
             type="button"
@@ -347,6 +459,7 @@ onMounted(reload)
             <Loader2 v-if="busyAction === 'selected'" :size="13" class="spin" />
             <RefreshCw v-else :size="13" />
             <span>刷新选中</span>
+            <span v-if="selectedRows.length" class="selected-badge">{{ selectedRows.length }}</span>
           </button>
           <button
             type="button"
@@ -361,17 +474,58 @@ onMounted(reload)
         </div>
       </div>
 
-      <div v-if="loading" class="cache-empty">正在加载已发布接口…</div>
+      <!-- Selection Context Banner (When items are checked) -->
+      <div v-if="selectedRows.length" class="selection-banner">
+        <div class="selection-banner-left">
+          <span class="selection-dot"></span>
+          <span>已勾选 <strong>{{ selectedRows.length }}</strong> 个已发布接口</span>
+        </div>
+        <div class="selection-banner-right">
+          <button
+            type="button"
+            class="btn btn-primary btn-xs"
+            :disabled="!!busyAction"
+            @click="refreshSelected"
+          >
+            <Loader2 v-if="busyAction === 'selected'" :size="11" class="spin" />
+            <RefreshCw v-else :size="11" />
+            <span>立即批量刷新</span>
+          </button>
+          <button
+            type="button"
+            class="btn-clear-selection"
+            @click="selectedIds = new Set()"
+          >
+            取消勾选
+          </button>
+        </div>
+      </div>
+
+      <!-- Loading / Empty / Content -->
+      <div v-if="loading" class="cache-empty">
+        <Loader2 :size="24" class="spin text-muted" />
+        <p>正在加载已发布接口缓存数据…</p>
+      </div>
       <div v-else-if="!filteredRows.length" class="cache-empty">
         <Server :size="32" class="empty-ico" />
         <strong>暂无符合条件的已发布接口</strong>
-        <span>调整筛选条件后重试。</span>
+        <span>请调整筛选条件或清空搜索后重试。</span>
+        <button
+          v-if="search.trim() || appFilter !== 'all' || cacheFilter !== 'all'"
+          type="button"
+          class="btn ghost btn-sm"
+          style="margin-top: 6px"
+          @click="resetFilters"
+        >
+          <RotateCcw :size="12" />
+          <span>重置筛选条件</span>
+        </button>
       </div>
       <div v-else class="table-scroll">
         <table class="cache-table">
           <thead>
             <tr>
-              <th style="width: 44px">
+              <th style="width: 44px; text-align: center">
                 <input
                   type="checkbox"
                   :checked="allVisibleSelected"
@@ -379,18 +533,22 @@ onMounted(reload)
                   @change="toggleAll(($event.target as HTMLInputElement).checked)"
                 />
               </th>
-              <th>应用</th>
-              <th>接口名称</th>
-              <th>请求路径</th>
-              <th>发布状态</th>
-              <th>缓存状态</th>
-              <th>最近刷新</th>
-              <th style="text-align: right">操作</th>
+              <th style="min-width: 140px">应用</th>
+              <th style="min-width: 160px">接口名称</th>
+              <th style="min-width: 200px">请求路径</th>
+              <th style="width: 120px">发布状态</th>
+              <th style="width: 130px">缓存状态</th>
+              <th style="width: 130px">最近刷新</th>
+              <th style="width: 90px; text-align: right">操作</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in pagedRows" :key="row.id">
-              <td>
+            <tr
+              v-for="row in pagedRows"
+              :key="row.id"
+              :class="{ 'row-selected': selectedIds.has(row.id) }"
+            >
+              <td style="text-align: center">
                 <input
                   type="checkbox"
                   :checked="selectedIds.has(row.id)"
@@ -409,7 +567,9 @@ onMounted(reload)
               </td>
               <td>
                 <div class="path-cell">
-                  <span :class="['method-tag', `method-${row.method.toLowerCase()}`]">{{ row.method }}</span>
+                  <span :class="['method-tag', `method-${row.method.toLowerCase()}`]">{{
+                    row.method
+                  }}</span>
                   <code class="path-code">{{ row.path }}</code>
                 </div>
               </td>
@@ -424,23 +584,36 @@ onMounted(reload)
               </td>
               <td>
                 <div class="status-cell">
-                  <span :class="['status-pill', cacheState(row) === 'cached' ? 'cached' : 'uncached']">
+                  <span
+                    :class="['status-pill', cacheState(row) === 'cached' ? 'cached' : 'uncached']"
+                  >
                     <span class="dot-indicator"></span>
                     {{ cacheState(row) === 'cached' ? '已缓存' : '待刷新' }}
                   </span>
-                  <span :class="['version-text', { 'version-mismatch': cacheVersionMismatch(row) }]">
+                  <span
+                    :class="[
+                      'version-text',
+                      { 'version-mismatch': cacheVersionMismatch(row) },
+                    ]"
+                  >
                     缓存 {{ cachedVersionFor(row) }}
                   </span>
                 </div>
               </td>
               <td>
-                <span class="refresh-time-text">{{ formatRefreshTime(row.cacheRefreshedAt) }}</span>
+                <span
+                  class="refresh-time-text"
+                  :title="row.cacheRefreshedAt ? new Date(row.cacheRefreshedAt).toLocaleString('zh-CN') : ''"
+                >
+                  {{ formatRefreshTime(row.cacheRefreshedAt) }}
+                </span>
               </td>
               <td style="text-align: right">
                 <button
                   type="button"
                   class="row-refresh"
                   :disabled="!!busyAction"
+                  title="刷新此接口缓存快照"
                   @click="refreshRow(row)"
                 >
                   <Loader2 v-if="busyAction === `row:${row.id}`" :size="12" class="spin" />
@@ -452,20 +625,31 @@ onMounted(reload)
           </tbody>
         </table>
       </div>
+
+      <!-- Table Footer Selection/Tip -->
       <div v-if="!loading && filteredRows.length" class="cache-table-footer">
-        <label class="select-all-label">
-          <input
-            type="checkbox"
-            :checked="allVisibleSelected"
-            @change="toggleAll(($event.target as HTMLInputElement).checked)"
-          />
-          <span>全选本页</span>
-        </label>
-        <span class="footer-tip">
-          <Info :size="13" />
-          <span>刷新仅更新接口 SQL 配置快照，不影响业务数据查询。</span>
-        </span>
+        <div class="footer-left">
+          <label class="select-all-label">
+            <input
+              type="checkbox"
+              :checked="allVisibleSelected"
+              @change="toggleAll(($event.target as HTMLInputElement).checked)"
+            />
+            <span>全选本页</span>
+          </label>
+          <span v-if="selectedRows.length" class="selected-count-tag">
+            已勾选 {{ selectedRows.length }} 项
+          </span>
+        </div>
+        <div class="footer-right">
+          <span class="footer-tip">
+            <Info :size="13" />
+            <span>刷新仅更新接口 SQL 配置快照，不影响业务数据实时查询。</span>
+          </span>
+        </div>
       </div>
+
+      <!-- Pagination -->
       <UiPagination
         v-if="!loading && filteredRows.length"
         v-model:page="currentPage"
@@ -498,7 +682,7 @@ onMounted(reload)
   color: #64748b;
   margin-bottom: -4px;
 }
-.cache-crumb span {
+.cache-crumb .crumb-parent {
   color: #64748b;
 }
 .cache-crumb .crumb-sep {
@@ -509,7 +693,7 @@ onMounted(reload)
   font-weight: 600;
 }
 
-/* Hero */
+/* Page Hero */
 .page-hero {
   display: flex;
   align-items: center;
@@ -530,31 +714,33 @@ onMounted(reload)
 .hero-title-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 
 .hero-badge-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  background: #eff6ff;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
   color: #0052d9;
+  border: 1px solid #bfdbfe;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 1px 3px rgba(0, 82, 217, 0.08);
 }
 
 .page-hero h1 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 700;
   color: #0f172a;
   line-height: 1.3;
 }
 
 .hero-sub {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   font-size: 12.5px;
   color: #64748b;
   line-height: 1.4;
@@ -562,18 +748,23 @@ onMounted(reload)
 
 /* Stats Overview Bar */
 .stats-overview-bar {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1.2fr auto 1fr auto 1fr auto 1.3fr;
   align-items: center;
-  gap: 18px;
-  padding: 12px 20px;
+  padding: 14px 20px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-  flex-wrap: wrap;
 }
 
-.stat-item {
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stat-meta {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -586,7 +777,7 @@ onMounted(reload)
 }
 
 .stat-num {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 700;
   color: #0f172a;
   display: inline-flex;
@@ -604,9 +795,8 @@ onMounted(reload)
   color: #0052d9;
 }
 .stat-num.color-slate {
-  color: #475569;
-  font-size: 13.5px;
-  font-weight: 600;
+  color: #334155;
+  font-size: 14px;
 }
 
 .status-dot {
@@ -624,38 +814,42 @@ onMounted(reload)
   box-shadow: 0 0 0 2px #fef3c7;
 }
 
-.stat-divider {
-  width: 1px;
-  height: 18px;
-  background: #e2e8f0;
+.stat-card-sub {
+  font-size: 11.5px;
+  color: #94a3b8;
 }
 
-.stat-badges-group {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.stat-badge {
+.stat-card-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
   border-radius: 4px;
+  width: fit-content;
 }
 
-.stat-badge.verify {
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid #e2e8f0;
+.stat-card-badge.badge-green {
+  background: #f0fdf4;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
 }
-
-.stat-badge.refresh-time {
+.stat-card-badge.badge-amber {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+.stat-card-badge.badge-blue {
   background: #eff6ff;
-  color: #1e40af;
+  color: #1d4ed8;
   border: 1px solid #dbeafe;
+}
+
+.stat-divider {
+  width: 1px;
+  height: 28px;
+  background: #e2e8f0;
+  margin: 0 16px;
 }
 
 /* Notice & Error */
@@ -701,8 +895,9 @@ onMounted(reload)
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid #eef2f7;
+  background: #ffffff;
   flex-wrap: wrap;
 }
 
@@ -713,47 +908,84 @@ onMounted(reload)
   flex-wrap: wrap;
 }
 
-.toolbar-select {
-  height: 32px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  background-color: #ffffff;
-  color: #1e293b;
-  font-size: 12.5px;
-  padding: 0 28px 0 10px;
-  outline: none;
-}
-
 .search-input-wrap {
   position: relative;
   display: flex;
   align-items: center;
-  width: 280px;
+  width: 290px;
 }
 
-.search-input-wrap input {
+.search-input-wrap .search-ico {
+  position: absolute;
+  left: 11px;
+  color: #94a3b8;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.search-input-wrap input.search-input {
   width: 100%;
   height: 32px;
-  padding: 0 12px 0 30px;
+  padding: 0 30px 0 34px !important;
   font-size: 12.5px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   background: #ffffff;
   color: #1e293b;
   outline: none;
-  transition: border-color 0.15s;
+  transition: all 0.15s ease;
 }
 
-.search-input-wrap input:focus {
+.search-input-wrap input.search-input:hover {
+  border-color: #94a3b8;
+}
+
+.search-input-wrap input.search-input:focus {
   border-color: #0052d9;
   box-shadow: 0 0 0 3px rgba(0, 82, 217, 0.1);
 }
 
-.search-ico {
+.search-clear-btn {
   position: absolute;
-  left: 9px;
-  color: #94a3b8;
-  pointer-events: none;
+  right: 7px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: #f1f5f9;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.15s ease;
+  z-index: 2;
+}
+
+.search-clear-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.btn-reset-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: all 0.15s ease;
+}
+
+.btn-reset-filters:hover {
+  background: #f1f5f9;
+  color: #0f172a;
 }
 
 .toolbar-right {
@@ -762,7 +994,67 @@ onMounted(reload)
   gap: 8px;
 }
 
-/* Table */
+.selected-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #0052d9;
+  color: #ffffff;
+  border-radius: 9px;
+  margin-left: 2px;
+}
+
+/* Selection Context Banner */
+.selection-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  background: #eff6ff;
+  border-bottom: 1px solid #dbeafe;
+  font-size: 12.5px;
+  color: #1e40af;
+  animation: fadeIn 0.15s ease;
+}
+
+.selection-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.selection-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0052d9;
+}
+
+.selection-banner-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-clear-selection {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.btn-clear-selection:hover {
+  color: #0f172a;
+}
+
+/* Table Area */
 .table-scroll {
   overflow-x: auto;
   overflow-y: auto;
@@ -781,15 +1073,16 @@ onMounted(reload)
   position: sticky;
   top: 0;
   z-index: 10;
-  height: 40px;
+  height: 42px;
   background: #f8fafc;
   color: #475569;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   text-align: left;
   padding: 0 16px;
   border-bottom: 1px solid #e2e8f0;
   box-shadow: 0 1px 0 #e2e8f0;
+  white-space: nowrap;
 }
 
 .cache-table td {
@@ -799,19 +1092,28 @@ onMounted(reload)
   vertical-align: middle;
 }
 
+.cache-table tbody tr {
+  transition: background-color 0.15s ease;
+}
+
 .cache-table tbody tr:hover {
   background-color: #f8fafc;
+}
+
+.cache-table tbody tr.row-selected {
+  background-color: #f4f8ff;
 }
 
 .app-info-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .app-info-cell strong {
   color: #0f172a;
   font-size: 13px;
+  font-weight: 600;
 }
 
 .app-code-pill {
@@ -822,7 +1124,8 @@ onMounted(reload)
 
 .endpoint-name {
   color: #0f172a;
-  font-weight: 500;
+  font-weight: 600;
+  font-size: 13.5px;
 }
 
 .path-cell {
@@ -834,9 +1137,10 @@ onMounted(reload)
 .method-tag {
   font-size: 10px;
   font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 3px;
+  padding: 2px 6px;
+  border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  text-transform: uppercase;
 }
 .method-get {
   background: #dcfce7;
@@ -861,14 +1165,21 @@ onMounted(reload)
   color: #334155;
 }
 
+.status-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: 11px;
   padding: 2px 8px;
   border-radius: 12px;
   font-weight: 500;
+  width: fit-content;
 }
 
 .status-pill .dot-indicator {
@@ -901,21 +1212,13 @@ onMounted(reload)
   background: #f59e0b;
 }
 
-.status-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-
 .version-text {
   font-size: 11px;
-  color: #64748b;
-  white-space: nowrap;
+  color: #94a3b8;
 }
 
-.version-mismatch {
-  color: #b45309;
+.version-text.version-mismatch {
+  color: #d97706;
   font-weight: 600;
 }
 
@@ -933,7 +1236,7 @@ onMounted(reload)
   border: 1px solid #cbd5e1;
   background: #ffffff;
   color: #334155;
-  border-radius: 4px;
+  border-radius: 5px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -949,15 +1252,22 @@ onMounted(reload)
   cursor: not-allowed;
 }
 
+/* Footer & Sub-bar */
 .cache-table-footer {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: 10px 16px;
   border-top: 1px solid #f1f5f9;
   font-size: 12.5px;
   color: #64748b;
-  gap: 16px;
   background: #fafbfc;
+}
+
+.footer-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .select-all-label {
@@ -970,16 +1280,27 @@ onMounted(reload)
   color: #334155;
 }
 
+.selected-count-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #0052d9;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
 .footer-tip {
   display: flex;
   align-items: center;
-  gap: 4px;
-  color: #64748b;
+  gap: 5px;
+  color: #94a3b8;
   font-size: 12px;
 }
 
 .cache-empty {
-  padding: 48px 16px;
+  padding: 56px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -998,8 +1319,23 @@ onMounted(reload)
 }
 
 @keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .btn {
@@ -1045,5 +1381,11 @@ onMounted(reload)
   height: 30px;
   padding: 0 10px;
   font-size: 12px;
+}
+
+.btn-xs {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
 }
 </style>
