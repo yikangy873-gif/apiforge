@@ -474,9 +474,21 @@ defineExpose({
               <Search :size="13" class="search-ico" />
               <input
                 v-model="search"
-                type="search"
+                type="text"
+                class="search-input"
                 placeholder="搜索接口名称或路径..."
+                aria-label="搜索接口名称或路径"
               />
+              <button
+                v-if="search"
+                type="button"
+                class="search-clear-btn"
+                title="清空搜索"
+                aria-label="清空搜索"
+                @click="search = ''"
+              >
+                <X :size="12" />
+              </button>
             </div>
           </div>
         </div>
@@ -914,24 +926,55 @@ defineExpose({
 
 .search-input-wrap .search-ico {
   position: absolute;
-  left: 9px;
+  left: 10px;
   color: #94a3b8;
   pointer-events: none;
+  z-index: 2;
 }
 
-.search-input-wrap input {
-  padding: 6px 10px 6px 28px;
+.search-input-wrap input.search-input {
+  padding: 6px 30px 6px 32px !important;
   font-size: 12.5px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
-  width: 200px;
+  width: 210px;
+  background: #ffffff;
+  color: #1e293b;
   outline: none;
-  transition: all 0.15s;
+  transition: all 0.15s ease;
 }
 
-.search-input-wrap input:focus {
+.search-input-wrap input.search-input:hover {
+  border-color: #94a3b8;
+}
+
+.search-input-wrap input.search-input:focus {
   border-color: #0052d9;
-  width: 240px;
+  width: 250px;
+  box-shadow: 0 0 0 3px rgba(0, 82, 217, 0.1);
+}
+
+.search-input-wrap .search-clear-btn {
+  position: absolute;
+  right: 7px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: #f1f5f9;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.15s ease;
+  z-index: 2;
+}
+
+.search-input-wrap .search-clear-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
 }
 
 /* Modern API Table */

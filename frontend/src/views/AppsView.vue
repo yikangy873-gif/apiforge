@@ -204,9 +204,21 @@ defineExpose({
           <Search :size="14" class="search-ico" />
           <input
             v-model="search"
-            type="search"
+            type="text"
+            class="search-input"
             placeholder="搜索应用名称或标识..."
+            aria-label="搜索应用名称或标识"
           />
+          <button
+            v-if="search"
+            type="button"
+            class="search-clear-btn"
+            title="清空搜索"
+            aria-label="清空搜索"
+            @click="search = ''"
+          >
+            <X :size="13" />
+          </button>
         </div>
         <button class="btn btn-primary-hero" @click="reset">
           <Plus :size="15" /> 新建应用
@@ -476,26 +488,55 @@ defineExpose({
 
 .search-input-box .search-ico {
   position: absolute;
-  left: 10px;
+  left: 11px;
   color: #94a3b8;
   pointer-events: none;
+  z-index: 2;
 }
 
-.search-input-box input {
-  padding: 8px 12px 8px 30px;
+.search-input-box input.search-input {
+  padding: 7px 32px 7px 34px !important;
   font-size: 13px;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   background: #ffffff;
-  width: 220px;
+  color: #1e293b;
+  width: 230px;
   outline: none;
-  transition: all 0.15s;
+  transition: all 0.15s ease;
 }
 
-.search-input-box input:focus {
+.search-input-box input.search-input:hover {
+  border-color: #94a3b8;
+}
+
+.search-input-box input.search-input:focus {
   border-color: #0052d9;
   box-shadow: 0 0 0 3px rgba(0, 82, 217, 0.1);
-  width: 260px;
+  width: 270px;
+}
+
+.search-input-box .search-clear-btn {
+  position: absolute;
+  right: 8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: #f1f5f9;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.15s ease;
+  z-index: 2;
+}
+
+.search-input-box .search-clear-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
 }
 
 .btn-primary-hero {

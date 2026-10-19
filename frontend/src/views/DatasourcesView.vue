@@ -1062,7 +1062,7 @@ defineExpose({
 
 .search-input-wrap input {
   width: 100%;
-  padding: 6px 28px 6px 30px;
+  padding: 6px 28px 6px 32px !important;
   font-size: 12.5px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
@@ -1078,9 +1078,10 @@ defineExpose({
 
 .search-ico {
   position: absolute;
-  left: 9px;
+  left: 10px;
   color: #94a3b8;
   pointer-events: none;
+  z-index: 2;
 }
 
 .search-clear-btn {
