@@ -338,47 +338,34 @@ onMounted(reload)
 
     <!-- Stats Overview Bar -->
     <div class="stats-overview-bar">
-      <div class="stat-card">
-        <div class="stat-meta">
-          <span class="stat-label">缓存状态</span>
-          <span class="stat-num" :class="healthy ? 'color-green' : 'color-amber'">
-            <span class="status-dot" :class="healthy ? 'healthy' : 'unhealthy'"></span>
-            {{ statusLoading ? '检查中' : healthy ? '健康' : '待恢复' }}
-          </span>
-        </div>
-        <span class="stat-card-badge" :class="healthy ? 'badge-green' : 'badge-amber'">
-          {{ statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存') }}
+      <div class="stat-item">
+        <span class="stat-label">缓存状态</span>
+        <span class="stat-num" :class="healthy ? 'color-green' : 'color-amber'">
+          <span class="status-dot" :class="healthy ? 'healthy' : 'unhealthy'"></span>
+          {{ statusLoading ? '检查中' : healthy ? '健康' : '待恢复' }}
         </span>
       </div>
-
       <div class="stat-divider"></div>
-
-      <div class="stat-card">
-        <div class="stat-meta">
-          <span class="stat-label">已发布接口</span>
-          <span class="stat-num">{{ publishedRows.length }}</span>
-        </div>
-        <span class="stat-card-sub">在线路由总数</span>
+      <div class="stat-item">
+        <span class="stat-label">已发布接口</span>
+        <span class="stat-num">{{ publishedRows.length }}</span>
       </div>
-
       <div class="stat-divider"></div>
-
-      <div class="stat-card">
-        <div class="stat-meta">
-          <span class="stat-label">累计命中率</span>
-          <span class="stat-num color-blue">{{ hitRate }}</span>
-        </div>
-        <span class="stat-card-sub">请求快照缓存</span>
+      <div class="stat-item">
+        <span class="stat-label">累计命中率</span>
+        <span class="stat-num color-blue">{{ hitRate }}</span>
       </div>
-
       <div class="stat-divider"></div>
-
-      <div class="stat-card">
-        <div class="stat-meta">
-          <span class="stat-label">最近刷新</span>
-          <span class="stat-num color-slate">{{ latestRefresh }}</span>
-        </div>
-        <span class="stat-card-badge badge-blue" title="当前已发布接口最近一次缓存刷新时间">
+      <div class="stat-item">
+        <span class="stat-label">最近刷新</span>
+        <span class="stat-num color-slate">{{ latestRefresh }}</span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-item stat-badges-group">
+        <span class="stat-badge verify" :title="statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存')">
+          <Info :size="12" /> {{ statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存') }}
+        </span>
+        <span class="stat-badge refresh-time" title="当前已发布接口最近一次缓存刷新时间">
           接口缓存最近完成时间
         </span>
       </div>
@@ -533,9 +520,9 @@ onMounted(reload)
                   @change="toggleAll(($event.target as HTMLInputElement).checked)"
                 />
               </th>
-              <th style="min-width: 140px">应用</th>
-              <th style="min-width: 160px">接口名称</th>
-              <th style="min-width: 200px">请求路径</th>
+              <th style="min-width: 160px">应用</th>
+              <th style="min-width: 180px">接口名称</th>
+              <th style="min-width: 220px">请求路径</th>
               <th style="width: 120px">发布状态</th>
               <th style="width: 130px">缓存状态</th>
               <th style="width: 130px">最近刷新</th>
@@ -663,8 +650,7 @@ onMounted(reload)
 <style scoped>
 .cache-management-page {
   width: 100%;
-  max-width: 1400px;
-  margin: 0 auto;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -678,9 +664,9 @@ onMounted(reload)
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-bottom: 2px;
   font-size: 13px;
   color: #64748b;
-  margin-bottom: -4px;
 }
 .cache-crumb .crumb-parent {
   color: #64748b;
@@ -698,12 +684,13 @@ onMounted(reload)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 16px 20px;
+  gap: 20px;
+  padding: 18px 24px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  flex-wrap: wrap;
 }
 
 .hero-left {
@@ -718,22 +705,21 @@ onMounted(reload)
 }
 
 .hero-badge-icon {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  background: #eff6ff;
   color: #0052d9;
-  border: 1px solid #bfdbfe;
+  border: 1px solid #dbeafe;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 1px 3px rgba(0, 82, 217, 0.08);
 }
 
 .page-hero h1 {
   margin: 0;
-  font-size: 19px;
+  font-size: 20px;
   font-weight: 700;
   color: #0f172a;
   line-height: 1.3;
@@ -741,32 +727,27 @@ onMounted(reload)
 
 .hero-sub {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: #64748b;
-  line-height: 1.4;
+  line-height: 1.5;
 }
 
 /* Stats Overview Bar */
 .stats-overview-bar {
-  display: grid;
-  grid-template-columns: 1.2fr auto 1fr auto 1fr auto 1.3fr;
+  display: flex;
   align-items: center;
-  padding: 14px 20px;
+  gap: 20px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  padding: 12px 20px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  flex-wrap: wrap;
 }
 
-.stat-card {
+.stat-item {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.stat-meta {
-  display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
 }
 
@@ -777,7 +758,7 @@ onMounted(reload)
 }
 
 .stat-num {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 700;
   color: #0f172a;
   display: inline-flex;
@@ -796,7 +777,8 @@ onMounted(reload)
 }
 .stat-num.color-slate {
   color: #334155;
-  font-size: 14px;
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
 .status-dot {
@@ -814,42 +796,38 @@ onMounted(reload)
   box-shadow: 0 0 0 2px #fef3c7;
 }
 
-.stat-card-sub {
-  font-size: 11.5px;
-  color: #94a3b8;
-}
-
-.stat-card-badge {
-  display: inline-flex;
-  align-items: center;
-  font-size: 11px;
-  font-weight: 500;
-  padding: 1px 7px;
-  border-radius: 4px;
-  width: fit-content;
-}
-
-.stat-card-badge.badge-green {
-  background: #f0fdf4;
-  color: #15803d;
-  border: 1px solid #bbf7d0;
-}
-.stat-card-badge.badge-amber {
-  background: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fde68a;
-}
-.stat-card-badge.badge-blue {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #dbeafe;
-}
-
 .stat-divider {
   width: 1px;
-  height: 28px;
+  height: 20px;
   background: #e2e8f0;
-  margin: 0 16px;
+}
+
+.stat-badges-group {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.stat-badge.verify {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #e2e8f0;
+}
+
+.stat-badge.refresh-time {
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #dbeafe;
 }
 
 /* Notice & Error */
@@ -885,8 +863,8 @@ onMounted(reload)
 .cache-table-card {
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
   overflow: hidden;
 }
 
@@ -895,7 +873,7 @@ onMounted(reload)
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 14px 18px;
   border-bottom: 1px solid #eef2f7;
   background: #ffffff;
   flex-wrap: wrap;
@@ -912,7 +890,7 @@ onMounted(reload)
   position: relative;
   display: flex;
   align-items: center;
-  width: 290px;
+  width: 280px;
 }
 
 .search-input-wrap .search-ico {
@@ -943,6 +921,7 @@ onMounted(reload)
 .search-input-wrap input.search-input:focus {
   border-color: #0052d9;
   box-shadow: 0 0 0 3px rgba(0, 82, 217, 0.1);
+  width: 320px;
 }
 
 .search-clear-btn {
@@ -1014,7 +993,7 @@ onMounted(reload)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 16px;
+  padding: 8px 18px;
   background: #eff6ff;
   border-bottom: 1px solid #dbeafe;
   font-size: 12.5px;
@@ -1065,8 +1044,9 @@ onMounted(reload)
 
 .cache-table {
   width: 100%;
+  min-width: 860px;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .cache-table th {
@@ -1075,20 +1055,20 @@ onMounted(reload)
   z-index: 10;
   height: 42px;
   background: #f8fafc;
-  color: #475569;
+  color: #64748b;
   font-size: 12px;
   font-weight: 600;
   text-align: left;
-  padding: 0 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid #e2e8f0;
   box-shadow: 0 1px 0 #e2e8f0;
   white-space: nowrap;
 }
 
 .cache-table td {
-  padding: 12px 16px;
+  padding: 14px 16px;
   border-bottom: 1px solid #f1f5f9;
-  color: #334155;
+  color: #1e293b;
   vertical-align: middle;
 }
 
@@ -1112,7 +1092,7 @@ onMounted(reload)
 
 .app-info-cell strong {
   color: #0f172a;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
@@ -1131,7 +1111,7 @@ onMounted(reload)
 .path-cell {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .method-tag {
@@ -1141,14 +1121,15 @@ onMounted(reload)
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   text-transform: uppercase;
+  flex-shrink: 0;
 }
 .method-get {
-  background: #dcfce7;
-  color: #15803d;
+  background: #e0f2fe;
+  color: #0369a1;
 }
 .method-post {
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: #eff6ff;
+  color: #0052d9;
 }
 .method-put {
   background: #fef3c7;
@@ -1160,9 +1141,12 @@ onMounted(reload)
 }
 
 .path-code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   color: #334155;
+  background: #f1f5f9;
+  padding: 2px 6px;
+  border-radius: 4px;
 }
 
 .status-cell {
@@ -1174,9 +1158,9 @@ onMounted(reload)
 .status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  padding: 2px 8px;
+  gap: 6px;
+  font-size: 12px;
+  padding: 3px 8px;
   border-radius: 12px;
   font-weight: 500;
   width: fit-content;
@@ -1186,30 +1170,22 @@ onMounted(reload)
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  background: currentColor;
 }
 
 .status-pill.published {
-  background: #ecfdf5;
-  color: #047857;
-}
-.status-pill.published .dot-indicator {
-  background: #10b981;
+  background: #dcfce7;
+  color: #15803d;
 }
 
 .status-pill.cached {
   background: #eff6ff;
   color: #1d4ed8;
 }
-.status-pill.cached .dot-indicator {
-  background: #3b82f6;
-}
 
 .status-pill.uncached {
   background: #fffbeb;
   color: #b45309;
-}
-.status-pill.uncached .dot-indicator {
-  background: #f59e0b;
 }
 
 .version-text {
@@ -1223,7 +1199,7 @@ onMounted(reload)
 }
 
 .refresh-time-text {
-  font-size: 12px;
+  font-size: 12.5px;
   color: #64748b;
 }
 
@@ -1233,6 +1209,7 @@ onMounted(reload)
   gap: 4px;
   padding: 4px 10px;
   font-size: 12px;
+  font-weight: 500;
   border: 1px solid #cbd5e1;
   background: #ffffff;
   color: #334155;
@@ -1387,5 +1364,92 @@ onMounted(reload)
   height: 24px;
   padding: 0 8px;
   font-size: 11.5px;
+}
+
+/* Media Queries matching AppApisView resolution adaptation */
+@media (min-width: 1600px) {
+  .page-hero {
+    padding: 20px 28px;
+  }
+  .page-hero h1 {
+    font-size: 21px;
+  }
+  .hero-sub {
+    font-size: 13.5px;
+  }
+  .stats-overview-bar {
+    padding: 14px 24px;
+    gap: 24px;
+  }
+  .stat-num {
+    font-size: 17px;
+  }
+  .cache-toolbar {
+    padding: 14px 20px;
+  }
+  .search-input-wrap {
+    width: 320px;
+  }
+  .search-input-wrap input.search-input:focus {
+    width: 360px;
+  }
+  .cache-table th {
+    padding: 14px 20px;
+    font-size: 12.5px;
+  }
+  .cache-table td {
+    padding: 16px 20px;
+    font-size: 14px;
+  }
+  .endpoint-name {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .stats-overview-bar {
+    gap: 14px;
+  }
+  .stat-badges-group {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-start;
+    padding-top: 6px;
+    border-top: 1px solid #f1f5f9;
+  }
+  .cache-toolbar {
+    gap: 10px;
+  }
+  .search-input-wrap {
+    width: 240px;
+  }
+}
+
+@media (max-width: 768px) {
+  .page-hero {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 14px 16px;
+  }
+  .stats-overview-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .stat-divider {
+    display: none;
+  }
+  .cache-toolbar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .toolbar-left,
+  .toolbar-right {
+    width: 100%;
+  }
+  .search-input-wrap {
+    width: 100%;
+  }
 }
 </style>
