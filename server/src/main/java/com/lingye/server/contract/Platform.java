@@ -2801,7 +2801,9 @@ public final class Platform implements AutoCloseable {
         view.put("testCurrent", hasCurrentTest(endpoint));
         view.put("published", endpoint.published);
         view.put("publishedAt", endpoint.publishedAt);
-        view.put("cacheRefreshedAt", endpoint.published ? routeCache.refreshTime(publishedRoutePath(endpoint)).orElse(null) : null);
+        PublishedRouteCache.CacheMetadata cacheMetadata = cacheMetadata(endpoint);
+        view.put("cacheRefreshedAt", cacheMetadata == null ? null : cacheMetadata.loadedAt());
+        view.put("cacheRevisionNumber", cacheMetadata == null ? null : cacheMetadata.revisionNumber());
         view.put("responseScript", endpoint.responseScript);
         view.put("responseEncoding", endpoint.responseEncoding);
         view.put("responseShape", endpoint.responseShape == null || endpoint.responseShape.isBlank() ? "rows" : endpoint.responseShape);
@@ -2847,7 +2849,9 @@ public final class Platform implements AutoCloseable {
         view.put("outputFields", endpoint.outputFields);
         view.put("published", endpoint.published);
         view.put("publishedAt", endpoint.publishedAt);
-        view.put("cacheRefreshedAt", endpoint.published ? routeCache.refreshTime(publishedRoutePath(endpoint)).orElse(null) : null);
+        PublishedRouteCache.CacheMetadata cacheMetadata = cacheMetadata(endpoint);
+        view.put("cacheRefreshedAt", cacheMetadata == null ? null : cacheMetadata.loadedAt());
+        view.put("cacheRevisionNumber", cacheMetadata == null ? null : cacheMetadata.revisionNumber());
         view.put("publishedRevisionId", endpoint.publishedRevisionId);
         view.put("publishedRevisionNumber", endpoint.publishedRevisionNumber);
         view.put("publishedContract", publishedContract(endpoint));
@@ -2857,6 +2861,11 @@ public final class Platform implements AutoCloseable {
         view.put("lastTest", endpoint.lastTest == null ? null : mapper.readTree(endpoint.lastTest));
         view.put("createdAt", endpoint.createdAt); view.put("updatedAt", endpoint.updatedAt);
         return view;
+    }
+
+    private PublishedRouteCache.CacheMetadata cacheMetadata(Endpoint endpoint) {
+        if (!endpoint.published || !routeCache.enabled()) return null;
+        return routeCache.metadata(publishedRoutePath(endpoint), endpoint.id).orElse(null);
     }
 
     /** Public request/response configuration of the active immutable revision, without execution details. */
@@ -3264,7 +3273,10 @@ public final class Platform implements AutoCloseable {
             routeCache.refreshAfterCommit(path, () -> loadInvocationRoot("", path));
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("cacheReady", true); result.put("requestPath", path); result.put("message", "接口缓存已刷新");
-            routeCache.refreshTime(path).ifPresent(value -> result.put("cacheRefreshedAt", value));
+            routeCache.metadata(path, endpoint.id).ifPresent(metadata -> {
+                result.put("cacheRefreshedAt", metadata.loadedAt());
+                result.put("cacheRevisionNumber", metadata.revisionNumber());
+            });
             return result;
         });
     }

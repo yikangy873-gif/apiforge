@@ -904,6 +904,7 @@ export interface RefreshEndpointCacheResult {
   cacheReady: boolean
   requestPath?: string
   cacheRefreshedAt?: string | null
+  cacheRevisionNumber?: number | null
   message?: string
   [key: string]: unknown
 }

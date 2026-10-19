@@ -48,7 +48,7 @@ const onApis = computed(() => !onSources.value && !onCallLogs.value && !onSqlSpe
         </button>
         <button type="button" :class="{ on: onCallLogs }" @click="router.push('/call-logs')">
           <ScrollText class="nav-ico" :size="16" aria-hidden="true" />
-          <span>调用日志</span>
+          <span>日志管理</span>
         </button>
         <button type="button" :class="{ on: onSqlSpec }" @click="router.push('/sql-specification')">
           <FileCode class="nav-ico" :size="16" aria-hidden="true" />

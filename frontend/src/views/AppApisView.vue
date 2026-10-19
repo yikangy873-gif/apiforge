@@ -9,6 +9,7 @@ import * as api from '../api/client'
 import { summaryIsPublished, summaryResponseFormatLabel } from '../open/call'
 import type { App, EndpointSummary, TestStatus } from '../types'
 import UiSelect from '../components/UiSelect.vue'
+import UiPagination from '../components/UiPagination.vue'
 
 const methodOptions = [
   { label: '所有请求方式', value: 'all' },
@@ -41,6 +42,9 @@ const refreshError = ref(props.initialRefreshError || '')
 const search = ref('')
 const filterStatus = ref<'all' | 'published' | 'draft'>('all')
 const filterMethod = ref<string>('all')
+
+const currentPage = ref(1)
+const pageSize = ref(10)
 
 // Deletion modal states
 const appToDelete = ref<App | null>(props.initialAppToDelete || null)
@@ -154,6 +158,24 @@ const filteredRows = computed(() => {
     list = list.filter(r => r.method.toUpperCase() === filterMethod.value)
   }
   return list
+})
+
+
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value)))
+
+const pagedRows = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return filteredRows.value.slice(start, start + pageSize.value)
+})
+
+watch([search, filterStatus, filterMethod], () => {
+  currentPage.value = 1
+})
+
+watch([filteredRows, pageSize], () => {
+  if (currentPage.value > totalPages.value) {
+    currentPage.value = totalPages.value
+  }
 })
 
 function openRow(row: EndpointSummary) {
@@ -330,6 +352,10 @@ defineExpose({
   publishedCount,
   draftCount,
   filteredRows,
+  pagedRows,
+  currentPage,
+  pageSize,
+  totalPages,
   appToDelete,
   deletingApp,
   deleteAppError,
@@ -474,7 +500,7 @@ defineExpose({
             </thead>
             <tbody>
               <tr
-                v-for="row in filteredRows"
+                v-for="row in pagedRows"
                 :key="row.id"
                 class="api-table-row"
                 @click="openRow(row)"
@@ -535,6 +561,13 @@ defineExpose({
             </tbody>
           </table>
         </div>
+
+        <UiPagination
+          v-if="filteredRows.length"
+          v-model:page="currentPage"
+          v-model:pageSize="pageSize"
+          :total="filteredRows.length"
+        />
 
         <!-- Empty state -->
         <div v-else class="table-empty-box">

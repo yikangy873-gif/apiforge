@@ -24,6 +24,7 @@ import tools.jackson.databind.node.ObjectNode;
 /** Strict Redis-only runtime source for published route snapshots. */
 public final class PublishedRouteCache implements AutoCloseable {
     public record RefreshResult(boolean cacheReady, int written, int failed, String namespace) {}
+    public record CacheMetadata(String loadedAt, Long revisionNumber) {}
     private static final String ROUTE_CACHE_UNAVAILABLE = "ROUTE_CACHE_UNAVAILABLE";
     private final PublishedRouteCacheConfig config;
     private final SecretBox secrets;
@@ -191,6 +192,13 @@ public final class PublishedRouteCache implements AutoCloseable {
 
     /** Reads the timestamp embedded in a published route payload without affecting hit/miss metrics. */
     public Optional<String> refreshTime(String requestPath) {
+        return metadata(requestPath, null)
+                .map(CacheMetadata::loadedAt)
+                .filter(value -> value != null && !value.isBlank());
+    }
+
+    /** Reads the timestamp and published revision embedded in a route payload without affecting hit/miss metrics. */
+    public Optional<CacheMetadata> metadata(String requestPath, String endpointId) {
         if (!enabled()) return Optional.empty();
         String path = normalize(requestPath);
         try {
@@ -198,8 +206,30 @@ public final class PublishedRouteCache implements AutoCloseable {
             if (namespace.isEmpty()) return Optional.empty();
             Optional<String> payload = store.get(routeKey(namespace.get(), hash(path)));
             if (payload.isEmpty()) return Optional.empty();
-            String loadedAt = decodeEnvelope(payload.get(), path).path("loadedAt").asString("").trim();
-            return loadedAt.isBlank() ? Optional.empty() : Optional.of(loadedAt);
+            JsonNode envelope = decodeEnvelope(payload.get(), path);
+            String loadedAt = envelope.path("loadedAt").asString("").trim();
+            Long revisionNumber = null;
+            if (endpointId != null && !endpointId.isBlank()) {
+                JsonNode matched = null;
+                for (JsonNode endpoint : envelope.path("root").path("endpoints")) {
+                    if (endpointId.equals(endpoint.path("id").asString()) || endpointId.equals(endpoint.path("endpointId").asString())) {
+                        matched = endpoint;
+                        break;
+                    }
+                }
+                JsonNode endpoints = envelope.path("root").path("endpoints");
+                if (matched == null && endpoints.isArray() && endpoints.size() == 1) matched = endpoints.get(0);
+                if (matched != null) {
+                    JsonNode revision = matched.path("publishedRevisionNumber");
+                    if (!revision.isNumber()) revision = matched.path("revisionNumber");
+                    if (revision.isNumber()) revisionNumber = revision.asLong();
+                    else if (revision.isTextual()) {
+                        try { revisionNumber = Long.parseLong(revision.asString()); }
+                        catch (NumberFormatException ignored) { /* legacy payload */ }
+                    }
+                }
+            }
+            return Optional.of(new CacheMetadata(loadedAt, revisionNumber));
         } catch (RuntimeException ignored) {
             return Optional.empty();
         }

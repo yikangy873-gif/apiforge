@@ -54,7 +54,10 @@ const filterResponseKeyword = ref(initialQuery.responseKeyword ?? '')
 const filterStartTime = ref(initialQuery.startTime ?? '')
 const filterEndTime = ref(initialQuery.endTime ?? '')
 const currentPage = ref(initialQuery.page)
-const pageSize = PAGE_SIZE
+const initialPageSize = initialQuery.pageSize && [10, 20, 50].includes(initialQuery.pageSize)
+  ? initialQuery.pageSize
+  : (Number(route.query.pageSize) && [10, 20, 50].includes(Number(route.query.pageSize)) ? Number(route.query.pageSize) : PAGE_SIZE)
+const pageSize = ref(initialPageSize)
 
 const items = ref<NormalizedEndpointCall[]>([])
 const total = ref(0)
@@ -152,7 +155,7 @@ const hasActiveFilters = computed(() =>
 const pagination = computed(() => {
   return computePagination({
     total: total.value,
-    limit: pageSize,
+    limit: pageSize.value,
     page: currentPage.value,
   })
 })
@@ -243,6 +246,7 @@ function updateUrlQuery(opts?: { mode?: 'push' | 'replace'; pageReset?: boolean 
     startTime: filterStartTime.value,
     endTime: filterEndTime.value,
     page: currentPage.value,
+    pageSize: pageSize.value,
   })
 
   if (mode === 'replace') {
@@ -271,8 +275,8 @@ async function fetchLogs(targetPage?: number) {
       responseKeyword: filterResponseKeyword.value.trim() || undefined,
       startTime: filterStartTime.value.trim() || undefined,
       endTime: filterEndTime.value.trim() || undefined,
-      limit: pageSize,
-      offset: Math.max(0, (pageToFetch - 1) * pageSize),
+      limit: pageSize.value,
+      offset: Math.max(0, (pageToFetch - 1) * pageSize.value),
     })
 
     if (!sequenceGuard.isLatest(seq) || isUnmounted) {
@@ -284,7 +288,7 @@ async function fetchLogs(targetPage?: number) {
     persistence.value = res.persistence ?? null
 
     // 针对被删除记录导致的页码越界做幂等校正（静默 replace URL）
-    const bound = normalizePageBound(pageToFetch, total.value, pageSize)
+    const bound = normalizePageBound(pageToFetch, total.value, pageSize.value)
     if (bound.isOutOfRange && bound.validPage !== pageToFetch) {
       currentPage.value = bound.validPage
       updateUrlQuery({ mode: 'replace' })
@@ -473,6 +477,19 @@ function onNextPage() {
     updateUrlQuery({ mode: 'push', pageReset: false })
     void fetchLogs(currentPage.value)
   }
+}
+
+function onPageSizeChange(e?: Event) {
+  if (e) {
+    const target = e.target as HTMLSelectElement
+    const val = Number(target.value)
+    if ([10, 20, 50].includes(val)) {
+      pageSize.value = val
+    }
+  }
+  currentPage.value = 1
+  updateUrlQuery({ mode: 'push', pageReset: true })
+  void fetchLogs(1)
 }
 
 const visiblePages = computed(() => {
@@ -731,7 +748,7 @@ onBeforeUnmount(() => {
         </div>
         <div>
           <div class="title-row">
-            <h1 class="page-title">调用日志</h1>
+            <h1 class="page-title">日志管理</h1>
             <span class="hub-badge">审计中心</span>
           </div>
           <p class="page-desc">
@@ -1073,7 +1090,18 @@ onBeforeUnmount(() => {
       <footer class="logs-pagination-bar">
         <div class="pagination-info">
           <span class="total-badge">共 <strong class="num">{{ total }}</strong> 条记录</span>
-          <span class="page-size-chip">{{ pageSize }} 条 / 页</span>
+          <div class="page-size-selector">
+            <select
+              v-model.number="pageSize"
+              class="page-size-select"
+              aria-label="每页显示条数"
+              @change="onPageSizeChange"
+            >
+              <option :value="10">10 条 / 页</option>
+              <option :value="20">20 条 / 页</option>
+              <option :value="50">50 条 / 页</option>
+            </select>
+          </div>
           <span v-if="totalPages > 1" class="page-range">第 {{ currentPage }} / {{ totalPages }} 页</span>
         </div>
         <div class="pagination-controls">
@@ -1863,26 +1891,55 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   overflow: hidden;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  display: flex;
+  flex-direction: column;
 }
 
 .table-scroll {
   overflow-x: auto;
+  overflow-y: auto;
+  max-height: calc(100vh - 360px);
+  min-height: 280px;
+  position: relative;
+}
+
+.table-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.table-scroll::-webkit-scrollbar-track {
+  background: #f8fafc;
+}
+
+.table-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+
+.table-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
 }
 
 .call-logs-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
   text-align: left;
 }
 
 .call-logs-table th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   background: #f8fafc;
   color: #475569;
   font-weight: 600;
   padding: 10px 14px;
   border-bottom: 1px solid #e2e8f0;
   white-space: nowrap;
+  box-shadow: 0 1px 0 #e2e8f0;
 }
 
 .call-logs-table td {
@@ -2012,13 +2069,39 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.page-size-chip {
-  background: #f1f5f9;
+.page-size-selector {
+  display: inline-flex;
+  align-items: center;
+}
+
+.page-size-select {
+  height: 26px;
+  background-color: #f1f5f9;
   border: 1px solid #e2e8f0;
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: 11.5px;
-  color: #475569;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #334155;
+  padding: 0 22px 0 8px;
+  cursor: pointer;
+  outline: none;
+  transition: all 0.15s ease;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+}
+
+.page-size-select:hover {
+  border-color: #cbd5e1;
+  background-color: #ffffff;
+}
+
+.page-size-select:focus {
+  border-color: #0052d9;
+  background-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(0, 82, 217, 0.1);
 }
 
 .page-range {

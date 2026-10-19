@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onServerPrefetch, ref } from 'vue'
+import { computed, onMounted, onServerPrefetch, ref, watch } from 'vue'
+import UiPagination from '../components/UiPagination.vue'
 import { useRouter } from 'vue-router'
 import {
   Plus, Trash2, Layers, Search, FolderKanban, FolderPlus,
@@ -24,6 +25,8 @@ const code = ref('')
 const error = ref('')
 const refreshError = ref(props.initialRefreshError || '')
 const search = ref('')
+const currentPage = ref(1)
+const pageSize = ref(10)
 
 // Deletion modal state
 const appToDelete = ref<App | null>(props.initialAppToDelete || null)
@@ -48,6 +51,24 @@ const filteredApps = computed(() => {
   return apps.value.filter(a =>
     a.name.toLowerCase().includes(q) || a.code.toLowerCase().includes(q)
   )
+})
+
+
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredApps.value.length / pageSize.value)))
+
+const pagedApps = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return filteredApps.value.slice(start, start + pageSize.value)
+})
+
+watch(search, () => {
+  currentPage.value = 1
+})
+
+watch([filteredApps, pageSize], () => {
+  if (currentPage.value > totalPages.value) {
+    currentPage.value = totalPages.value
+  }
 })
 
 const totalEndpoints = computed(() => {
@@ -141,6 +162,11 @@ const appDeletePromptText = computed(() => {
 
 defineExpose({
   apps,
+  filteredApps,
+  pagedApps,
+  currentPage,
+  pageSize,
+  totalPages,
   loading,
   error,
   refreshError,
@@ -224,9 +250,11 @@ defineExpose({
     <div v-if="loading" class="empty-loading">
       <p>正在加载应用列表…</p>
     </div>
-    <div v-else-if="filteredApps.length" class="app-card-grid">
-      <article
-        v-for="app in filteredApps"
+    <div v-else-if="filteredApps.length" class="apps-content-area">
+      <div class="apps-scroll-wrap">
+        <div class="app-card-grid">
+          <article
+            v-for="app in pagedApps"
         :key="app.id"
         class="app-card"
         @click="router.push(`/apps/${app.id}`)"
@@ -265,6 +293,13 @@ defineExpose({
           <ArrowRight :size="14" class="enter-arrow" />
         </div>
       </article>
+        </div>
+      </div>
+      <UiPagination
+        v-model:page="currentPage"
+        v-model:pageSize="pageSize"
+        :total="filteredApps.length"
+      />
     </div>
 
     <!-- Empty state -->
@@ -532,6 +567,22 @@ defineExpose({
   width: 1px;
   height: 20px;
   background: #e2e8f0;
+}
+
+
+.apps-content-area {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+.apps-scroll-wrap {
+  overflow-y: auto;
+  max-height: calc(100vh - 340px);
+  min-height: 280px;
+  padding: 16px;
 }
 
 /* App Card Grid */

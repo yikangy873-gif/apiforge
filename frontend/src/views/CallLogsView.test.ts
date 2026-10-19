@@ -60,7 +60,7 @@ describe('CallLogsView 独立调用日志页面渲染', () => {
     const html = await renderToString(app)
 
     // 页面与审计中心标题
-    expect(html).toContain('调用日志')
+    expect(html).toContain('日志管理')
     expect(html).toContain('审计中心')
     expect(html).toContain('记录所有已发布接口的正式请求日志')
 
@@ -90,13 +90,20 @@ describe('CallLogsView 独立调用日志页面渲染', () => {
     expect(html).toContain('value="ep-test"')
   })
 
-  it('正确渲染优化后的现代分页栏结构与每页条数胶囊', async () => {
+  it('正确渲染优化后的现代分页栏结构与可调整每页条数下拉选择框（10条、20条、50条）', async () => {
     const app = createSSRApp(CallLogsView)
     const html = await renderToString(app)
 
     expect(html).toContain('logs-pagination-bar')
     expect(html).toContain('total-badge')
-    expect(html).toContain('条 / 页')
+    expect(html).toContain('page-size-selector')
+    expect(html).toContain('page-size-select')
+    expect(html).toContain('value="10"')
+    expect(html).toContain('10 条 / 页')
+    expect(html).toContain('value="20"')
+    expect(html).toContain('20 条 / 页')
+    expect(html).toContain('value="50"')
+    expect(html).toContain('50 条 / 页')
     expect(html).toContain('pagination-nav-btn prev')
     expect(html).toContain('pagination-nav-btn next')
     expect(html).toContain('page-num-btn')

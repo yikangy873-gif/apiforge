@@ -45,3 +45,9 @@
 - [x] Verify the running service returns `cacheRefreshedAt` for the v10 published interface and that the cache page uses that timestamp rather than `lastRebuildAt`.
 - [x] Record the behavior and validation evidence in the current status and cache acceptance documents.
 - [ ] Commit the implementation and documentation together after verification.
+
+### Task 4: Show published and cached versions
+
+- [x] Read the published revision number from the cached route payload and expose it as `cacheRevisionNumber` alongside `publishedRevisionNumber`.
+- [x] Render both versions in each cache-management row and highlight mismatches.
+- [x] Verify the current interface returns `publishedRevisionNumber=11` and `cacheRevisionNumber=11` after a manual refresh.

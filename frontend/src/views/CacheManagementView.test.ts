@@ -77,6 +77,10 @@ const status = {
 
 ;(endpoints[0] as EndpointSummary & { cacheRefreshedAt?: string }).cacheRefreshedAt = '2026-10-19T12:05:00Z'
 ;(endpoints[2] as EndpointSummary & { cacheRefreshedAt?: string }).cacheRefreshedAt = '2026-10-19T12:03:00Z'
+endpoints[0].publishedRevisionNumber = 11
+endpoints[0].cacheRevisionNumber = 11
+endpoints[2].publishedRevisionNumber = 4
+endpoints[2].cacheRevisionNumber = 3
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/cache-management', query: {} }),
@@ -175,6 +179,17 @@ describe('CacheManagementView 已发布接口缓存管理', () => {
     expect(state.refreshTimeFor(second)).toBe('2026-10-19T12:03:00Z')
     expect(state.latestRefresh).toBe(state.formatRefreshTime('2026-10-19T12:05:00Z'))
     expect(state.latestRefresh).not.toBe(state.formatRefreshTime(status.lastRebuildAt))
+  })
+
+  it('展示发布版本和缓存快照版本', async () => {
+    const { state } = await mountView()
+
+    const current = state.rows.find((row: EndpointSummary) => row.id === 'ep-order-list')
+    const stale = state.rows.find((row: EndpointSummary) => row.id === 'ep-user-list')
+    expect(state.publishedVersionFor(current)).toBe('v11')
+    expect(state.cachedVersionFor(current)).toBe('v11')
+    expect(state.publishedVersionFor(stale)).toBe('v4')
+    expect(state.cachedVersionFor(stale)).toBe('v3')
   })
 
   it('支持单接口和全量刷新', async () => {

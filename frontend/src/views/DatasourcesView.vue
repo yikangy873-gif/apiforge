@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, onServerPrefetch, reactive, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, onServerPrefetch, reactive, ref, watch } from 'vue'
 import {
   Database, Plus, CheckCircle2, AlertTriangle, AlertCircle,
   X, RefreshCw, Trash2, ShieldCheck, Eye, EyeOff,
   Search, RotateCcw, Info, SlidersHorizontal, Layers
 } from 'lucide-vue-next'
 import * as api from '../api/client'
+import UiPagination from '../components/UiPagination.vue'
 import type { ConnectionProof, Datasource, DatasourceReference } from '../types'
 
 const rows = ref<Datasource[]>([])
@@ -13,6 +14,8 @@ const loading = ref(true)
 const loadError = ref('')
 const search = ref('')
 const filterStatus = ref<'all' | 'connected' | 'stale' | 'untested'>('all')
+const currentPage = ref(1)
+const pageSize = ref(10)
 
 const open = ref(false)
 const editingId = ref<string | null>(null)
@@ -135,6 +138,24 @@ const filteredRows = computed(() => {
     list = list.filter(r => r.status !== 'connected' && r.status !== 'stale')
   }
   return list
+})
+
+
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value)))
+
+const pagedRows = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return filteredRows.value.slice(start, start + pageSize.value)
+})
+
+watch([search, filterStatus], () => {
+  currentPage.value = 1
+})
+
+watch([filteredRows, pageSize], () => {
+  if (currentPage.value > totalPages.value) {
+    currentPage.value = totalPages.value
+  }
 })
 
 function resetFilters() {
@@ -326,6 +347,10 @@ defineExpose({
   search,
   filterStatus,
   filteredRows,
+  pagedRows,
+  currentPage,
+  pageSize,
+  totalPages,
   connectedCount,
   staleCount,
   untestedCount,
@@ -514,7 +539,8 @@ defineExpose({
       </div>
 
       <!-- Table View -->
-      <div v-else class="table-scroll-wrap">
+      <div v-else class="table-content-area">
+      <div class="table-scroll-wrap">
         <table class="modern-ds-table">
           <thead>
             <tr>
@@ -532,7 +558,7 @@ defineExpose({
           </thead>
           <tbody>
             <tr
-              v-for="row in filteredRows"
+              v-for="row in pagedRows"
               :key="row.id"
               class="ds-table-row"
               title="点击编辑此数据源配置"
@@ -623,6 +649,12 @@ defineExpose({
             </tr>
           </tbody>
         </table>
+      </div>
+      <UiPagination
+        v-model:page="currentPage"
+        v-model:pageSize="pageSize"
+        :total="filteredRows.length"
+      />
       </div>
     </section>
 

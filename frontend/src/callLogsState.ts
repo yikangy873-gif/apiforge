@@ -26,6 +26,7 @@ export interface CallLogsFilter {
   responseKeyword?: string
   startTime?: string
   endTime?: string
+  pageSize?: number
 }
 
 export const PAGE_SIZE = 50
@@ -89,6 +90,12 @@ export function parseCallLogsQuery(query: Record<string, unknown>): CallLogsFilt
   if (responseKeyword) result.responseKeyword = responseKeyword
   if (startTime) result.startTime = startTime
   if (endTime) result.endTime = endTime
+  if (query.pageSize !== undefined) {
+    const size = typeof query.pageSize === 'number' ? query.pageSize : Number(String(query.pageSize).trim())
+    if (size === 10 || size === 20 || size === 50) {
+      result.pageSize = size
+    }
+  }
 
   return result
 }
@@ -109,6 +116,7 @@ export function serializeCallLogsQuery(filter: {
   responseKeyword?: string
   startTime?: string
   endTime?: string
+  pageSize?: number
 }): Record<string, string> {
   const q: Record<string, string> = {}
   if (filter.appId?.trim()) {
@@ -143,6 +151,9 @@ export function serializeCallLogsQuery(filter: {
   }
   if (filter.page !== undefined && filter.page > 1) {
     q.page = String(filter.page)
+  }
+  if (filter.pageSize !== undefined && (filter.pageSize === 10 || filter.pageSize === 20 || filter.pageSize === 50) && filter.pageSize !== PAGE_SIZE) {
+    q.pageSize = String(filter.pageSize)
   }
   return q
 }

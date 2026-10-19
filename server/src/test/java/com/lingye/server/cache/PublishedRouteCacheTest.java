@@ -39,10 +39,15 @@ class PublishedRouteCacheTest {
     void refreshTimeReadsRoutePayloadTimestampAndDisappearsAfterInvalidation(@TempDir Path temp) {
         InMemoryPublishedRouteCacheStore store = new InMemoryPublishedRouteCacheStore();
         PublishedRouteCache cache = new PublishedRouteCache(config(), SecretBox.load(temp), JSON, store);
-        cache.refreshAfterCommit("/timestamped", () -> JSON.createObjectNode().put("version", 1));
+        ObjectNode root = JSON.createObjectNode();
+        root.putArray("endpoints").addObject().put("id", "endpoint-1").put("publishedRevisionNumber", 10);
+        cache.refreshAfterCommit("/timestamped", () -> root);
 
         String refreshedAt = cache.refreshTime("/timestamped").orElseThrow();
         assertDoesNotThrow(() -> Instant.parse(refreshedAt));
+        PublishedRouteCache.CacheMetadata metadata = cache.metadata("/timestamped", "endpoint-1").orElseThrow();
+        assertEquals(refreshedAt, metadata.loadedAt());
+        assertEquals(10L, metadata.revisionNumber());
         assertTrue(cache.refreshTime("/missing").isEmpty());
 
         cache.invalidateAfterCommit("/timestamped");

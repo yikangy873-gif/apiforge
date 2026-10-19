@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { AlertCircle, CheckCircle2, DatabaseZap, Info, Loader2, RefreshCw, Search, Server } from 'lucide-vue-next'
 import * as api from '../api/client'
 import type { App, EndpointSummary } from '../types'
 import type { PublishedRouteCacheStatus } from '../api/client'
+import UiPagination from '../components/UiPagination.vue'
 
 type CacheFilter = 'all' | 'cached' | 'uncached'
 type CacheRow = EndpointSummary & { appName: string; appCode: string }
@@ -23,6 +24,9 @@ const rowState = ref<Record<string, 'cached' | 'uncached'>>({})
 const busyAction = ref('')
 const notice = ref('')
 
+const currentPage = ref(1)
+const pageSize = ref(10)
+
 const publishedRows = computed(() => rows.value.filter(row => Boolean(row.published)))
 const filteredRows = computed(() => {
   const query = search.value.trim().toLowerCase()
@@ -33,8 +37,26 @@ const filteredRows = computed(() => {
     return true
   })
 })
+
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value)))
+
+const pagedRows = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return filteredRows.value.slice(start, start + pageSize.value)
+})
+
+watch([appFilter, cacheFilter, search], () => {
+  currentPage.value = 1
+})
+
+watch([filteredRows, pageSize], () => {
+  if (currentPage.value > totalPages.value) {
+    currentPage.value = totalPages.value
+  }
+})
+
 const selectedRows = computed(() => publishedRows.value.filter(row => selectedIds.value.has(row.id)))
-const allVisibleSelected = computed(() => filteredRows.value.length > 0 && filteredRows.value.every(row => selectedIds.value.has(row.id)))
+const allVisibleSelected = computed(() => pagedRows.value.length > 0 && pagedRows.value.every(row => selectedIds.value.has(row.id)))
 const healthy = computed(() => status.value?.healthy === true)
 const hitRate = computed(() => {
   const hits = Number(status.value?.hits || 0)
@@ -52,6 +74,24 @@ const latestRefresh = computed(() => {
 
 function refreshTimeFor(row?: CacheRow): string {
   return row?.cacheRefreshedAt || ''
+}
+
+function formatVersion(value?: number | null): string {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? `v${value}` : '暂无'
+}
+
+function publishedVersionFor(row?: CacheRow): string {
+  return formatVersion(row?.publishedRevisionNumber)
+}
+
+function cachedVersionFor(row?: CacheRow): string {
+  return formatVersion(row?.cacheRevisionNumber)
+}
+
+function cacheVersionMismatch(row?: CacheRow): boolean {
+  return typeof row?.publishedRevisionNumber === 'number'
+    && typeof row?.cacheRevisionNumber === 'number'
+    && row.publishedRevisionNumber !== row.cacheRevisionNumber
 }
 
 function cacheState(row: CacheRow): 'cached' | 'uncached' {
@@ -116,7 +156,7 @@ function toggleRow(id: string, checked: boolean) {
 
 function toggleAll(checked: boolean) {
   const next = new Set(selectedIds.value)
-  filteredRows.value.forEach(row => checked ? next.add(row.id) : next.delete(row.id))
+  pagedRows.value.forEach(row => checked ? next.add(row.id) : next.delete(row.id))
   selectedIds.value = next
 }
 
@@ -184,15 +224,22 @@ defineExpose({
   rows,
   publishedRows,
   filteredRows,
+  pagedRows,
   selectedRows,
   status,
   hitRate,
   latestRefresh,
   refreshTimeFor,
   formatRefreshTime,
+  publishedVersionFor,
+  cachedVersionFor,
+  cacheVersionMismatch,
   search,
   appFilter,
   cacheFilter,
+  currentPage,
+  pageSize,
+  totalPages,
   refreshRow,
   refreshSelected,
   refreshAll,
@@ -342,7 +389,7 @@ onMounted(reload)
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in filteredRows" :key="row.id">
+            <tr v-for="row in pagedRows" :key="row.id">
               <td>
                 <input
                   type="checkbox"
@@ -367,16 +414,24 @@ onMounted(reload)
                 </div>
               </td>
               <td>
-                <span class="status-pill published">
-                  <span class="dot-indicator"></span>
-                  已发布
-                </span>
+                <div class="status-cell">
+                  <span class="status-pill published">
+                    <span class="dot-indicator"></span>
+                    已发布
+                  </span>
+                  <span class="version-text">发布 {{ publishedVersionFor(row) }}</span>
+                </div>
               </td>
               <td>
-                <span :class="['status-pill', cacheState(row) === 'cached' ? 'cached' : 'uncached']">
-                  <span class="dot-indicator"></span>
-                  {{ cacheState(row) === 'cached' ? '已缓存' : '待刷新' }}
-                </span>
+                <div class="status-cell">
+                  <span :class="['status-pill', cacheState(row) === 'cached' ? 'cached' : 'uncached']">
+                    <span class="dot-indicator"></span>
+                    {{ cacheState(row) === 'cached' ? '已缓存' : '待刷新' }}
+                  </span>
+                  <span :class="['version-text', { 'version-mismatch': cacheVersionMismatch(row) }]">
+                    缓存 {{ cachedVersionFor(row) }}
+                  </span>
+                </div>
               </td>
               <td>
                 <span class="refresh-time-text">{{ formatRefreshTime(row.cacheRefreshedAt) }}</span>
@@ -404,14 +459,19 @@ onMounted(reload)
             :checked="allVisibleSelected"
             @change="toggleAll(($event.target as HTMLInputElement).checked)"
           />
-          <span>全选</span>
+          <span>全选本页</span>
         </label>
         <span class="footer-tip">
           <Info :size="13" />
           <span>刷新仅更新接口 SQL 配置快照，不影响业务数据查询。</span>
         </span>
-        <span class="footer-count">共 {{ filteredRows.length }} 个已发布接口</span>
       </div>
+      <UiPagination
+        v-if="!loading && filteredRows.length"
+        v-model:page="currentPage"
+        v-model:pageSize="pageSize"
+        :total="filteredRows.length"
+      />
     </section>
   </div>
 </template>
@@ -449,19 +509,22 @@ onMounted(reload)
   font-weight: 600;
 }
 
-/* Page Hero */
+/* Hero */
 .page-hero {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  flex-wrap: wrap;
+  padding: 16px 20px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .hero-left {
   display: flex;
   align-items: center;
-  gap: 12px;
 }
 
 .hero-title-row {
@@ -473,28 +536,28 @@ onMounted(reload)
 .hero-badge-icon {
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: #eff6ff;
   color: #0052d9;
-  border: 1px solid #dbeafe;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
-.hero-title-row h1 {
+.page-hero h1 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 700;
+  font-size: 18px;
+  font-weight: 600;
   color: #0f172a;
-  letter-spacing: normal;
+  line-height: 1.3;
 }
 
 .hero-sub {
   margin: 3px 0 0;
-  font-size: 13px;
+  font-size: 12.5px;
   color: #64748b;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 /* Stats Overview Bar */
@@ -502,23 +565,24 @@ onMounted(reload)
   display: flex;
   align-items: center;
   gap: 18px;
+  padding: 12px 20px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
-  padding: 12px 18px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   flex-wrap: wrap;
 }
 
 .stat-item {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
 }
 
 .stat-label {
-  font-size: 12.5px;
+  font-size: 12px;
   color: #64748b;
+  font-weight: 500;
 }
 
 .stat-num {
@@ -530,24 +594,39 @@ onMounted(reload)
   gap: 6px;
 }
 
-.stat-num.color-green { color: #16a34a; }
-.stat-num.color-amber { color: #d97706; }
-.stat-num.color-blue { color: #0052d9; }
-.stat-num.color-slate { color: #475569; }
+.stat-num.color-green {
+  color: #16a34a;
+}
+.stat-num.color-amber {
+  color: #d97706;
+}
+.stat-num.color-blue {
+  color: #0052d9;
+}
+.stat-num.color-slate {
+  color: #475569;
+  font-size: 13.5px;
+  font-weight: 600;
+}
 
 .status-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: currentColor;
+  display: inline-block;
 }
-.status-dot.healthy { background: #16a34a; }
-.status-dot.unhealthy { background: #d97706; }
+.status-dot.healthy {
+  background: #16a34a;
+  box-shadow: 0 0 0 2px #dcfce7;
+}
+.status-dot.unhealthy {
+  background: #d97706;
+  box-shadow: 0 0 0 2px #fef3c7;
+}
 
 .stat-divider {
   width: 1px;
-  height: 20px;
+  height: 18px;
   background: #e2e8f0;
 }
 
@@ -556,38 +635,38 @@ onMounted(reload)
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
 }
 
 .stat-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: 11.5px;
-  font-weight: 500;
-  padding: 3px 8px;
+  padding: 2px 8px;
   border-radius: 4px;
 }
 
 .stat-badge.verify {
-  color: #475569;
   background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #e2e8f0;
 }
 
 .stat-badge.refresh-time {
-  color: #64748b;
-  background: #f8fafc;
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #dbeafe;
 }
 
-/* Notice / Error Banner */
+/* Notice & Error */
 .cache-notice {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  border-radius: 8px;
   background: #f0fdf4;
   border: 1px solid #bbf7d0;
+  border-radius: 8px;
   color: #15803d;
   font-size: 13px;
 }
@@ -596,7 +675,12 @@ onMounted(reload)
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 0;
+  padding: 10px 14px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  color: #b91c1c;
+  font-size: 13px;
 }
 
 .cache-error button {
@@ -681,6 +765,10 @@ onMounted(reload)
 /* Table */
 .table-scroll {
   overflow-x: auto;
+  overflow-y: auto;
+  max-height: calc(100vh - 360px);
+  min-height: 280px;
+  position: relative;
 }
 
 .cache-table {
@@ -690,6 +778,9 @@ onMounted(reload)
 }
 
 .cache-table th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   height: 40px;
   background: #f8fafc;
   color: #475569;
@@ -698,19 +789,18 @@ onMounted(reload)
   text-align: left;
   padding: 0 16px;
   border-bottom: 1px solid #e2e8f0;
-  white-space: nowrap;
+  box-shadow: 0 1px 0 #e2e8f0;
 }
 
 .cache-table td {
-  height: 52px;
-  padding: 0 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid #f1f5f9;
-  color: #1e293b;
-  font-size: 13px;
+  color: #334155;
+  vertical-align: middle;
 }
 
-.cache-table tr:hover td {
-  background: #f8fafc;
+.cache-table tbody tr:hover {
+  background-color: #f8fafc;
 }
 
 .app-info-cell {
@@ -720,47 +810,54 @@ onMounted(reload)
 }
 
 .app-info-cell strong {
-  font-size: 13px;
-  font-weight: 600;
   color: #0f172a;
+  font-size: 13px;
 }
 
 .app-code-pill {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 11px;
   color: #64748b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .endpoint-name {
+  color: #0f172a;
   font-weight: 500;
-  color: #1e293b;
 }
 
 .path-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .method-tag {
-  display: inline-block;
-  padding: 2px 7px;
-  border-radius: 4px;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
-  color: #fff;
-  background: #0052d9;
-  letter-spacing: 0.02em;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
-.method-tag.method-get { background: #1f9d55; }
-.method-tag.method-post { background: #0052d9; }
-.method-tag.method-put { background: #d9922b; }
-.method-tag.method-delete { background: #d14343; }
+.method-get {
+  background: #dcfce7;
+  color: #15803d;
+}
+.method-post {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.method-put {
+  background: #fef3c7;
+  color: #b45309;
+}
+.method-delete {
+  background: #fee2e2;
+  color: #b91c1c;
+}
 
 .path-code {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   color: #334155;
 }
 
@@ -768,67 +865,99 @@ onMounted(reload)
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  font-size: 11.5px;
   padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
+  border-radius: 12px;
   font-weight: 500;
 }
-.status-pill.published, .status-pill.cached {
-  color: #15803d;
-  background: #dcfce7;
-}
-.status-pill.uncached {
-  color: #b45309;
-  background: #fef3c7;
-}
 
-.dot-indicator {
-  display: inline-block;
+.status-pill .dot-indicator {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: currentColor;
+}
+
+.status-pill.published {
+  background: #ecfdf5;
+  color: #047857;
+}
+.status-pill.published .dot-indicator {
+  background: #10b981;
+}
+
+.status-pill.cached {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.status-pill.cached .dot-indicator {
+  background: #3b82f6;
+}
+
+.status-pill.uncached {
+  background: #fffbeb;
+  color: #b45309;
+}
+.status-pill.uncached .dot-indicator {
+  background: #f59e0b;
+}
+
+.status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.version-text {
+  font-size: 11px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.version-mismatch {
+  color: #b45309;
+  font-weight: 600;
 }
 
 .refresh-time-text {
-  font-size: 12.5px;
-  color: #475569;
+  font-size: 12px;
+  color: #64748b;
 }
 
 .row-refresh {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 28px;
-  padding: 0 10px;
+  padding: 4px 10px;
   font-size: 12px;
-  font-weight: 500;
-  color: #0052d9;
+  border: 1px solid #cbd5e1;
   background: #ffffff;
-  border: 1px solid #c9d8ff;
-  border-radius: 6px;
+  color: #334155;
+  border-radius: 4px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
+
 .row-refresh:hover:not(:disabled) {
-  background: #f0f5ff;
   border-color: #0052d9;
+  color: #0052d9;
+  background: #eff6ff;
 }
+
 .row-refresh:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
 .cache-table-footer {
-  height: 48px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 16px;
-  background: #f8fafc;
-  border-top: 1px solid #e2e8f0;
-  color: #64748b;
+  padding: 10px 16px;
+  border-top: 1px solid #f1f5f9;
   font-size: 12.5px;
+  color: #64748b;
+  gap: 16px;
+  background: #fafbfc;
 }
 
 .select-all-label {
@@ -836,66 +965,85 @@ onMounted(reload)
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  font-size: 12.5px;
+  user-select: none;
+  font-weight: 500;
   color: #334155;
 }
 
 .footer-tip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: 4px;
   color: #64748b;
-}
-
-.footer-count {
   font-size: 12px;
-  color: #64748b;
 }
 
 .cache-empty {
-  min-height: 240px;
+  padding: 48px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 8px;
-  color: #94a3b8;
-  padding: 32px 16px;
+  color: #64748b;
+  font-size: 13px;
 }
-.cache-empty strong {
-  font-size: 14px;
-  color: #475569;
-}
-.cache-empty span {
-  font-size: 12.5px;
-  color: #94a3b8;
-}
+
 .empty-ico {
-  color: #cbd5e1;
+  color: #94a3b8;
+  margin-bottom: 4px;
 }
 
 .spin {
   animation: spin 1s linear infinite;
 }
+
 @keyframes spin {
+  from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
 
-@media (max-width: 900px) {
-  .cache-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .toolbar-left {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .search-input-wrap {
-    width: 100%;
-  }
-  .toolbar-right {
-    justify-content: flex-end;
-  }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  border: 1px solid transparent;
+  outline: none;
+}
+
+.btn-primary {
+  background-color: #0052d9;
+  color: #ffffff;
+}
+.btn-primary:hover:not(:disabled) {
+  background-color: #003cab;
+}
+
+.btn.line {
+  background-color: #ffffff;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+.btn.line:hover:not(:disabled) {
+  border-color: #94a3b8;
+  background-color: #f8fafc;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-sm {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
 }
 </style>
