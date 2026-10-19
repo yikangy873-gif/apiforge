@@ -512,7 +512,7 @@ onMounted(reload)
         <table class="cache-table">
           <thead>
             <tr>
-              <th style="width: 44px; text-align: center">
+              <th class="col-check">
                 <input
                   type="checkbox"
                   :checked="allVisibleSelected"
@@ -520,13 +520,13 @@ onMounted(reload)
                   @change="toggleAll(($event.target as HTMLInputElement).checked)"
                 />
               </th>
-              <th style="min-width: 160px">应用</th>
-              <th style="min-width: 180px">接口名称</th>
-              <th style="min-width: 220px">请求路径</th>
-              <th style="width: 120px">发布状态</th>
-              <th style="width: 130px">缓存状态</th>
-              <th style="width: 130px">最近刷新</th>
-              <th style="width: 90px; text-align: right">操作</th>
+              <th class="col-app">应用</th>
+              <th class="col-name">接口名称</th>
+              <th class="col-path">请求路径</th>
+              <th class="col-pub-status">发布状态</th>
+              <th class="col-cache-status">缓存状态</th>
+              <th class="col-refresh-time">最近刷新</th>
+              <th class="col-action">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -535,7 +535,7 @@ onMounted(reload)
               :key="row.id"
               :class="{ 'row-selected': selectedIds.has(row.id) }"
             >
-              <td style="text-align: center">
+              <td class="col-check">
                 <input
                   type="checkbox"
                   :checked="selectedIds.has(row.id)"
@@ -543,16 +543,16 @@ onMounted(reload)
                   @change="toggleRow(row.id, ($event.target as HTMLInputElement).checked)"
                 />
               </td>
-              <td>
+              <td class="col-app">
                 <div class="app-info-cell">
                   <strong>{{ row.appName }}</strong>
                   <code class="app-code-pill">{{ row.appCode }}</code>
                 </div>
               </td>
-              <td>
+              <td class="col-name">
                 <span class="endpoint-name">{{ row.name || '未命名接口' }}</span>
               </td>
-              <td>
+              <td class="col-path">
                 <div class="path-cell">
                   <span :class="['method-tag', `method-${row.method.toLowerCase()}`]">{{
                     row.method
@@ -560,16 +560,18 @@ onMounted(reload)
                   <code class="path-code">{{ row.path }}</code>
                 </div>
               </td>
-              <td>
+              <td class="col-pub-status">
                 <div class="status-cell">
                   <span class="status-pill published">
                     <span class="dot-indicator"></span>
                     已发布
                   </span>
-                  <span class="version-text">发布 {{ publishedVersionFor(row) }}</span>
+                  <span class="version-text">
+                    发布 <code class="version-code">{{ publishedVersionFor(row) }}</code>
+                  </span>
                 </div>
               </td>
-              <td>
+              <td class="col-cache-status">
                 <div class="status-cell">
                   <span
                     :class="['status-pill', cacheState(row) === 'cached' ? 'cached' : 'uncached']"
@@ -583,11 +585,11 @@ onMounted(reload)
                       { 'version-mismatch': cacheVersionMismatch(row) },
                     ]"
                   >
-                    缓存 {{ cachedVersionFor(row) }}
+                    缓存 <code class="version-code" :class="{ mismatch: cacheVersionMismatch(row) }">{{ cachedVersionFor(row) }}</code>
                   </span>
                 </div>
               </td>
-              <td>
+              <td class="col-refresh-time">
                 <span
                   class="refresh-time-text"
                   :title="row.cacheRefreshedAt ? new Date(row.cacheRefreshedAt).toLocaleString('zh-CN') : ''"
@@ -595,7 +597,7 @@ onMounted(reload)
                   {{ formatRefreshTime(row.cacheRefreshedAt) }}
                 </span>
               </td>
-              <td style="text-align: right">
+              <td class="col-action">
                 <button
                   type="button"
                   class="row-refresh"
@@ -1042,9 +1044,10 @@ onMounted(reload)
   position: relative;
 }
 
+/* Cache Table Layout & Proportional Columns */
 .cache-table {
   width: 100%;
-  min-width: 860px;
+  min-width: 880px;
   border-collapse: collapse;
   font-size: 13.5px;
 }
@@ -1059,14 +1062,14 @@ onMounted(reload)
   font-size: 12px;
   font-weight: 600;
   text-align: left;
-  padding: 12px 16px;
+  padding: 12px 14px;
   border-bottom: 1px solid #e2e8f0;
   box-shadow: 0 1px 0 #e2e8f0;
   white-space: nowrap;
 }
 
 .cache-table td {
-  padding: 14px 16px;
+  padding: 13px 14px;
   border-bottom: 1px solid #f1f5f9;
   color: #1e293b;
   vertical-align: middle;
@@ -1077,11 +1080,58 @@ onMounted(reload)
 }
 
 .cache-table tbody tr:hover {
-  background-color: #f8fafc;
+  background-color: #f8fbff;
 }
 
 .cache-table tbody tr.row-selected {
-  background-color: #f4f8ff;
+  background-color: #f0f7ff;
+}
+
+/* Balanced Column Width Distributions */
+.col-check {
+  width: 44px;
+  min-width: 44px;
+  text-align: center;
+  padding-left: 12px !important;
+  padding-right: 8px !important;
+}
+
+.col-app {
+  width: 16%;
+  min-width: 140px;
+}
+
+.col-name {
+  width: 20%;
+  min-width: 160px;
+}
+
+.col-path {
+  width: 25%;
+  min-width: 180px;
+}
+
+.col-pub-status {
+  width: 13%;
+  min-width: 110px;
+}
+
+.col-cache-status {
+  width: 13%;
+  min-width: 110px;
+}
+
+.col-refresh-time {
+  width: 13%;
+  min-width: 115px;
+}
+
+.col-action {
+  width: 96px;
+  min-width: 96px;
+  text-align: right;
+  padding-right: 18px !important;
+  white-space: nowrap;
 }
 
 .app-info-cell {
@@ -1097,9 +1147,15 @@ onMounted(reload)
 }
 
 .app-code-pill {
+  display: inline-block;
   font-size: 11px;
   color: #64748b;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  background: #f1f5f9;
+  padding: 1px 6px;
+  border-radius: 4px;
+  width: fit-content;
+  line-height: 1.4;
 }
 
 .endpoint-name {
@@ -1152,7 +1208,7 @@ onMounted(reload)
 .status-cell {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .status-pill {
@@ -1190,7 +1246,26 @@ onMounted(reload)
 
 .version-text {
   font-size: 11px;
-  color: #94a3b8;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.version-code {
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  background: #f1f5f9;
+  color: #475569;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-weight: 500;
+}
+
+.version-code.mismatch {
+  background: #fef3c7;
+  color: #b45309;
+  font-weight: 600;
 }
 
 .version-text.version-mismatch {
@@ -1206,15 +1281,17 @@ onMounted(reload)
 .row-refresh {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  font-size: 12px;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 12px;
+  font-size: 12.5px;
   font-weight: 500;
   border: 1px solid #cbd5e1;
   background: #ffffff;
   color: #334155;
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
@@ -1394,12 +1471,17 @@ onMounted(reload)
     width: 360px;
   }
   .cache-table th {
-    padding: 14px 20px;
+    padding: 14px 18px;
     font-size: 12.5px;
   }
   .cache-table td {
-    padding: 16px 20px;
+    padding: 16px 18px;
     font-size: 14px;
+  }
+  .col-action {
+    width: 104px;
+    min-width: 104px;
+    padding-right: 20px !important;
   }
   .endpoint-name {
     font-size: 14px;
