@@ -617,9 +617,9 @@ defineExpose({
 }
 
 .app-card-del-btn {
-  border: 1px solid #fee2e2;
-  background: #fff5f5;
-  color: #dc2626;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 6px;
@@ -628,22 +628,35 @@ defineExpose({
   gap: 4px;
   font-size: 12px;
   font-weight: 500;
-  transition: all 0.15s;
-}
-
-.app-card-del-btn:hover {
-  background: #fee2e2;
-  color: #b91c1c;
-}
-
-.app-card-del-btn:disabled {
-  cursor: not-allowed;
+  transition: all 0.15s ease;
   opacity: 0.65;
 }
 
-.app-card-del-btn:disabled:hover {
-  background: #fff5f5;
+.app-card:hover .app-card-del-btn {
+  opacity: 1;
+  color: #64748b;
+}
+
+.app-card-del-btn:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #fee2e2;
   color: #dc2626;
+}
+
+.app-card-del-btn:disabled,
+.app-card-del-btn.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+  color: #cbd5e1;
+  background: transparent;
+  border-color: transparent;
+}
+
+.app-card-del-btn:disabled:hover,
+.app-card-del-btn.is-disabled:hover {
+  background: transparent;
+  border-color: transparent;
+  color: #cbd5e1;
 }
 
 .app-card-middle {

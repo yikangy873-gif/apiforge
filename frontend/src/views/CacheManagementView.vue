@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { AlertCircle, CheckCircle2, Database, Info, Loader2, RefreshCw, Search, Server } from 'lucide-vue-next'
+import { AlertCircle, CheckCircle2, DatabaseZap, Info, Loader2, RefreshCw, Search, Server } from 'lucide-vue-next'
 import * as api from '../api/client'
 import type { App, EndpointSummary } from '../types'
 import type { PublishedRouteCacheStatus } from '../api/client'
@@ -191,66 +191,699 @@ onMounted(reload)
 </script>
 
 <template>
-  <div class="cache-page">
-    <nav class="cache-crumb"><span>接口管理</span><span>/</span><strong>缓存管理</strong></nav>
+  <div class="cache-management-page">
+    <!-- Breadcrumb -->
+    <nav class="cache-crumb">
+      <span>接口管理</span>
+      <span class="crumb-sep">/</span>
+      <span class="crumb-current">缓存管理</span>
+    </nav>
 
-    <section class="cache-summary-card">
-      <div class="cache-summary-title">
-        <div class="cache-summary-icon"><Database :size="22" /></div>
-        <div>
-          <h1>接口缓存管理</h1>
-          <p>按应用和接口筛选已发布接口，集中刷新配置缓存。</p>
+    <!-- Page Hero Banner -->
+    <header class="page-hero">
+      <div class="hero-left">
+        <div class="hero-title-row">
+          <div class="hero-badge-icon">
+            <DatabaseZap :size="20" />
+          </div>
+          <div>
+            <h1>接口缓存管理</h1>
+            <p class="hero-sub">按应用和接口筛选已发布接口，集中刷新配置快照缓存。业务数据仍由配置的数据源实时查询。</p>
+          </div>
         </div>
       </div>
-      <div class="cache-summary-stat"><span>缓存状态</span><strong :class="healthy ? 'healthy' : 'unhealthy'"><i></i>{{ statusLoading ? '检查中' : healthy ? '健康' : '待恢复' }}</strong><small>{{ statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存') }}</small></div>
-      <div class="cache-summary-stat"><span>已发布接口</span><strong>{{ publishedRows.length }}</strong><small>当前可调用接口总数</small></div>
-      <div class="cache-summary-stat"><span>累计命中率</span><strong>{{ hitRate }}</strong><small>自服务启动以来统计</small></div>
-      <div class="cache-summary-stat"><span>最近刷新</span><strong>{{ latestRefresh }}</strong><small>全量缓存最近完成时间</small></div>
-    </section>
+    </header>
 
-    <div v-if="notice" class="cache-notice" role="status"><CheckCircle2 :size="15" />{{ notice }}</div>
-    <div v-if="error || statusError" class="cache-error" role="alert"><AlertCircle :size="15" /><span>{{ error || statusError }}</span><button type="button" @click="reload">重试</button></div>
+    <!-- Stats Overview Bar -->
+    <div class="stats-overview-bar">
+      <div class="stat-item">
+        <span class="stat-label">缓存状态</span>
+        <span class="stat-num" :class="healthy ? 'color-green' : 'color-amber'">
+          <span class="status-dot" :class="healthy ? 'healthy' : 'unhealthy'"></span>
+          {{ statusLoading ? '检查中' : healthy ? '健康' : '待恢复' }}
+        </span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-item">
+        <span class="stat-label">已发布接口</span>
+        <span class="stat-num">{{ publishedRows.length }}</span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-item">
+        <span class="stat-label">累计命中率</span>
+        <span class="stat-num color-blue">{{ hitRate }}</span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-item">
+        <span class="stat-label">最近刷新</span>
+        <span class="stat-num color-slate">{{ latestRefresh }}</span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-item stat-badges-group">
+        <span class="stat-badge verify" :title="statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存')">
+          <Info :size="12" /> {{ statusError || (healthy ? '缓存服务运行正常' : '请先刷新缓存') }}
+        </span>
+        <span class="stat-badge refresh-time" title="全量缓存最近完成时间">
+          全量缓存最近完成时间
+        </span>
+      </div>
+    </div>
 
-    <section class="cache-toolbar-card">
-      <select v-model="appFilter" aria-label="按应用筛选"><option value="all">全部应用</option><option v-for="app in apps" :key="app.id" :value="app.id">{{ app.name }}</option></select>
-      <label class="cache-search"><Search :size="14" /><input v-model="search" type="search" placeholder="搜索接口名称或路径" /></label>
-      <select v-model="cacheFilter" aria-label="按缓存状态筛选"><option value="all">全部状态</option><option value="cached">已缓存</option><option value="uncached">待刷新</option></select>
-      <button type="button" class="btn line" :disabled="!selectedRows.length || !!busyAction" @click="refreshSelected"><Loader2 v-if="busyAction === 'selected'" :size="14" class="spin" /><RefreshCw v-else :size="14" />刷新选中</button>
-      <button type="button" class="btn btn-primary" :disabled="!!busyAction" @click="refreshAll"><Loader2 v-if="busyAction === 'all'" :size="14" class="spin" /><RefreshCw v-else :size="14" />刷新全部缓存</button>
-    </section>
+    <!-- Notice / Error Banner -->
+    <div v-if="notice" class="cache-notice" role="status">
+      <CheckCircle2 :size="15" />
+      <span>{{ notice }}</span>
+    </div>
+    <div v-if="error || statusError" class="badbox cache-error" role="alert">
+      <AlertCircle :size="15" />
+      <span>{{ error || statusError }}</span>
+      <button type="button" class="linkish" @click="reload">重试</button>
+    </div>
 
+    <!-- Table Section Card -->
     <section class="cache-table-card">
+      <div class="cache-toolbar">
+        <div class="toolbar-left">
+          <select v-model="appFilter" class="toolbar-select" aria-label="按应用筛选">
+            <option value="all">全部应用</option>
+            <option v-for="app in apps" :key="app.id" :value="app.id">{{ app.name }}</option>
+          </select>
+          <div class="search-input-wrap">
+            <Search :size="14" class="search-ico" />
+            <input v-model="search" type="search" placeholder="搜索接口名称或路径" />
+          </div>
+          <select v-model="cacheFilter" class="toolbar-select" aria-label="按缓存状态筛选">
+            <option value="all">全部状态</option>
+            <option value="cached">已缓存</option>
+            <option value="uncached">待刷新</option>
+          </select>
+        </div>
+        <div class="toolbar-right">
+          <button
+            type="button"
+            class="btn line btn-sm"
+            :disabled="!selectedRows.length || !!busyAction"
+            @click="refreshSelected"
+          >
+            <Loader2 v-if="busyAction === 'selected'" :size="13" class="spin" />
+            <RefreshCw v-else :size="13" />
+            <span>刷新选中</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            :disabled="!!busyAction"
+            @click="refreshAll"
+          >
+            <Loader2 v-if="busyAction === 'all'" :size="13" class="spin" />
+            <RefreshCw v-else :size="13" />
+            <span>刷新全部缓存</span>
+          </button>
+        </div>
+      </div>
+
       <div v-if="loading" class="cache-empty">正在加载已发布接口…</div>
-      <div v-else-if="!filteredRows.length" class="cache-empty"><Server :size="32" /><strong>暂无符合条件的已发布接口</strong><span>调整筛选条件后重试。</span></div>
-      <table v-else class="cache-table">
-        <thead><tr><th><input type="checkbox" :checked="allVisibleSelected" aria-label="全选当前列表" @change="toggleAll(($event.target as HTMLInputElement).checked)" /></th><th>应用</th><th>接口名称</th><th>请求路径</th><th>发布状态</th><th>缓存状态</th><th>最近刷新</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="row in filteredRows" :key="row.id"><td><input type="checkbox" :checked="selectedIds.has(row.id)" :aria-label="`选择${row.name}`" @change="toggleRow(row.id, ($event.target as HTMLInputElement).checked)" /></td><td><strong>{{ row.appName }}</strong><small>{{ row.appCode }}</small></td><td>{{ row.name || '未命名接口' }}</td><td><span class="method-tag">{{ row.method }}</span><code>{{ row.path }}</code></td><td><span class="status-pill published"><i></i>已发布</span></td><td><span :class="['status-pill', cacheState(row) === 'cached' ? 'cached' : 'uncached']"><i></i>{{ cacheState(row) === 'cached' ? '已缓存' : '待刷新' }}</span></td><td>{{ latestRefresh }}</td><td><button type="button" class="row-refresh" :disabled="!!busyAction" @click="refreshRow(row)"><Loader2 v-if="busyAction === `row:${row.id}`" :size="13" class="spin" /><RefreshCw v-else :size="13" />刷新</button></td></tr></tbody>
-      </table>
-      <div v-if="!loading && filteredRows.length" class="cache-table-footer"><label><input type="checkbox" :checked="allVisibleSelected" @change="toggleAll(($event.target as HTMLInputElement).checked)" /> 全选</label><span><Info :size="14" />刷新仅更新接口 SQL 配置快照，不影响业务数据查询。</span><span>共 {{ filteredRows.length }} 个已发布接口</span></div>
+      <div v-else-if="!filteredRows.length" class="cache-empty">
+        <Server :size="32" class="empty-ico" />
+        <strong>暂无符合条件的已发布接口</strong>
+        <span>调整筛选条件后重试。</span>
+      </div>
+      <div v-else class="table-scroll">
+        <table class="cache-table">
+          <thead>
+            <tr>
+              <th style="width: 44px">
+                <input
+                  type="checkbox"
+                  :checked="allVisibleSelected"
+                  aria-label="全选当前列表"
+                  @change="toggleAll(($event.target as HTMLInputElement).checked)"
+                />
+              </th>
+              <th>应用</th>
+              <th>接口名称</th>
+              <th>请求路径</th>
+              <th>发布状态</th>
+              <th>缓存状态</th>
+              <th>最近刷新</th>
+              <th style="text-align: right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in filteredRows" :key="row.id">
+              <td>
+                <input
+                  type="checkbox"
+                  :checked="selectedIds.has(row.id)"
+                  :aria-label="`选择${row.name}`"
+                  @change="toggleRow(row.id, ($event.target as HTMLInputElement).checked)"
+                />
+              </td>
+              <td>
+                <div class="app-info-cell">
+                  <strong>{{ row.appName }}</strong>
+                  <code class="app-code-pill">{{ row.appCode }}</code>
+                </div>
+              </td>
+              <td>
+                <span class="endpoint-name">{{ row.name || '未命名接口' }}</span>
+              </td>
+              <td>
+                <div class="path-cell">
+                  <span :class="['method-tag', `method-${row.method.toLowerCase()}`]">{{ row.method }}</span>
+                  <code class="path-code">{{ row.path }}</code>
+                </div>
+              </td>
+              <td>
+                <span class="status-pill published">
+                  <span class="dot-indicator"></span>
+                  已发布
+                </span>
+              </td>
+              <td>
+                <span :class="['status-pill', cacheState(row) === 'cached' ? 'cached' : 'uncached']">
+                  <span class="dot-indicator"></span>
+                  {{ cacheState(row) === 'cached' ? '已缓存' : '待刷新' }}
+                </span>
+              </td>
+              <td>
+                <span class="refresh-time-text">{{ latestRefresh }}</span>
+              </td>
+              <td style="text-align: right">
+                <button
+                  type="button"
+                  class="row-refresh"
+                  :disabled="!!busyAction"
+                  @click="refreshRow(row)"
+                >
+                  <Loader2 v-if="busyAction === `row:${row.id}`" :size="12" class="spin" />
+                  <RefreshCw v-else :size="12" />
+                  <span>刷新</span>
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="!loading && filteredRows.length" class="cache-table-footer">
+        <label class="select-all-label">
+          <input
+            type="checkbox"
+            :checked="allVisibleSelected"
+            @change="toggleAll(($event.target as HTMLInputElement).checked)"
+          />
+          <span>全选</span>
+        </label>
+        <span class="footer-tip">
+          <Info :size="13" />
+          <span>刷新仅更新接口 SQL 配置快照，不影响业务数据查询。</span>
+        </span>
+        <span class="footer-count">共 {{ filteredRows.length }} 个已发布接口</span>
+      </div>
     </section>
   </div>
 </template>
 
 <style scoped>
-.cache-page { min-height: 100%; padding: 22px 28px 36px; background: #f1f5f9; color: #14213d; }
-.cache-crumb { display: flex; gap: 9px; align-items: center; color: #64748b; font-size: 13px; margin: 2px 0 18px; }
-.cache-crumb strong { color: #1e293b; }
-.cache-summary-card, .cache-toolbar-card, .cache-table-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; box-shadow: 0 5px 18px rgba(30, 64, 175, .06); }
-.cache-summary-card { display: grid; grid-template-columns: minmax(300px, 1.7fr) repeat(4, minmax(135px, 1fr)); gap: 18px; padding: 24px 26px; align-items: center; }
-.cache-summary-title { display: flex; gap: 16px; align-items: center; }
-.cache-summary-icon { width: 54px; height: 54px; display: grid; place-items: center; border-radius: 15px; color: #2563eb; background: #eff6ff; }
-h1 { margin: 0; font-size: 24px; letter-spacing: -.02em; }
-.cache-summary-title p { margin: 7px 0 0; color: #71829d; font-size: 13px; }
-.cache-summary-stat { border-left: 1px solid #e2e8f0; padding-left: 20px; min-height: 65px; }
-.cache-summary-stat span, .cache-summary-stat small { display: block; color: #64748b; font-size: 12px; }
-.cache-summary-stat strong { display: block; margin: 7px 0 4px; font-size: 24px; white-space: nowrap; color: #14213d; }
-.cache-summary-stat strong.healthy { color: #16a34a; }.cache-summary-stat strong.unhealthy { color: #d97706; }
-.cache-summary-stat strong i, .status-pill i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; background: currentColor; vertical-align: middle; }
-.cache-toolbar-card { display: flex; gap: 12px; align-items: center; margin-top: 20px; padding: 16px 20px; }
-select, .cache-search { height: 38px; border: 1px solid #dbe4ef; border-radius: 8px; background: #fff; color: #334155; padding: 0 12px; font-size: 13px; }
-.cache-search { display: flex; gap: 7px; align-items: center; width: 320px; color: #94a3b8; }.cache-search input { border: 0; outline: 0; width: 100%; font-size: 13px; }
-.cache-toolbar-card .btn:first-of-type { margin-left: auto; }.btn { height: 38px; border-radius: 8px; padding: 0 14px; display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; border: 1px solid #dbe4ef; background: #fff; color: #2563eb; }.btn-primary { color: #fff; border-color: #2563eb; background: #2563eb; }.btn:disabled, .row-refresh:disabled { opacity: .55; cursor: not-allowed; }
-.cache-notice, .cache-error { margin-top: 14px; padding: 10px 14px; border-radius: 8px; display: flex; align-items: center; gap: 8px; font-size: 13px; }.cache-notice { color: #15803d; background: #f0fdf4; }.cache-error { color: #b91c1c; background: #fef2f2; }.cache-error button { margin-left: auto; border: 0; background: transparent; color: inherit; cursor: pointer; }
-.cache-table-card { margin-top: 16px; overflow: hidden; }.cache-table { width: 100%; border-collapse: collapse; font-size: 13px; }.cache-table th { height: 48px; background: #f8fafc; color: #64748b; text-align: left; font-weight: 600; }.cache-table th, .cache-table td { padding: 0 18px; border-bottom: 1px solid #eef2f7; }.cache-table td { height: 62px; color: #334155; }.cache-table td strong, .cache-table td small { display: block; }.cache-table td small { color: #94a3b8; font-size: 11px; margin-top: 3px; }.cache-table code { margin-left: 8px; color: #64748b; }.method-tag { padding: 4px 7px; border-radius: 5px; background: #eff6ff; color: #2563eb; font-size: 11px; font-weight: 700; }.status-pill { display: inline-flex; align-items: center; padding: 5px 9px; border-radius: 999px; font-size: 12px; }.status-pill.published, .status-pill.cached { color: #15803d; background: #dcfce7; }.status-pill.uncached { color: #b45309; background: #fef3c7; }.row-refresh { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; color: #2563eb; border: 1px solid #bfdbfe; background: #fff; border-radius: 7px; cursor: pointer; }.cache-table-footer { min-height: 56px; display: flex; align-items: center; gap: 24px; padding: 0 18px; color: #64748b; font-size: 12px; }.cache-table-footer label { display: flex; align-items: center; gap: 6px; }.cache-table-footer span:nth-child(2) { flex: 1; display: flex; align-items: center; gap: 5px; }.cache-empty { min-height: 260px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #94a3b8; }.cache-empty strong { color: #64748b; }.spin { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
-@media (max-width: 1100px) { .cache-summary-card { grid-template-columns: repeat(2, 1fr); }.cache-summary-title { grid-column: 1 / -1; }.cache-summary-stat { border-left: 0; padding-left: 0; }.cache-toolbar-card { flex-wrap: wrap; }.cache-search { flex: 1; min-width: 220px; }.cache-table { min-width: 980px; }.cache-table-card { overflow-x: auto; } }
+.cache-management-page {
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Breadcrumb */
+.cache-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #64748b;
+  margin-bottom: -4px;
+}
+.cache-crumb span {
+  color: #64748b;
+}
+.cache-crumb .crumb-sep {
+  color: #cbd5e1;
+}
+.cache-crumb .crumb-current {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+/* Page Hero */
+.page-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.hero-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hero-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hero-badge-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #0052d9;
+  border: 1px solid #dbeafe;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.hero-title-row h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: normal;
+}
+
+.hero-sub {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+/* Stats Overview Bar */
+.stats-overview-bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px 18px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  flex-wrap: wrap;
+}
+
+.stat-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stat-label {
+  font-size: 12.5px;
+  color: #64748b;
+}
+
+.stat-num {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stat-num.color-green { color: #16a34a; }
+.stat-num.color-amber { color: #d97706; }
+.stat-num.color-blue { color: #0052d9; }
+.stat-num.color-slate { color: #475569; }
+
+.status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.status-dot.healthy { background: #16a34a; }
+.status-dot.unhealthy { background: #d97706; }
+
+.stat-divider {
+  width: 1px;
+  height: 20px;
+  background: #e2e8f0;
+}
+
+.stat-badges-group {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 4px;
+}
+
+.stat-badge.verify {
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.stat-badge.refresh-time {
+  color: #64748b;
+  background: #f8fafc;
+}
+
+/* Notice / Error Banner */
+.cache-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #15803d;
+  font-size: 13px;
+}
+
+.cache-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0;
+}
+
+.cache-error button {
+  margin-left: auto;
+}
+
+/* Table Card & Toolbar */
+.cache-table-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+.cache-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #eef2f7;
+  flex-wrap: wrap;
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.toolbar-select {
+  height: 32px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background-color: #ffffff;
+  color: #1e293b;
+  font-size: 12.5px;
+  padding: 0 28px 0 10px;
+  outline: none;
+}
+
+.search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 280px;
+}
+
+.search-input-wrap input {
+  width: 100%;
+  height: 32px;
+  padding: 0 12px 0 30px;
+  font-size: 12.5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1e293b;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.search-input-wrap input:focus {
+  border-color: #0052d9;
+  box-shadow: 0 0 0 3px rgba(0, 82, 217, 0.1);
+}
+
+.search-ico {
+  position: absolute;
+  left: 9px;
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Table */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.cache-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.cache-table th {
+  height: 40px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  padding: 0 16px;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.cache-table td {
+  height: 52px;
+  padding: 0 16px;
+  border-bottom: 1px solid #f1f5f9;
+  color: #1e293b;
+  font-size: 13px;
+}
+
+.cache-table tr:hover td {
+  background: #f8fafc;
+}
+
+.app-info-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.app-info-cell strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.app-code-pill {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.endpoint-name {
+  font-weight: 500;
+  color: #1e293b;
+}
+
+.path-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.method-tag {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: #0052d9;
+  letter-spacing: 0.02em;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+.method-tag.method-get { background: #1f9d55; }
+.method-tag.method-post { background: #0052d9; }
+.method-tag.method-put { background: #d9922b; }
+.method-tag.method-delete { background: #d14343; }
+
+.path-code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  color: #334155;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.status-pill.published, .status-pill.cached {
+  color: #15803d;
+  background: #dcfce7;
+}
+.status-pill.uncached {
+  color: #b45309;
+  background: #fef3c7;
+}
+
+.dot-indicator {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.refresh-time-text {
+  font-size: 12.5px;
+  color: #475569;
+}
+
+.row-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #0052d9;
+  background: #ffffff;
+  border: 1px solid #c9d8ff;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.row-refresh:hover:not(:disabled) {
+  background: #f0f5ff;
+  border-color: #0052d9;
+}
+.row-refresh:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cache-table-footer {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  color: #64748b;
+  font-size: 12.5px;
+}
+
+.select-all-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: #334155;
+}
+
+.footer-tip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.footer-count {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.cache-empty {
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #94a3b8;
+  padding: 32px 16px;
+}
+.cache-empty strong {
+  font-size: 14px;
+  color: #475569;
+}
+.cache-empty span {
+  font-size: 12.5px;
+  color: #94a3b8;
+}
+.empty-ico {
+  color: #cbd5e1;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 900px) {
+  .cache-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .toolbar-left {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .search-input-wrap {
+    width: 100%;
+  }
+  .toolbar-right {
+    justify-content: flex-end;
+  }
+}
 </style>
