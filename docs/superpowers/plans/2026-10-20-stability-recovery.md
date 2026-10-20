@@ -20,13 +20,13 @@
 
 ## Task 1：持久缓存同步、故障围栏与 namespace 回收
 
-**Files:** `server/.../cache/`、`store/CatalogRepository.java`、`store/PostgresCatalogRepository.java`、新增 `V6__route_cache_recovery.sql`、缓存/隔离 PG 测试。Platform 接线由根任务完成。
+**Files:** `server/.../cache/`、`store/CatalogRepository.java`、`store/PostgresCatalogRepository.java`、新增 `V7__route_cache_recovery.sql`（整合 main 后由 V6 改号）、缓存/隔离 PG 测试。Platform 接线由根任务完成。
 
-- [ ] RED：复现下线提交后 Redis 写失败再恢复仍能 resolve 旧版本；断点设置在目录提交与缓存 apply 之间。
-- [ ] RED：连续全量刷新及失败重建后的旧 namespace 可回收，active 和宽限期内 namespace 保留。
-- [ ] 实现数据库事务中的同步记录与提交前 Redis 围栏；持久状态驱动定时恢复及启动恢复，处理多实例竞争及提交结果未知。
-- [ ] 健康状态增加 pending/recovery 信息，未完成同步不能显示健康；所有有限等待、后台线程和关闭行为有测试。
-- [ ] GREEN：缓存专项与真实临时 PostgreSQL 验证；确认已发布请求不读元库。
+- [x] RED：复现下线提交后 Redis 写失败再恢复仍能 resolve 旧版本；断点设置在目录提交与缓存 apply 之间。
+- [x] RED：连续全量刷新及失败重建后的旧 namespace 可回收，active 和宽限期内 namespace 保留。
+- [x] 实现数据库事务中的同步记录与提交前 Redis 围栏；持久状态驱动定时恢复及启动恢复，处理多实例竞争及提交结果未知。
+- [x] 健康状态增加 pending/recovery 信息，未完成同步不能显示健康；所有有限等待、后台线程和关闭行为有测试。
+- [x] GREEN：缓存专项与真实临时 PostgreSQL 验证；确认已发布请求不读元库。
 
 核心验收：
 
@@ -38,15 +38,15 @@ assertEquals(false, cache.status().get("healthy"));
 
 ## Task 2：业务请求幂等与副作用状态
 
-**Files:** 新增 `server/.../idempotency/`、`V7__invocation_idempotency.sql`；根任务修改 `Platform.java`、两个 HTTP 入口和状态查询管理入口。
+**Files:** 新增 `server/.../idempotency/`、`V8__invocation_idempotency.sql`（整合 main 后由 V7 改号）；根任务修改 `Platform.java`、两个 HTTP 入口和状态查询管理入口。
 
-- [ ] RED：相同 key 并发调用只执行一次，重启后已完成请求重放同一业务响应；不同内容 409。
-- [ ] RED：认领记录持久化失败时不执行；业务已执行但结果保存失败时不能重新执行；过期响应不等于允许复用旧 key。
-- [ ] 实现 PostgreSQL 共享认领及 file 模式持久实现；只存请求指纹，响应加密；记录/响应有容量上限。
-- [ ] 幂等作用域包含方法、规范化路径及调用凭证摘要；请求指纹包含 body/query 和影响执行的 headers，忽略传输与跟踪头。
-- [ ] 根任务在正式调用入口接入，提供只读执行状态查询；重复请求不改变成功响应格式。重复请求头拒绝，不任意取第一个值。
-- [ ] 根任务将已提交事务、外部调用不确定性写入错误 details 和调用日志，保留现有成功响应及测试回滚行为。
-- [ ] GREEN：核心持久化/并发专项、Main/Boot HTTP 合同及隔离 PG 验证。
+- [x] RED：相同 key 并发调用只执行一次，重启后已完成请求重放同一业务响应；不同内容 409。
+- [x] RED：认领记录持久化失败时不执行；业务已执行但结果保存失败时不能重新执行；过期响应不等于允许复用旧 key。
+- [x] 实现 PostgreSQL 共享认领及 file 模式持久实现；只存请求指纹，响应加密；记录/响应有容量上限。
+- [x] 幂等作用域包含方法、规范化路径及调用凭证摘要；请求指纹包含 body/query 和影响执行的 headers，忽略传输与跟踪头。
+- [x] 根任务在正式调用入口接入，提供只读执行状态查询；重复请求不改变成功响应格式。重复请求头拒绝，不任意取第一个值。
+- [x] 根任务将已提交事务、外部调用不确定性写入错误 details 和调用日志，保留现有成功响应及测试回滚行为。
+- [x] GREEN：核心持久化/并发专项、Main/Boot HTTP 合同及隔离 PG 验证。
 
 核心验收：
 
@@ -61,12 +61,12 @@ assertEquals("unknown", restartedUnfinished.state());
 
 **Files:** `server/.../files/`、`store/DurableCallLogStore.java`、新增策略类、对应测试；`application.yml` 的共用配置由根任务整合。
 
-- [ ] RED：多个文件累计超限、并发上传和磁盘水位不足时拒绝，已有文件可下载；删除后释放额度。
-- [ ] 实现文件总字节/数量限额、最小空闲空间检查、认证 DELETE 和只读存储状态；跨进程锁保护，异常清理及重启盘点。
-- [ ] RED：旧临时文件可清理，正在上传/有元数据引用的内容不得清理；符号链接不跟随。
-- [ ] RED：日志归档按显式配置的天数/字节数回收，保护当前 journal、legacy、读者定位器及未确认记录。
-- [ ] 实现日志磁盘水位与归档额度状态，压力下在业务 SQL 前拒绝新请求；默认保留历史归档。
-- [ ] GREEN：文件两入口 HTTP、容量并发与日志慢 force/归档/重启回归。
+- [x] RED：多个文件累计超限、并发上传和磁盘水位不足时拒绝，已有文件可下载；删除后释放额度。
+- [x] 实现文件总字节/数量限额、最小空闲空间检查、认证 DELETE 和只读存储状态；跨进程锁保护，异常清理及重启盘点。
+- [x] RED：旧临时文件可清理，正在上传/有元数据引用的内容不得清理；符号链接不跟随。
+- [x] RED：日志归档按显式配置的天数/字节数回收，保护当前 journal、legacy、读者定位器及未确认记录。
+- [x] 实现日志磁盘水位与归档额度状态，压力下在业务 SQL 前拒绝新请求；默认保留历史归档。
+- [x] GREEN：文件两入口 HTTP、容量并发与日志慢 force/归档/重启回归。
 
 核心验收：
 
@@ -80,10 +80,14 @@ assertTrue(Files.exists(legacyJournal));
 
 **Files:** `Platform.java`、HTTP 共用入口、配置、对应合同、`docs/项目现状.md`、`docs/计划索引.md` 和本次验收记录。
 
-- [ ] 整合每个模块并核对合同；独立审查先检查需求，再检查并发、恢复、数据保护和资源释放。
-- [ ] 运行 `LC_ALL=C LINGYE_PG_BIN=/opt/homebrew/opt/postgresql@16/bin /Users/yangyikang/tools/apache-maven-3.9.9/bin/mvn verify`，工作目录为隔离工作树 `server/`。
-- [ ] 运行前端现有测试和构建，不修改前端；后端打包并记录实际测试报告数量。
-- [ ] 记录真实临时 PG/Redis 故障验收；不使用既有业务 SQL，不删除现有资源。
-- [ ] 更新现状、计划索引与合同，明确默认值、兼容范围、保留风险及本次实际结果。
+- [x] 整合每个模块并核对合同；独立审查先检查需求，再检查并发、恢复、数据保护和资源释放。
+- [x] 运行 `LC_ALL=C LINGYE_PG_BIN=/opt/homebrew/opt/postgresql@16/bin /Users/yangyikang/tools/apache-maven-3.9.9/bin/mvn verify`，工作目录为隔离工作树 `server/`。
+- [x] 运行前端现有测试和构建，不修改前端；后端打包并记录实际测试报告数量。
+- [x] 记录真实临时 PG/Redis 故障验收；不使用既有业务 SQL，不删除现有资源。
+- [x] 更新现状、计划索引与合同，明确默认值、兼容范围、保留风险及本次实际结果。
 - [ ] 通过 Git 整合已验证提交至本机 main；按现有本机授权核对 PID/LaunchAgent/运行目录、备份后更新已验证 release，检查只读入口与实际加载产物；不推送远端。
 - [ ] 清理本次临时服务与工作树，保留用户应用服务和数据。
+
+## 验收回执（2026-10-20）
+
+交接、审核发现、两轮修复与实际验证见[稳定性首批加固验收](../../改造/2026-10-20-稳定性首批加固验收.md)。迁移已按 main 改号为 `V7__route_cache_recovery.sql`、`V8__invocation_idempotency.sql`。后端全量 707 项、前端 701 项及构建通过；整合至本机 main 与更新运行服务待用户确认，未勾选两项保持待办。

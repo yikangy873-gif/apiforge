@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | SQL 工作台 | `frontend`，构建后为静态文件 | 源码和锁文件已有，生产静态服务及代理配置待完成 |
 | 平台后端 | Java 21，当前 Main → ContractServer → Platform | 普通 JAR + 运行依赖；完整 Docker / Compose 待完成 |
-| 平台元库 | PostgreSQL 独立库 | V1–V6 Flyway 迁移，20 张表 |
+| 平台元库 | PostgreSQL 独立库 | V1–V8 Flyway 迁移，23 张表 |
 | 公共 Agent | 独立 Java 21 / Spring Boot | [现有 Compose](../agent-service/compose.yaml)，单实例 |
 | 模型管理台 | `agent-console` 静态文件 + Nginx | 包含在现有 Agent Compose 中 |
 | Agent 专库 | PostgreSQL 独立库、账号与主密钥 | V1–V2 Flyway 迁移，1 张文档表 |
@@ -32,7 +32,7 @@ Compose 的 dotenv 只提供变量插值，**写进 env 文件不等于变量已
 1. 在目标环境建立专属角色、空元库和空 Agent 专库，分配持久目录/卷。建库入口见[数据库迁移说明](../database/README.md)。
 2. 仅新环境生成并托管两套独立主密钥，准备数据库密码与精确白名单；恢复已有环境则使用对应原主密钥。
 3. 完成平台容器化及入口验收后，再启动平台单实例，由 Flyway 自动建表；Agent 按[现有部署手册](../agent-service/README.md)启动单实例。不要先手工建所有表后再让 Flyway 接管。
-4. 使用[只读检查 SQL](../database/inspect.sql)核对迁移历史与中文注释：平台版本到 V6，Agent 到 V2。
+4. 使用[只读检查 SQL](../database/inspect.sql)核对迁移历史与中文注释：平台版本到 V8，Agent 到 V2。
 5. 若启用 Redis，在开放流量前重建发布路由缓存并检查状态；若启用独立 Agent，先验收会话登录和授权配置，真实模型测试另用明确获准的连接。
 6. 检查管理读取、配置身份、数据源及获准的验收接口，通过后才开放上游入口。健康检查不能替代真实业务和权限验收。
 
@@ -49,7 +49,9 @@ Compose 的 dotenv 只提供变量插值，**写进 env 文件不等于变量已
 | 缓存处理 | 沿用明确配置的 Redis 模式；恢复/回退或换环境时使用独立 namespace/prefix 并重建 |
 | 发布验收 | 核对版本、注释、应用/数据源/接口身份和发布快照、目录文件、获准业务用例，再开放流量 |
 
-本批注释的升级路径是 **平台 V5→V6、Agent V1→V2**，仅增加表/字段/索引注释。更早版本仍要按完整迁移链升级，不能只执行注释 SQL。
+当前升级路径是 **平台 V5→V8、Agent V1→V2**：V6 与 Agent V2 仅增加注释；V7 新增缓存同步意图表，V8 新增业务调用幂等表。更早版本仍要按完整迁移链升级，不能只执行部分 SQL。
+
+V7 起的路由缓存使用全局同步围栏协议：所有共享同一 Redis 前缀的平台实例必须一起升级，新旧实例不能混跑同一前缀。幂等记录（V8 表或文件模式的幂等目录）与主密钥须一并纳入备份；恢复到丢失新认领的旧备份会破坏幂等保证，详见[业务调用幂等合同](../../docs/设计/2026-10-20-业务调用幂等合同.md)。
 
 Redis 模式下，miss、故障或载荷损坏返回 `ROUTE_CACHE_UNAVAILABLE`，正式请求不会回源元库。配置刷新入口为 `POST /api/cache/published/refresh-all`，状态入口为 `GET /api/cache/published/status`；这些属于管理接口，发布时经受控入口调用，不在本次自动执行。
 
