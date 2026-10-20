@@ -24,7 +24,7 @@
 | `server/` | Java 21 业务后端；Main 与 Spring Boot 两个入口，共用业务核心 |
 | `agent-service/` | 独立 Java 21 / Spring Boot 公共 Agent、SQL 能力、模型配置及专属 PostgreSQL 存储 |
 | `agent-console/` | 独立 Vue 模型管理台 |
-| `deploy/agent-service/` | 单实例 Docker / Compose 部署材料，目标环境验证待做 |
+| `deploy/` | [部署资料入口](deploy/README.md)：Agent 单实例 Docker / Compose、数据库建库与迁移检查、生产升级说明及检查表；平台容器化与目标环境验证待做 |
 | `scripts/` | 本机启动、运行时发现、迁移和验收辅助脚本 |
 | `docs/` | 当前说明、计划、历史验收与设计证据 |
 | `tasks/` | 早期协作任务存档，不是当前开发队列 |
