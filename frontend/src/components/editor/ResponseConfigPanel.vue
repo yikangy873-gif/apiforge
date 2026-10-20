@@ -182,7 +182,7 @@ defineExpose({
             type="button"
             class="btn ghost btn-xs"
             @click="handleInsertDefaultScript"
-            :title="executionOnly ? '返回请求数据的基础脚本' : `填入默认脚本 ${DEFAULT_GROOVY_RESPONSE_SCRIPT}`"
+            :title="executionOnly ? '填入接收参数、业务处理和返回结果的完整样例' : `填入默认脚本 ${DEFAULT_GROOVY_RESPONSE_SCRIPT}`"
           >
             <RotateCcw :size="11" /> 填入默认脚本
           </button>
@@ -197,7 +197,7 @@ defineExpose({
         </div>
       </div>
       <p class="field-hint-desc">
-        <template v-if="executionOnly">直接 return 响应；或编写 class 与 invoke(Map params, String currentEnv)。类入口 params 为完整 Body（GET 为 Query），业务逻辑自行编写。</template>
+        <template v-if="executionOnly">从 invoke(Map params, String currentEnv) 开始：类入口 params 为完整 Body（GET 为 Query），按示例接收参数、编写业务逻辑，再 return 完整响应。</template>
         <template v-else>rows 是 SQL 查询结果数组，脚本 return 完整对象或数组；支持 def/return/if、Map/List 字面量、groupBy/collect/findAll/unique。</template>
       </p>
       <div class="template-editor-container">

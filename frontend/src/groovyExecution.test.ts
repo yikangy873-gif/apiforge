@@ -27,6 +27,24 @@ describe('explicit Groovy execution choice', () => {
     state.switch(input, false)
     expect(input.sql).toBe('')
   })
+  it('replaces the old rows envelope with a complete input/output example', () => {
+    const state = new GroovyExecutionChoice(), input = form()
+    input.responseScript = 'return [code: 200, data: rows]'
+    state.switch(input, true)
+    expect(input.responseScript).toContain('invoke(Map params, String currentEnv)')
+    expect(input.responseScript).toContain('params.data?.phone')
+    expect(input.responseScript).toContain('data: result')
+    state.switch(input, false)
+    expect(input.responseScript).toBe('return [code: 200, data: rows]')
+  })
+  it('upgrades only known starter scripts when loading a saved Groovy endpoint', () => {
+    const state = new GroovyExecutionChoice(), input = { ...form(), sql: '', responseScript: 'return [code: 200, data: rows]' }
+    state.load(input)
+    expect(input.responseScript).toContain('class Handler')
+    input.responseScript = 'return [code: 200, data: rows, custom: true]'
+    state.load(input)
+    expect(input.responseScript).toContain('custom: true')
+  })
   it('defaults new endpoints to SQL but recognizes saved pure scripts', () => {
     const state = new GroovyExecutionChoice()
     expect(state.onlyGroovy).toBe(false)
