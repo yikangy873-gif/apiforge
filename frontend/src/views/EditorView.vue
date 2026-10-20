@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { reactive, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import {
   Play, Save, CheckCircle2, XCircle, AlertTriangle, AlertCircle, RefreshCw, ChevronDown, ChevronUp,
@@ -22,6 +22,7 @@ import SqlAgentDrawer from '../components/editor/SqlAgentDrawer.vue'
 import { getSqlAgentStatus, type SqlAgentStatus, type SqlAgentValidateResult } from '../api/sqlAgent'
 import { convertScript, flowErrors, requestInputStamp } from '../flowConfig'
 import ResultPanel from '../components/editor/ResultPanel.vue'
+import { GroovyExecutionChoice } from '../groovyExecution'
 import { DEFAULT_GROOVY_RESPONSE_SCRIPT, scriptRequiresExternalCalls } from '../scriptResponse'
 import UiSelect, { type SelectOption } from '../components/UiSelect.vue'
 import { paramNameError, validatePayload, paramTypeLabel, paramContractErrors, queryPayloadErrors } from '../json/params'
@@ -66,6 +67,25 @@ const loading = ref(true)
 const loadError = ref('')
 const section = ref<'work' | 'publish' | 'versions' | 'docs'>('work')
 const form = ref<EndpointInput>(blank())
+const executionChoice = reactive(new GroovyExecutionChoice())
+const onlyGroovy = computed(() => executionChoice.onlyGroovy)
+function chooseExecution(groovy: boolean) {
+  if (busy.value || form.value.mode === 'workflow') return
+  if (autoSyncTimer) clearTimeout(autoSyncTimer)
+  if (analyzeTimer) clearTimeout(analyzeTimer)
+  analyzeSequence++
+  analysisBusy.value = false
+  analysis.value = null
+  analysisError.value = ''
+  closeSqlAgent()
+  tablesOpen.value = false
+  executionChoice.switch(form.value, groovy)
+  rightCardTab.value = 'params'
+  allowExternalCalls.value = false
+  result.value = null
+  resultStamp.value = ''
+  errors.value = []
+}
 const savedStamp = ref(endpointStamp(form.value))
 const savedExecutionStamp = ref(executionStamp(form.value))
 const testBody = ref('{}')
@@ -196,13 +216,14 @@ const isUpdatingParams = ref(false)
 
 const sqlBinds = computed(() => scriptParams(form.value.sql))
 const hasUnsyncedSqlBinds = computed(() => {
-  if (form.value.mode === 'workflow') return false
+  if (onlyGroovy.value || form.value.mode === 'workflow') return false
   const paramNames = form.value.params.map(p => p.name)
   if (sqlBinds.value.length !== paramNames.length) return true
   return sqlBinds.value.some(b => !paramNames.includes(b)) || paramNames.some(p => !sqlBinds.value.includes(p))
 })
 
 function syncSqlToParams() {
+  if (onlyGroovy.value) return
   if (form.value.mode === 'workflow') return
   isUpdatingParams.value = true
   const binds = scriptParams(form.value.sql)
@@ -422,6 +443,7 @@ let skipLoadPath = ''
 const stamp = computed(() => endpointStamp(form.value))
 
 async function openSqlAgent() {
+  if (onlyGroovy.value || busy.value) return
   sqlAgentOpen.value = true
   const thisSeq = ++sqlAgentStatusSeq
   if (statusAbortController) {
@@ -469,6 +491,7 @@ function handleSqlAgentGoToTest() {
 }
 
 function handleApplySqlAgent(patch: SqlAgentValidateResult['configPatch']) {
+  if (onlyGroovy.value || busy.value) return
   if (autoSyncTimer) {
     clearTimeout(autoSyncTimer)
     autoSyncTimer = undefined
@@ -650,6 +673,8 @@ function fill(ep: Endpoint) {
   savedStamp.value = endpointStamp(saved)
   savedExecutionStamp.value = executionStamp(saved)
   form.value = saved
+  executionChoice.load(saved)
+  rightCardTab.value = 'params'
   const restored = restoreTestInput(ep)
   testBody.value = restored.testBody
   testHeaders.value = restored.testHeaders
@@ -709,6 +734,8 @@ async function load() {
       panelGeneration.value++
       endpoint.value = null
       form.value = blank()
+      executionChoice.load()
+      rightCardTab.value = 'params'
       savedStamp.value = endpointStamp(form.value)
       savedExecutionStamp.value = executionStamp(form.value)
       testBody.value = '{}'
@@ -742,7 +769,7 @@ watch(() => route.fullPath, () => {
 
 let autoSyncTimer: ReturnType<typeof setTimeout> | undefined
 watch(() => form.value.sql, () => {
-  if (form.value.mode === 'workflow' || !autoSyncSql.value || suppressSqlAutoSync.value) return
+  if (onlyGroovy.value || form.value.mode === 'workflow' || !autoSyncSql.value || suppressSqlAutoSync.value) return
   if (autoSyncTimer) clearTimeout(autoSyncTimer)
   autoSyncTimer = setTimeout(() => {
     syncSqlToParams()
@@ -752,7 +779,7 @@ watch(() => form.value.sql, () => {
 async function runSqlCheck() {
   const sql = form.value.sql
   const method = form.value.method
-  if (form.value.mode === 'workflow' || !sql.trim() || analysisBusy.value) return
+  if (onlyGroovy.value || form.value.mode === 'workflow' || !sql.trim() || analysisBusy.value) return
   const token = ++analyzeSequence
   if (analyzeTimer) clearTimeout(analyzeTimer)
   analysisBusy.value = true
@@ -818,7 +845,8 @@ function configErrors(input: EndpointInput, forSave: boolean): string[] {
   if (forSave && !input.name.trim()) list.push('填写接口名称')
   if (forSave && !input.path.startsWith('/')) list.push('调用路径须以 / 开头')
   const pureGroovy = input.mode !== 'workflow' && !input.sql.trim() && !!input.responseScript?.trim()
-  if (input.mode !== 'workflow' && !input.sql.trim() && !pureGroovy) list.push('填写 SQL')
+  if (input.mode !== 'workflow' && !onlyGroovy.value && !input.sql.trim()) list.push('填写 SQL')
+  if (input.mode !== 'workflow' && onlyGroovy.value && !input.responseScript?.trim()) list.push('填写 Groovy 脚本')
   if (!pureGroovy && !input.datasourceId) list.push('选择数据源')
   for (const p of input.mode === 'workflow' ? [] : input.params) {
     if (p.typeConfirmed === false) list.push(`确认参数 ${p.name} 的类型`)
@@ -1656,7 +1684,7 @@ defineExpose({
             </datalist>
           </label>
           <label class="config-field ds-field" :class="{ 'has-error': hasError('数据源') }">
-            <span class="field-title">数据源</span>
+            <span class="field-title">{{ onlyGroovy ? '数据源（JDBC 时必选）' : '数据源' }}</span>
             <UiSelect
               ref="dsSelectRef"
               :model-value="form.datasourceId"
@@ -1688,7 +1716,7 @@ defineExpose({
                 {{ form.mode === 'workflow' ? '流程模式' : '脚本模式' }}
               </span>
             </div>
-            <button v-if="form.mode !== 'workflow'" type="button" class="btn line btn-xs btn-convert" @click="enableWorkflow">
+            <button v-if="form.mode !== 'workflow' && !onlyGroovy" type="button" class="btn line btn-xs btn-convert" @click="enableWorkflow">
               转换为流程草稿
             </button>
           </div>
@@ -1713,6 +1741,12 @@ defineExpose({
     </transition>
 
     <!-- Section 1: Main Editing Workbench -->
+    <div v-if="section === 'work' && form.mode !== 'workflow'" class="execution-choice" role="group" aria-label="执行方式">
+      <span>执行方式</span>
+      <button class="btn btn-sm" :class="onlyGroovy ? 'line' : ''" :aria-pressed="!onlyGroovy" :disabled="!!busy" @click="chooseExecution(false)">SQL + Groovy</button>
+      <button class="btn btn-sm" :class="onlyGroovy ? '' : 'line'" :aria-pressed="onlyGroovy" :disabled="!!busy" @click="chooseExecution(true)">仅 Groovy</button>
+      <span class="execution-hint">{{ onlyGroovy ? '直接处理请求、调用接口或在脚本内访问数据库；JDBC 使用上方绑定的 default 数据源。' : '先执行 SQL，再用 Groovy 处理查询结果。' }}</span>
+    </div>
     <main v-show="section === 'work'" class="workbench-main">
       <fieldset class="workflow-fields" :disabled="!!busy && form.mode === 'workflow'">
         <!-- Workflow Mode View -->
@@ -1737,7 +1771,7 @@ defineExpose({
         <!-- Script Mode: Two-Pane Workbench -->
         <div v-else class="workbench-panes">
           <!-- Left Pane: SQL Workspace -->
-          <section class="pane-card sql-workspace" :class="{ 'has-error': hasError('SQL') }">
+          <section v-if="!onlyGroovy" class="pane-card sql-workspace" :class="{ 'has-error': hasError('SQL') }">
             <div class="pane-header">
               <div class="pane-title-group">
                 <h3>SQL 脚本</h3>
@@ -1841,6 +1875,12 @@ defineExpose({
             </details>
           </section>
 
+          <section v-else class="pane-card groovy-workspace">
+            <ResponseConfigPanel :key="`main_groovy_${panelGeneration}`" execution-only :method="form.method"
+              v-model:response-encoding="form.responseEncoding" v-model:response-shape="form.responseShape"
+              v-model:response-template="form.responseTemplate" v-model:response-script="form.responseScript" />
+            <button class="btn ghost btn-sm" @click="limitsOpen = true"><Sliders :size="12" />执行限制</button>
+          </section>
           <!-- Right Pane: Parameter & Response Configuration -->
           <section class="pane-card parameter-card">
             <div class="card-tabs-header">
@@ -1856,6 +1896,7 @@ defineExpose({
                 <button
                   type="button"
                   class="card-tab-btn"
+                  v-if="!onlyGroovy"
                   :class="{ active: rightCardTab === 'response' }"
                   @click="rightCardTab = 'response'"
                 >
@@ -1897,13 +1938,15 @@ defineExpose({
                 :key="panelGeneration"
                 v-model:params="form.params"
                 v-model:json-example="form.jsonExample"
-                :binds="sqlBinds"
+                :binds="onlyGroovy ? [] : sqlBinds"
+                :script-only="onlyGroovy"
                 :has-unsynced-binds="hasUnsyncedSqlBinds"
                 :method="form.method"
                 @sync-sql-params="syncSqlToParams"
                 @invalid-inputs="paramDraftErrors = $event"
               />
               <ResponseConfigPanel
+                v-if="!onlyGroovy"
                 v-show="rightCardTab === 'response'"
                 :key="`resp_${panelGeneration}_${endpoint?.id || 'new'}`"
                 v-model:response-encoding="form.responseEncoding"
@@ -5183,4 +5226,11 @@ defineExpose({
   cursor: default;
 }
 
+</style>
+
+<style scoped>
+.execution-choice { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: white; border-bottom: 1px solid #e6edf5; flex-wrap: wrap; }
+.execution-hint { color: #687b95; font-size: 12px; }
+.groovy-workspace { padding: 12px; display: flex; flex-direction: column; min-height: 480px; }
+.groovy-workspace :deep(.response-config-panel) { flex: 1; }
 </style>

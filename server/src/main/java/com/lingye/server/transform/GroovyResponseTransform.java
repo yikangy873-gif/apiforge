@@ -23,6 +23,7 @@ public final class GroovyResponseTransform {
     private static Map<String,Kind> initialKinds() { return new HashMap<>(Map.of("rows",Kind.ROWS,"request",Kind.MAP,"params",Kind.MAP)); }
     public static boolean requiresHttp(String script) {
         if (script == null || script.isBlank()) return false;
+        if (BusinessGroovy.supports(script)) return BusinessGroovy.usesHttp(script);
         Check check = new Check(null);
         check.block(parse(script), initialKinds(), 0);
         return check.usesHttp;
@@ -32,12 +33,18 @@ public final class GroovyResponseTransform {
     public static void validate(String script) { validate(script, null); }
     public static void validate(String script, Set<String> columns) {
         if(script == null || script.isBlank()) return;
+        if (BusinessGroovy.supports(script)) { BusinessGroovy.validate(script); return; }
         new Check(columns).block(parse(script), initialKinds(), 0);
     }
     public static Object evaluate(String script, List<Map<String,Object>> rows) {
         return evaluate(script, rows, new RuntimeContext(Map.of(), Map.of(), null, Long.MAX_VALUE));
     }
     public static Object evaluate(String script, List<Map<String,Object>> rows, RuntimeContext context) {
+        if (BusinessGroovy.supports(script)) {
+            return BusinessGroovy.evaluate(script, new BusinessGroovy.Context(context.request(), context.params(), rows,
+                    System.getenv().getOrDefault("LINGYE_GROOVY_CURRENT_ENV", "local"),
+                    context.deadlineNanos(), null, context.http()));
+        }
         BlockStatement tree = parse(script);
         new Check(null).block(tree,initialKinds(),0);
         Budget budget = new Budget(context);

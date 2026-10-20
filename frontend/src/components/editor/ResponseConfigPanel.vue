@@ -3,6 +3,7 @@ import { computed, ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { RotateCcw, Code2, BookOpen, X, Copy, Check, AlertCircle } from 'lucide-vue-next'
 import CodeEditor from '../CodeEditor.vue'
 import { copyText } from '../../open/call'
+import { groovyEntryTemplate, requestScript } from '../../groovyExecution'
 import { DEFAULT_GROOVY_RESPONSE_SCRIPT, GROOVY_EXAMPLES } from '../../scriptResponse'
 
 const props = withDefaults(
@@ -11,6 +12,8 @@ const props = withDefaults(
     responseShape?: 'rows' | 'array' | 'object'
     responseTemplate?: string
     responseScript?: string
+    executionOnly?: boolean
+    method?: string
     initialSpecModalOpen?: boolean
   }>(),
   {
@@ -39,7 +42,7 @@ function updateScript(newScript: string) {
 }
 
 function handleInsertDefaultScript() {
-  updateScript(DEFAULT_GROOVY_RESPONSE_SCRIPT)
+  updateScript(props.executionOnly ? requestScript(props.method ?? 'POST') : DEFAULT_GROOVY_RESPONSE_SCRIPT)
 }
 
 function handleClearScript() {
@@ -161,10 +164,11 @@ defineExpose({
       <div class="card-title-row">
         <div class="title-with-badge">
           <Code2 :size="14" class="title-ico" />
-          <h4 class="card-title">Groovy 转换脚本</h4>
+          <h4 class="card-title">{{ executionOnly ? 'Groovy 业务脚本' : 'Groovy 转换脚本' }}</h4>
           <span class="badge-tag pass">受限子集</span>
         </div>
         <div class="card-actions">
+          <button v-if="executionOnly" type="button" class="btn ghost btn-xs" @click="updateScript(groovyEntryTemplate)">填入类入口模板</button>
           <button
             ref="openerButtonRef"
             type="button"
@@ -178,7 +182,7 @@ defineExpose({
             type="button"
             class="btn ghost btn-xs"
             @click="handleInsertDefaultScript"
-            :title="`填入默认脚本 ${DEFAULT_GROOVY_RESPONSE_SCRIPT}`"
+            :title="executionOnly ? '返回请求数据的基础脚本' : `填入默认脚本 ${DEFAULT_GROOVY_RESPONSE_SCRIPT}`"
           >
             <RotateCcw :size="11" /> 填入默认脚本
           </button>
@@ -193,14 +197,15 @@ defineExpose({
         </div>
       </div>
       <p class="field-hint-desc">
-        rows 是 SQL 查询结果数组，脚本 return 完整对象或数组；支持 def/return/if、Map/List 字面量、groupBy/collect/findAll/unique。
+        <template v-if="executionOnly">直接 return 响应；或编写 class 与 invoke(Map params, String currentEnv)。类入口 params 为完整 Body（GET 为 Query），业务逻辑自行编写。</template>
+        <template v-else>rows 是 SQL 查询结果数组，脚本 return 完整对象或数组；支持 def/return/if、Map/List 字面量、groupBy/collect/findAll/unique。</template>
       </p>
       <div class="template-editor-container">
         <CodeEditor
           :model-value="responseScript"
           label="Groovy 响应转换脚本"
           language="groovy"
-          :placeholder="DEFAULT_GROOVY_RESPONSE_SCRIPT"
+          :placeholder="executionOnly ? groovyEntryTemplate : DEFAULT_GROOVY_RESPONSE_SCRIPT"
           @update:model-value="updateScript"
         />
       </div>
@@ -212,8 +217,12 @@ defineExpose({
           <span class="preview-hint-text">（点击展开）</span>
         </summary>
         <div class="preview-mini-content">
-          <span>• 输入变量：<code>rows</code>（SQL 查询所得的对象数组）</span>
-          <span v-if="!hasScript">• 未配置脚本时：直接返回查询结果；配置后以脚本 <code>return</code> 为完整响应</span>
+          <span>• 普通脚本可读取 request.body / request.query / request.headers、params；http.request 调用外部接口需要测试授权与地址白名单。</span>
+          <span v-if="executionOnly">• 支持列明的 JSON、日期、JDBC、事务 import；OrchestrationContextUtil.getContext().getDataSource('default') 使用本接口绑定的数据源。</span>
+          <span v-if="executionOnly">• JDBC 支持 queryForList / update / batchUpdate；事务支持 REQUIRED 与顺序 REQUIRES_NEW、READ_COMMITTED。测试回滚数据库写入，但序列和外部 HTTP 副作用无法回滚。</span>
+          <span v-if="executionOnly">• currentEnv 由服务端配置，默认 local。运行环境为受限 API 子集，不支持任意 Java 类、反射、继承或嵌套 REQUIRES_NEW。</span>
+          <span v-if="!executionOnly">• 输入变量：<code>rows</code>（SQL 查询所得的对象数组）</span>
+          <span v-if="!hasScript && !executionOnly">• 未配置脚本时：直接返回查询结果；配置后以脚本 <code>return</code> 为完整响应</span>
           <span v-else>• 脚本输出：<code>return</code> 的完整对象或数组将直接作为 HTTP 响应体</span>
           <span>• 响应编码：自动使用 <code>structured</code> 结构化模式</span>
           <span>• 实际结果：静态配置不执行脚本，真实响应请在「测试工作台」执行验证</span>
@@ -238,7 +247,7 @@ defineExpose({
         <div class="modal-header">
           <div class="modal-title-wrap">
             <BookOpen :size="16" class="modal-title-ico" />
-            <h3 id="groovy-spec-title" class="modal-title">GROOVY 响应转换规范</h3>
+            <h3 id="groovy-spec-title" class="modal-title">GROOVY 脚本规范</h3>
             <span class="badge-tag pass">受限执行环境</span>
           </div>
           <button
@@ -260,13 +269,13 @@ defineExpose({
             <div class="spec-info-card">
               <ul class="spec-bullet-list">
                 <li>
-                  <strong>输入变量：</strong>仅 <code>rows</code>（SQL 最后一次查询的结果集对象数组）。键名严格来自 SQL 输出列别名且区分大小写；PostgreSQL 驼峰别名必须用双引号包裹，如 <code>AS "staffName"</code>。
+                  <strong>输入变量：</strong><code>request</code>、<code>params</code>；SQL + Groovy 还提供 <code>rows</code>（SQL 最后一次查询的结果集对象数组）。键名严格来自 SQL 输出列别名且区分大小写；PostgreSQL 驼峰别名必须用双引号包裹，如 <code>AS "staffName"</code>。
                 </li>
                 <li>
-                  <strong>返回内容：</strong>脚本 <code>return</code> 为完整 HTTP JSON 响应（对象、数组或 <code>null</code>），平台不会自动包裹 <code>code</code>/<code>data</code>/<code>info</code>；根对象默认 0 条返回 <code>null</code>，1 条返回对象，多条直接报错（需收紧 WHERE 条件或改用数组）。
+                  <strong>返回内容：</strong>脚本 <code>return</code> 为完整 HTTP JSON 响应（对象、数组或 <code>null</code>），平台不会自动包裹 <code>code</code>/<code>data</code>/<code>info</code>。<template v-if="!executionOnly">默认 rows.singleOrNull()：0 条返回 <code>null</code>，1 条返回对象，多条直接报错（需收紧 WHERE 条件或改用数组）。</template>
                 </li>
                 <li>
-                  <strong>字段来源：</strong>字段必须在 SQL 中显式查询，不能凭空生成机构或业务字段。
+                  <strong>字段来源：</strong>按业务需要从请求、SQL 或外部接口读取并组装，平台不补造业务数据。
                 </li>
                 <li>
                   <strong>保存与发布：</strong>手工修改仅改变当前界面草稿，修改脚本会使原测试证明失效，须在「测试工作台」显式测试验证通过后，再按原有流程保存和发布。
@@ -279,11 +288,11 @@ defineExpose({
           <section class="spec-section">
             <div class="section-title-row">
               <h4 class="spec-section-title">常用脚本示例</h4>
-              <span class="spec-subtitle-hint">示例字段需改成 SQL 实际输出别名；复制仅写入剪贴板，不修改当前草稿</span>
+              <span class="spec-subtitle-hint">示例字段与地址请按业务修改；复制仅写入剪贴板，不修改当前草稿</span>
             </div>
             <div class="examples-list">
               <div
-                v-for="item in GROOVY_EXAMPLES"
+                v-for="item in (executionOnly ? GROOVY_EXAMPLES.filter(example => example.id === 'http-request-pure') : GROOVY_EXAMPLES)"
                 :key="item.id"
                 class="example-card"
               >
@@ -316,6 +325,23 @@ defineExpose({
             </div>
           </section>
 
+          <section class="spec-section">
+            <h4 class="spec-section-title">业务脚本 import 与入口</h4>
+            <p>在「仅 Groovy」中编写一个类与 invoke(Map params, String currentEnv)，支持辅助方法、字段、循环与 try/catch/finally。类入口 params 为完整请求数据。支持以下导入的受限 API，不等同于完整第三方库：</p>
+            <pre class="example-code-block"><code>import com.iwhalecloud.bassc.lcdp.orchestration.engine.util.OrchestrationContextUtil
+import groovy.json.JsonGenerator
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
+import javax.sql.DataSource
+import java.sql.Timestamp
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle</code></pre>
+            <p>default 映射当前接口数据源；currentEnv 默认为 local。JDBC 支持 queryForList/update/batchUpdate，事务支持 REQUIRED、顺序 REQUIRES_NEW 和 READ_COMMITTED。测试及历史试跑回滚数据库写入，序列和外部调用不可回滚；正式调用按脚本事务提交，多个独立事务不具有整体原子性。</p>
+          </section>
+
           <!-- 支持语法与安全限制 -->
           <section class="spec-section">
             <h4 class="spec-section-title">语法支持与安全限制</h4>
@@ -336,19 +362,19 @@ defineExpose({
               <div class="syntax-card forbidden">
                 <div class="syntax-card-title text-danger">✕ 不支持与禁用特性</div>
                 <ul class="syntax-list">
-                  <li>不支持导入（<code>import</code>）、注解（<code>@</code>）、类/方法定义、构造器</li>
-                  <li>不支持循环（<code>for</code>、<code>while</code>）</li>
-                  <li>不支持任意 API、字符串方法、字符串插值、算术运算</li>
-                  <li>不支持 <code>request</code> / <code>params</code> 变量（入参必须在 SQL 中处理）</li>
-                  <li>不支持文件系统、网络请求、系统执行与反射</li>
-                  <li>脚本中任何 <code>@</code> 和反斜杠 <code>\</code> 均直接拒绝</li>
+                  <li>不开放任意 Java API、反射、文件系统、系统执行或类加载。</li>
+                  <li>外部网络仅通过受控 <code>http.request</code>，受白名单与测试授权限制。</li>
+                  <li>class/import 业务脚本使用单独入口，只能用于「仅 Groovy」，不可与独立 SQL 混用。</li>
+                  <li>业务脚本不支持继承、自定义构造器、方法重载、默认参数、多维数组或嵌套 REQUIRES_NEW。</li>
+                  <li>脚本有总超时、操作次数、递归深度和数据大小限制；安全限额异常不能由业务 catch 忽略。</li>
                 </ul>
               </div>
             </div>
 
             <!-- 执行限制与配额 -->
             <div class="limits-card">
-              <div class="limits-title">配额与运行预算</div>
+              <div class="limits-title">配额与运行预算（以下为轻量响应脚本）</div>
+              <p>class/import 业务脚本：最多 65,536 字符、200,000 次操作、10,000 项集合、1 MiB 数据；遵守接口总超时，数据库行数按调用累计。</p>
               <div class="limits-items">
                 <span class="limit-chip">脚本大小 ≤ 16 KiB</span>
                 <span class="limit-chip">静态节点 ≤ 4000</span>

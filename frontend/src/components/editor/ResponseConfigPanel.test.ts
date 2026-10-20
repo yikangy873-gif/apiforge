@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { transformSync } from 'esbuild'
 import ResponseConfigPanel from './ResponseConfigPanel.vue'
+import { groovyEntryTemplate, requestScript } from '../../groovyExecution'
 import { DEFAULT_GROOVY_RESPONSE_SCRIPT, GROOVY_EXAMPLES } from '../../scriptResponse'
 
 async function render(props = {}) {
@@ -17,7 +18,7 @@ const script = compileScript(descriptor, { id: 'response-config-panel-test', gen
 const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
 const makeComponent = new Function(
   'context',
-  `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, nextTick } = context;
+  `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, nextTick, groovyEntryTemplate, requestScript } = context;
    const _defineComponent = defineComponent;
    const RotateCcw={}, Code2={}, BookOpen={}, X={}, Copy={}, Check={}, AlertCircle={}, CodeEditor={};
    const DEFAULT_GROOVY_RESPONSE_SCRIPT = ${JSON.stringify(DEFAULT_GROOVY_RESPONSE_SCRIPT)};
@@ -27,9 +28,18 @@ const makeComponent = new Function(
    ${code};
    return { component, setMockCopyResult: (val) => { mockCopyResult = val; } };`
 )
-const { component, setMockCopyResult } = makeComponent({ ...Vue })
+const { component, setMockCopyResult } = makeComponent({ ...Vue, groovyEntryTemplate, requestScript })
 
 describe('ResponseConfigPanel UI & Contract (SSR)', () => {
+  it('shows the class entry and JDBC contract in execution-only mode', async () => {
+    const html = await render({ executionOnly: true, method: 'GET' })
+    expect(html).toContain('Groovy 业务脚本')
+    expect(html).toContain('填入类入口模板')
+    expect(html).toContain('invoke(Map params, String currentEnv)')
+    expect(html).toContain('完整 Body（GET 为 Query）')
+    expect(html).not.toContain('rows 是 SQL 查询结果数组')
+    expect(html).toContain('序列和外部 HTTP 副作用无法回滚')
+  })
   it('renders Groovy script editor directly and removes old envelope / strategy UI', async () => {
     const html = await render()
     // Should show Groovy editor elements
@@ -226,7 +236,7 @@ describe('ResponseConfigPanel GROOVY Specification Dialog Interaction & Immutabi
     expect(html).toContain('平台不会自动包裹')
     expect(html).toContain('0 条返回')
     expect(html).toContain('1 条返回对象，多条直接报错（需收紧 WHERE 条件或改用数组）')
-    expect(html).toContain('字段必须在 SQL 中显式查询')
+    expect(html).toContain('从请求、SQL 或外部接口读取并组装')
     expect(html).toContain('手工修改仅改变当前界面草稿，修改脚本会使原测试证明失效')
     expect(html).toContain('测试工作台')
 
@@ -250,10 +260,10 @@ describe('ResponseConfigPanel GROOVY Specification Dialog Interaction & Immutabi
     expect(html).toContain('findAll')
     expect(html).toContain('unique')
     expect(html).toContain('singleOrNull()')
-    expect(html).toContain('不支持导入')
+    expect(html).toContain('不开放任意 Java API')
     expect(html).toContain('循环')
     expect(html).toContain('request')
-    expect(html).toContain('反斜杠')
+    expect(html).toContain('NamedParameterJdbcTemplate')
 
     // 4. Resource quota & limitations verification (需求 5)
     expect(html).toContain('16 KiB')

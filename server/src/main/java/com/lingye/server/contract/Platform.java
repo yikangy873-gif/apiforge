@@ -1134,7 +1134,10 @@ public final class Platform implements AutoCloseable {
             String checkedPath = body.has("path") && !body.path("path").isNull() ? body.path("path").asString(endpoint.path) : endpoint.path;
             EndpointRoutePolicy.validatePath(routeMode, checkedPath);
         }
-        if("workflow".equals(text(body,"mode",endpoint.mode))) return testWorkflow(appId,id,body,endpoint,requestId);
+        if("workflow".equals(text(body,"mode",endpoint.mode))) {
+            validateBusinessMode("workflow", text(body, "sql", endpoint.sql), responseScript(body, endpoint));
+            return testWorkflow(appId,id,body,endpoint,requestId);
+        }
         String sql = text(body, "sql", endpoint.sql);
         String method = text(body, "method", endpoint.method).toUpperCase();
         List<Param> params = body.path("params").isArray() ? params(body.path("params")) : endpoint.params;
@@ -1147,6 +1150,7 @@ public final class Platform implements AutoCloseable {
         long sourceVersion = -1;
         Map<String, Object> result;
         try {
+            validateBusinessMode("script", sql, response.responseScript());
             if (pureScript("script", sql, response.responseScript())) {
                 result = execute(null, sql, method, params, payload, timeout, maxReturn, maxAffected, response, routeStatus,
                         null, testRequest(method, payload, body), body.path("allowExternalCalls").asBoolean(false));
@@ -1576,6 +1580,8 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> runRevisionTrial(RevisionTrial trial, TrialRequest input, String requestId) {
+        try { validateBusinessMode(trial.mode, trial.sql, trial.response.responseScript()); }
+        catch (RuleException error) { return failedTrial(trial, error.getMessage()); }
         if (pureScript(trial.mode, trial.sql, trial.response.responseScript())) {
             Map<String, Object> bound = "GET".equalsIgnoreCase(trial.method) ? input.query : input.payload;
             return execute(null, trial.sql, trial.method, trial.params, bound, trial.timeoutSec, trial.maxReturnRows,
@@ -1700,6 +1706,7 @@ public final class Platform implements AutoCloseable {
         try {
             resolveCall(hit, httpMethod, requestPath);
             PublishedSnapshot snap = hit.snap;
+            validateBusinessMode(snap.mode, snap.sql, snap.responseScript);
             if (rawBody != null && rawBody.getBytes(StandardCharsets.UTF_8).length > 1_000_000) {
                 throw RuleException.bad("请求过大");
             }
@@ -1735,6 +1742,15 @@ public final class Platform implements AutoCloseable {
             logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
             long deadline = operationDeadline(snap.timeoutSec);
             var runtime = scriptRuntime(requestContext("GET".equalsIgnoreCase(httpMethod) ? Map.of() : payload(node), rawQuery(queryString), safeHeaders), values, deadline, true, httpMethod);
+            if (com.lingye.server.transform.BusinessGroovy.supports(snap.responseScript)) {
+                var business = businessExecution(source, snap.method, snap.timeoutSec, snap.maxReturnRows,
+                        snap.maxAffectedRows, deadline, true);
+                Object presented = renderBusiness(snap.responseScript, runtime, business, snap.method);
+                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")),
+                        snap.successHttpStatus, System.currentTimeMillis() - started, business.affectedRows(), null, null,
+                        requestId, presented, logReservation);
+                return new InvocationResponse(snap.successHttpStatus, presented);
+            }
             if (pure) {
                 ParameterPolicy.validate(snap.sql, snap.method, snap.params);
                 Object presented = renderer.render(responseConfig(snap), List.of(), runtime);
@@ -1773,7 +1789,7 @@ public final class Platform implements AutoCloseable {
             // No transaction began. As with HTTP-lane refusals, do not make overload
             // rejection wait for durable business-journal I/O while holding an HTTP slot.
             if (sourceBusy(err) || "CALL_LOG_BUSY".equals(err.resolvedCode())) throw err;
-            String outcome = "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
+            String outcome = "unknown".equals(err.outcome) || "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
             if (hit.recordable) {
                 recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId, requestId, err.responseShell, logReservation);
             }
@@ -2323,7 +2339,9 @@ public final class Platform implements AutoCloseable {
                                         RollbackProbe[] rollbackProbe, Map<String, Object> request, boolean allowExternalCalls) {
         long deadline = operationDeadline(timeout);
         boolean pure = pureScript("script", sql, response.responseScript());
+        com.lingye.server.transform.BusinessScriptDatabase business = null;
         try {
+            validateBusinessMode("script", sql, response.responseScript());
             requireHttpConsent(response, allowExternalCalls);
             ParameterPolicy.validate(sql, method, params);
             if ("GET".equalsIgnoreCase(method)) for (var entry : payload.entrySet()) {
@@ -2331,6 +2349,17 @@ public final class Platform implements AutoCloseable {
             }
             Map<String, Object> values = ParamBinder.bind(params, payload);
             var runtime = scriptRuntime(request, values, deadline, allowExternalCalls, method);
+            if (com.lingye.server.transform.BusinessGroovy.supports(response.responseScript())) {
+                business = businessExecution(source, method, timeout, maxReturn, maxAffected, deadline, false);
+                Object rendered = renderBusiness(response.responseScript(), runtime, business, method);
+                Map<String, Object> result = failedBody(sql, method, "");
+                result.put("outcome", "passed");
+                result.put("statements", List.of());
+                businessTransactionState(result, business);
+                result.put("externalCallsPossible", usesHttp(response));
+                result.put("responsePreview", renderer.preview(successStatus, rendered));
+                return result;
+            }
             if (pure) {
                 Object rendered = renderer.render(response, List.of(), runtime);
                 Map<String, Object> result = failedBody(sql, method, "");
@@ -2365,7 +2394,11 @@ public final class Platform implements AutoCloseable {
             if (sourceBusy(e)) throw e;
             Map<String, Object> result = failedBody(sql, method, e.getMessage());
             result.put("externalCallsPossible", usesHttp(response));
-            if (pure) { result.put("transactionStatus", "not_applicable"); result.put("statements", List.of()); }
+            if (business != null) { result.put("statements", List.of()); businessTransactionState(result, business); }
+            else if (pure) { result.put("transactionStatus", "not_applicable"); result.put("statements", List.of()); }
+            if ("unknown".equals(e.outcome) || "未知".equals(e.outcome)) {
+                result.put("outcome", "unknown"); result.put("transactionStatus", "unknown"); result.put("rolledBack", false);
+            }
             result.put("responsePreview", failurePreview(response, e));
             result.put("code", e.resolvedCode()); result.put("limitExceeded", "超时".equals(e.limit) ? "timeout" : e.limit);
             if (e.field != null) result.put("field", e.field);
@@ -2373,8 +2406,52 @@ public final class Platform implements AutoCloseable {
         }
     }
 
+    private static void validateBusinessMode(String mode, String sql, String script) {
+        if (com.lingye.server.transform.BusinessGroovy.supports(script)
+                && ("workflow".equals(mode) || sql != null && !sql.isBlank()))
+            throw RuleException.field("responseScript", "含 import 或 class 的业务脚本请使用仅 Groovy，SQL 编辑框保持为空");
+    }
+
+    private static void businessTransactionState(Map<String,Object> result,
+            com.lingye.server.transform.BusinessScriptDatabase business) {
+        result.put("transactionStatus", business.transactionStatus());
+        result.put("rolledBack", "rolled_back".equals(business.transactionStatus()));
+        result.put("committed", business.committedCount() > 0);
+        result.put("transactionCount", business.transactionCount());
+        result.put("sequenceEffectsPossible", business.sequenceEffectsPossible());
+    }
+
     private static boolean pureScript(String mode, String sql, String script) {
-        return !"workflow".equals(mode) && (sql == null || sql.isBlank()) && script != null && !script.isBlank();
+        return !"workflow".equals(mode) && (sql == null || sql.isBlank()) && script != null && !script.isBlank()
+                && !(com.lingye.server.transform.BusinessGroovy.supports(script)
+                    && com.lingye.server.transform.BusinessGroovy.usesDatabase(script));
+    }
+
+    private com.lingye.server.transform.BusinessScriptDatabase businessExecution(Source source, String method,
+            int timeout, int maxReturn, int maxAffected, long deadline, boolean published) {
+        return new com.lingye.server.transform.BusinessScriptDatabase(() -> {
+            if (source == null) throw RuleException.field("datasourceId", "Groovy JDBC 脚本需要绑定 default 数据源");
+            return openSession(source, timeout, deadline, published ? SourceAdmission.Kind.PUBLISHED : SourceAdmission.Kind.TEST);
+        }, published, method, timeout, maxReturn, maxAffected, deadline);
+    }
+
+    private Object renderBusiness(String script,
+            com.lingye.server.transform.GroovyResponseTransform.RuntimeContext runtime,
+            com.lingye.server.transform.BusinessScriptDatabase database, String method) {
+        Map<String,Object> request = new LinkedHashMap<>(runtime.request());
+        request.put("method", method);
+        Object result;
+        try {
+            result = com.lingye.server.transform.BusinessGroovy.evaluate(script,
+                    new com.lingye.server.transform.BusinessGroovy.Context(request, runtime.params(), List.of(),
+                            System.getenv().getOrDefault("LINGYE_GROOVY_CURRENT_ENV", "local"),
+                            runtime.deadlineNanos(), database, runtime.http()));
+        } catch (RuleException error) { throw error; }
+        catch (IllegalArgumentException | IllegalStateException error) {
+            throw RuleException.bad(error.getMessage() == null ? "业务脚本执行失败" : error.getMessage(), "responseScript");
+        }
+        ResponseBudget.configured().check(mapper, result);
+        return result;
     }
 
     private static boolean usesHttp(ResponseRenderer.Config config) {
@@ -2591,6 +2668,11 @@ public final class Platform implements AutoCloseable {
         endpoint.pathMode = pathMode;
         endpoint.successHttpStatus = successHttpStatus;
         endpoint.responseScript = responseScript(body, current);
+        if (com.lingye.server.transform.BusinessGroovy.supports(endpoint.responseScript)) {
+            validateBusinessMode(endpoint.mode, sql, endpoint.responseScript);
+            if (com.lingye.server.transform.BusinessGroovy.usesDatabase(endpoint.responseScript) && datasourceId == null)
+                throw RuleException.field("datasourceId", "Groovy JDBC 脚本需要绑定 default 数据源");
+        }
         endpoint.responseEncoding = responseEncoding(body, current);
         endpoint.responseShape = responseShape(body, current);
         endpoint.responseTemplate = responseTemplate(body, current);

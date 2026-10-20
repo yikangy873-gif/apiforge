@@ -38,7 +38,19 @@ with tempfile.TemporaryDirectory(prefix='lingye-http-qa-') as tmp:
     actual=req(method,'/api/open/httpqa/'+method.lower(),payload);assert actual['remote']==payload,actual
     current=req('GET',p);revision=current['revisionId']
     hist=req('POST',p+'/revisions/'+revision+'/test',{'payload':payload,'allowExternalCalls':True});assert hist.get('outcome')=='passed',hist
+   class_script = "import java.time.format.DateTimeFormatter\nclass Handler { Object invoke(Map params, String currentEnv) { return [data: params, environment: currentEnv] } }"
+   for method in ['GET', 'POST', 'PUT', 'DELETE']:
+    suffix = '/class-' + method.lower()
+    ep=req('POST',base,{'name':'class-'+method,'path':suffix,'method':method,'sql':'','responseScript':class_script})
+    p=base+'/'+ep['id'];payload={'text':'query'} if method=='GET' else {'nested':{'text':'中文 " quote \nnewline'}}
+    mixed=req('POST',p+'/test',{'payload':payload,'sql':'SELECT 1','responseScript':class_script})
+    assert mixed.get('outcome')!='passed',mixed
+    result=req('POST',p+'/test',{'payload':payload});assert result.get('outcome')=='passed',result
+    current=req('GET',p);published=req('POST',p+'/publish',{'rowVersion':current['rowVersion'],'expectedRevisionId':current['revisionId']});assert published.get('ok'),published
+    actual=req(method,'/api/open/httpqa'+suffix+('?text=query' if method=='GET' else ''),None if method=='GET' else payload)
+    assert actual['data']==payload,actual
+    hist=req('POST',p+'/revisions/'+current['revisionId']+'/test',{'payload':payload});assert hist.get('outcome')=='passed',hist
    assert len(calls)==6,len(calls)
-   print(json.dumps({'methods':['PUT','DELETE'],'save_test_publish_http_history':'passed','special_characters':'passed','consent_denial':'passed','outbound_calls':len(calls),'isolated':True}))
+   print(json.dumps({'methods':['PUT','DELETE'],'save_test_publish_http_history':'passed','special_characters':'passed','consent_denial':'passed','outbound_calls':len(calls),'business_class_methods':['GET','POST','PUT','DELETE'],'business_class_lifecycle':'passed','isolated':True}))
   finally:proc.terminate();proc.wait(timeout=15)
 remote.shutdown();remote.server_close()

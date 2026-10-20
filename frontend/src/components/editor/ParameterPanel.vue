@@ -13,6 +13,7 @@ const props = defineProps<{
   binds: string[]
   method: HttpMethod
   jsonExample?: string
+  scriptOnly?: boolean
   hasUnsyncedBinds?: boolean
 }>()
 
@@ -236,7 +237,7 @@ function applyImport() {
       </div>
       <div class="toolbar-actions">
         <button
-          v-if="binds.length"
+          v-if="!scriptOnly && binds.length"
           type="button"
           class="btn line btn-sm btn-sync-sql"
           :class="{ 'has-diff': hasUnsyncedBinds }"
@@ -259,7 +260,7 @@ function applyImport() {
       <table class="param-table">
         <thead>
           <tr>
-            <th style="width: 29%">SQL 参数名</th>
+            <th style="width: 29%">{{ scriptOnly ? '参数名' : 'SQL 参数名' }}</th>
             <th style="width: 32%">请求取值路径</th>
             <th style="width: 21%">类型</th>
             <th style="width: 8%; text-align: center">必填</th>
@@ -276,21 +277,22 @@ function applyImport() {
               <td class="param-name-cell">
                 <div class="param-name-box" :class="{ 'is-bound': binds.includes(p.name) }">
                   <span
+                    v-if="!scriptOnly"
                     class="bind-prefix"
                     :class="{ bound: binds.includes(p.name) }"
-                    :title="binds.includes(p.name) ? '已与 SQL :' + p.name + ' 绑定' : '未在 SQL 脚本中绑定'"
+                    :title="scriptOnly ? '请求参数' : binds.includes(p.name) ? '已与 SQL :' + p.name + ' 绑定' : '未在 SQL 脚本中绑定'"
                   >
                     :
                   </span>
                   <input
                     class="param-name-input"
                     :value="p.name"
-                    :aria-label="`SQL 参数名 ${p.name}`"
+                    :aria-label="`${scriptOnly ? '参数名' : 'SQL 参数名'} ${p.name}`"
                     placeholder="参数名"
                     @input="patch(i, { name: ($event.target as HTMLInputElement).value, sourceKey: ($event.target as HTMLInputElement).value })"
                   />
                   <span
-                    v-if="!binds.includes(p.name)"
+                    v-if="!scriptOnly && !binds.includes(p.name)"
                     class="bind-tag unbound"
                     title="未在当前 SQL 脚本中作为 :绑定参数 使用"
                   >
@@ -304,7 +306,7 @@ function applyImport() {
                     class="param-path-input"
                     :value="p.requestPath ?? ''"
                     :disabled="method === 'GET'"
-                    :title="method === 'GET' ? 'GET 请求不支持嵌套路径，仅支持顶层查询参数' : (p.requestPath ? `运行时从 Body 的 ${p.requestPath} 读取值并绑定到 SQL :${p.name}` : '')"
+                    :title="method === 'GET' ? 'GET 请求不支持嵌套路径，仅支持顶层查询参数' : (p.requestPath ? `运行时从 Body 的 ${p.requestPath} 读取值${scriptOnly ? '' : '并绑定到 SQL :' + p.name}` : '')"
                     :aria-label="`${p.name} 请求取值路径`"
                     :placeholder="method === 'GET' ? '顶层参数 (GET)' : `同名顶层字段 (${p.name})`"
                     @input="patch(i, { requestPath: ($event.target as HTMLInputElement).value.trim() || null })"
@@ -312,7 +314,7 @@ function applyImport() {
                   <span
                     v-if="p.requestPath && p.requestPath !== p.name"
                     class="path-binding-pill"
-                    :title="`运行时从 Body 的 ${p.requestPath} 读取值并绑定到 SQL :${p.name}`"
+                    :title="`运行时从 Body 的 ${p.requestPath} 读取值${scriptOnly ? '' : '并绑定到 SQL :' + p.name}`"
                   >
                     嵌套
                   </span>
@@ -449,11 +451,11 @@ function applyImport() {
     </div>
 
     <p v-if="params.length && !params.some(p => matches(p.name))" class="empty-inline">没有匹配的参数</p>
-    <p v-if="!params.length" class="empty-inline">在 SQL 中输入 :参数名 即可自动提取绑定，也可点击上方“导入 JSON”。</p>
+    <p v-if="!params.length" class="empty-inline">{{ scriptOnly ? '可添加参数定义或导入 JSON；完整请求也可直接由脚本读取。' : '在 SQL 中输入 :参数名 即可自动提取绑定，也可点击上方“导入 JSON”。' }}</p>
 
     <div class="parameter-summary">
       <span>共 {{ params.length }} 个参数定义</span>
-      <span>:绑定参数自动由 SQL 驱动</span>
+      <span>{{ scriptOnly ? '参数用于请求校验与脚本取值' : ':绑定参数自动由 SQL 驱动' }}</span>
     </div>
 
     <!-- JSON Import Modal Dialog -->
@@ -592,7 +594,7 @@ function applyImport() {
                     识别到 {{ importPreview.length }} 个参数
                   </span>
                 </div>
-                <span class="pane-hint">可直接修改 SQL 参数名 (:name)</span>
+                <span class="pane-hint">{{ scriptOnly ? '可修改参数名' : '可直接修改 SQL 参数名 (:name)' }}</span>
               </div>
 
               <div class="preview-content-wrap">
@@ -602,7 +604,7 @@ function applyImport() {
                       <thead>
                         <tr>
                           <th style="width: 32%">字段 / 取值路径</th>
-                          <th style="width: 32%">SQL 参数名</th>
+                          <th style="width: 32%">{{ scriptOnly ? '参数名' : 'SQL 参数名' }}</th>
                           <th style="width: 18%">导入类型</th>
                           <th style="width: 18%">处理方式</th>
                         </tr>
@@ -616,7 +618,7 @@ function applyImport() {
                               <input
                                 class="candidate-name-input"
                                 :value="row.incoming.name"
-                                :aria-label="`修改 ${row.incoming.requestPath || row.name} 的 SQL 参数名`"
+                                :aria-label="`修改 ${row.incoming.requestPath || row.name} 的${scriptOnly ? '参数名' : ' SQL 参数名'}`"
                                 @input="setCandidateName(row.incoming, idx, ($event.target as HTMLInputElement).value)"
                               />
                             </div>
