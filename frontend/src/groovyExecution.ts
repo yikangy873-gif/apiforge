@@ -1,8 +1,8 @@
 import type { EndpointInput } from './types'
 import { DEFAULT_GROOVY_RESPONSE_SCRIPT } from './scriptResponse'
 
-export const groovyEntryTemplate = `class Handler {
-    Object invoke(Map params, String currentEnv) {
+export const groovyEntryTemplate = `class GroovyExample {
+    def invoke(Map params, String currentEnv) {
         // 1. 接收参数：params 是完整请求，不是 SQL 查询结果
         // POST / PUT / DELETE 的 JSON Body 示例：{"data":{"phone":"13800138000"}}
         // GET 的 Query 示例：?phone=13800138000

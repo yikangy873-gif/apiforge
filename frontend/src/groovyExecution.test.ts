@@ -40,7 +40,7 @@ describe('explicit Groovy execution choice', () => {
   it('upgrades only known starter scripts when loading a saved Groovy endpoint', () => {
     const state = new GroovyExecutionChoice(), input = { ...form(), sql: '', responseScript: 'return [code: 200, data: rows]' }
     state.load(input)
-    expect(input.responseScript).toContain('class Handler')
+    expect(input.responseScript).toContain('class GroovyExample')
     input.responseScript = 'return [code: 200, data: rows, custom: true]'
     state.load(input)
     expect(input.responseScript).toContain('custom: true')
