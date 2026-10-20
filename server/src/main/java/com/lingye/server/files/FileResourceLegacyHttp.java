@@ -31,7 +31,7 @@ public final class FileResourceLegacyHttp {
     private final ObjectMapper mapper = new ObjectMapper();
 
     public FileResourceLegacyHttp(FileResourceService files, ResponseIoGuard responseIo) {
-        this(files, responseIo, Path.of(System.getProperty("java.io.tmpdir")));
+        this(files, responseIo, files.multipartRoot());
     }
 
     FileResourceLegacyHttp(FileResourceService files, ResponseIoGuard responseIo, Path temporaryRoot) {
@@ -55,7 +55,14 @@ public final class FileResourceLegacyHttp {
             String path = exchange.getRequestURI().getPath();
             if ("POST".equals(exchange.getRequestMethod()) && "/api/files".equals(path)) {
                 upload = true;
-                resource = upload(exchange, authorization);
+                try (var reservation = files.reserveUpload(authorization)) { resource = upload(exchange, authorization); }
+            } else if ("GET".equals(exchange.getRequestMethod()) && "/api/files/storage/status".equals(path)) {
+                writeJson(exchange, 200, files.storageStatus(authorization), requestId);
+                return;
+            } else if ("DELETE".equals(exchange.getRequestMethod()) && path.startsWith("/api/files/")) {
+                files.delete(authorization, path.substring("/api/files/".length()));
+                writeJson(exchange, 200, java.util.Map.of("deleted", true), requestId);
+                return;
             } else if ("GET".equals(exchange.getRequestMethod()) && path.startsWith("/api/files/")) {
                 String id = path.substring("/api/files/".length());
                 resource = files.metadata(authorization, id);

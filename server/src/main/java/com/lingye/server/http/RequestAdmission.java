@@ -105,7 +105,7 @@ public final class RequestAdmission {
                 || "/api/apps".equals(path) || path.startsWith("/api/apps/")
                 || "/api/datasources".equals(path) || path.startsWith("/api/datasources/")
                 || "/api/cache/published/status".equals(path) || "/api/cache/published/refresh-all".equals(path)
-                || "/api/admin/call-logs".equals(path) || path.startsWith("/api/admin/infra/")
+                || "/api/admin/call-logs".equals(path) || "/api/admin/invocations/status".equals(path) || path.startsWith("/api/admin/infra/")
                 || "/actuator".equals(path) || path.startsWith("/actuator/");
     }
 }

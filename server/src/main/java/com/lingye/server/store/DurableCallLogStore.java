@@ -87,6 +87,10 @@ public final class DurableCallLogStore implements AutoCloseable {
     private long archiveFileBytes;
     private long usableSpaceBytes;
     private Instant storageSampledAt;
+    private final CallLogStoragePolicy storagePolicy;
+    private boolean archiveRetentionBlocked;
+    private long protectedByReaders;
+    private long removedArchiveCount;
     private final LinkedHashMap<Locator, byte[]> payloadCache = new LinkedHashMap<>(16, 0.75f, true);
     private long cacheBytes;
     private final Duration maxAge;
@@ -138,6 +142,7 @@ public final class DurableCallLogStore implements AutoCloseable {
         this.closeWaitNanos = TimeUnit.MILLISECONDS.toNanos(setting("closeWaitMs", "LINGYE_CALL_LOG_CLOSE_WAIT_MS", 1000, false));
         this.maxAge = maxAge;
         this.clock = Objects.requireNonNull(clock);
+        this.storagePolicy = new CallLogStoragePolicy(this.directory, clock);
         this.force = Objects.requireNonNull(force);
         this.compactedAt = clock.instant();
         this.worker = new Thread(this::drain, "lingye-call-log-" + UUID.randomUUID());
@@ -174,7 +179,7 @@ public final class DurableCallLogStore implements AutoCloseable {
     public Reservation reserve(long encodedBytes) {
         if (encodedBytes < 1) throw new IllegalArgumentException("Invalid call-log reservation");
         synchronized (state) {
-            if (closeRequested || pending.size() + reservedCount >= pendingLimit
+            if (closeRequested || storagePressure(encodedBytes) || pending.size() + reservedCount >= pendingLimit
                     || encodedBytes > pendingByteLimit - pendingBytes - reservedBytes) {
                 reservationRejectedCount++;
                 return null;
@@ -379,6 +384,16 @@ public final class DurableCallLogStore implements AutoCloseable {
             status.put("activeFileBytes", activeFileBytes);
             status.put("archiveFileBytes", archiveFileBytes);
             status.put("usableSpaceBytes", usableSpaceBytes);
+            status.put("storagePressure", storagePressure(0));
+            status.put("storagePressureReason", storagePressureReason());
+            status.put("minFreeBytes", storagePolicy.minFreeBytes);
+            status.put("archiveMaxAgeSeconds", storagePolicy.maxAgeSeconds);
+            status.put("archiveMaxBytes", storagePolicy.maxBytes);
+            status.put("archiveGraceSeconds", storagePolicy.graceSeconds);
+            status.put("archiveRetentionEnabled", storagePolicy.enabled());
+            status.put("archiveRetentionBlocked", archiveRetentionBlocked);
+            status.put("protectedByReaders", protectedByReaders);
+            status.put("removedArchiveCount", removedArchiveCount);
             status.put("storageSampledAt", storageSampledAt == null ? "" : storageSampledAt.toString());
             status.put("cacheBytes", cacheBytes);
             status.put("cacheByteLimit", cacheByteLimit);
@@ -433,8 +448,10 @@ public final class DurableCallLogStore implements AutoCloseable {
                             catch (InterruptedException ignored) { /* The worker is not externally interrupted. */ }
                             if (requestedSequence == completedSequence) requestedSequence++;
                         } else {
-                            try { state.wait(); }
+                            try { state.wait(1000); }
                             catch (InterruptedException ignored) { /* See above. */ }
+                            // Refresh capacity off the request path, including while the store is idle.
+                            if (requestedSequence == completedSequence) requestedSequence++;
                         }
                     }
                     ticket = requestedSequence;
@@ -462,6 +479,8 @@ public final class DurableCallLogStore implements AutoCloseable {
             return false;
         }
         try {
+            if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(journal) || Files.isSymbolicLink(legacy))
+                throw new IOException("Unsafe call-log storage");
             Files.createDirectories(directory);
             // Resolve aliases before selecting the JVM lock, to avoid overlapping FileLocks.
             Path realDirectory = directory.toRealPath();
@@ -472,13 +491,18 @@ public final class DurableCallLogStore implements AutoCloseable {
                 Thread.currentThread().interrupt();
                 throw new InterruptedIOException("Call-log lock interrupted");
             }
-            try (FileChannel lockChannel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            try (FileChannel lockChannel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, java.nio.file.LinkOption.NOFOLLOW_LINKS);
                  var ignored = acquireFileLock(lockChannel, deadline)) {
+                storagePolicy.registerReader();
                 initializeJournal();
                 refresh();
-                flushPending();
+                boolean needsForce;
+                synchronized (state) { needsForce = verificationPending || !pending.isEmpty()
+                        || localDroppedCount > persistedLosses.getOrDefault(lossOwner, 0L); }
+                if (needsForce) flushPending();
+                String beforeCompaction = generation;
                 compactIfNeeded();
-                sampleStorage();
+                sampleStorage(!beforeCompaction.equals(generation));
                 synchronized (state) { healthy = true; }
                 return true;
             } finally { local.unlock(); }
@@ -489,25 +513,32 @@ public final class DurableCallLogStore implements AutoCloseable {
         } finally { io.unlock(); }
     }
 
-    /** Archive size and free space are sampled on the worker, at most once per minute. */
-    private void sampleStorage() throws IOException {
-        long active = Files.size(journal);
-        Instant now = clock.instant();
-        boolean sample;
+    /** Worker-only sampling; admission reads only this bounded snapshot. */
+    private void sampleStorage(boolean archiveChanged) throws IOException {
+        var sample = storagePolicy.sample(journal, generation, archiveChanged);
         synchronized (state) {
-            activeFileBytes = active;
-            sample = storageSampledAt == null || Duration.between(storageSampledAt, now).compareTo(COMPACTION_INTERVAL) >= 0;
+            activeFileBytes = sample.active(); archiveFileBytes = sample.archived();
+            usableSpaceBytes = sample.free(); storageSampledAt = sample.at();
+            archiveRetentionBlocked = sample.blocked(); protectedByReaders = sample.protectedByReaders();
+            removedArchiveCount = sample.removed();
         }
-        if (!sample) return;
-        long archived = 0;
-        Path archives = directory.resolve("open-calls-archive");
-        if (Files.isDirectory(archives)) {
-            try (var paths = Files.newDirectoryStream(archives, "*.jsonl")) {
-                for (Path archive : paths) archived += Files.size(archive);
-            }
-        }
-        long available = Files.getFileStore(directory).getUsableSpace();
-        synchronized (state) { archiveFileBytes = archived; usableSpaceBytes = available; storageSampledAt = now; }
+    }
+
+    // Invoked only under state; no filesystem call or worker wait on the business admission path.
+    private String storagePressureReason() {
+        if (storageSampledAt == null) return "STORAGE_UNKNOWN";
+        if (clock.instant().isAfter(storageSampledAt.plusSeconds(5))) return "STORAGE_SAMPLE_STALE";
+        if (usableSpaceBytes < storagePolicy.minFreeBytes) return "DISK_LOW";
+        if (storagePolicy.maxBytes > 0 && archiveFileBytes > storagePolicy.maxBytes)
+            return archiveRetentionBlocked ? "ARCHIVE_READER_STATE_UNKNOWN" : protectedByReaders > 0 ? "ARCHIVES_PROTECTED_BY_READERS" : "ARCHIVE_CAP";
+        return "";
+    }
+
+    private boolean storagePressure(long additionalBytes) {
+        if (!storagePressureReason().isEmpty()) return true;
+        long available = usableSpaceBytes - storagePolicy.minFreeBytes;
+        return pendingBytes > available || reservedBytes > available - pendingBytes
+                || additionalBytes > available - pendingBytes - reservedBytes;
     }
 
     private static FileLock acquireFileLock(FileChannel channel, long deadline) throws IOException {
@@ -848,6 +879,7 @@ public final class DurableCallLogStore implements AutoCloseable {
 
     private void archiveCurrentJournal() throws IOException {
         Path archive = archivePath(readGeneration());
+        if (Files.isSymbolicLink(archive.getParent()) || Files.isSymbolicLink(archive)) throw new IOException("Unsafe archive path");
         Files.createDirectories(archive.getParent());
         if (!Files.exists(archive)) {
             try { Files.createLink(archive, journal); }
@@ -858,6 +890,9 @@ public final class DurableCallLogStore implements AutoCloseable {
             requirePrefix(archive, journal);
             if (Files.size(archive) != Files.size(journal)) copyArchive(archive);
         }
+        // Retention age is the archival moment, not the older content creation time. With
+        // hard links this also updates the old journal inode, which is replaced immediately.
+        Files.setLastModifiedTime(archive, FileTime.from(storagePolicy.archivalTime()));
         try (FileChannel channel = FileChannel.open(archive, StandardOpenOption.WRITE)) { force.force(channel); }
         try (FileChannel channel = FileChannel.open(archive.getParent(), StandardOpenOption.READ)) { force.force(channel); }
         forceDirectory();

@@ -26,6 +26,12 @@ public class AdminCompatController {
         this.platform = platform;
     }
 
+    @PostMapping("/api/admin/invocations/status")
+    public Map<String, Object> invocationStatus(@RequestBody JsonNode body,
+            jakarta.servlet.http.HttpServletRequest request) {
+        return platform.invocationStatus(body, com.lingye.server.openapi.OpenInvokeController.headers(request));
+    }
+
     @PostMapping("/api/sql/analyze")
     public com.lingye.server.sql.SqlAnalysis.Analysis analyzeSql(@RequestBody JsonNode body) {
         return platform.analyzeSql(body);

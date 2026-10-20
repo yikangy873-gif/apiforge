@@ -42,6 +42,8 @@ public final class PostgresCatalogRepository implements CatalogRepository {
         config.addDataSourceProperty("ApplicationName", "lingye-catalog-" + role);
         return new HikariDataSource(config);
     }
+    /** Bounded existing writer pool for brief maintenance operations; callers must close borrowed connections. */
+    public javax.sql.DataSource maintenanceDataSource() { requireOpen(); return writers; }
     public Session begin() { return transaction(false); }
     public Session beginRead() { return transaction(true); }
     private Session transaction(boolean readOnly) {
@@ -543,6 +545,19 @@ public final class PostgresCatalogRepository implements CatalogRepository {
             exec("INSERT INTO ly_datasource_revision(id,datasource_id,revision_no,host,port,database_name,schema_name,username,options,credential_id,status,runtime_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(id) DO NOTHING",rev,id,src.path("configVersion").asLong(1),str(src,"host",""),src.path("port").asInt(5432),str(src,"database",""),str(src,"schema","public"),str(src,"username",""),str(src,"options",""),cred,str(src,"status","untested"),src.toString());
         }
         private void exec(String sql,Object...args)throws SQLException {try(var s=c.prepareStatement(sql)){for(int i=0;i<args.length;i++)s.setObject(i+1,args[i]);s.executeUpdate();}}
+        @Override public void enqueueRouteCacheSync(String token) {
+            try { exec("INSERT INTO ly_route_cache_sync(singleton,mutation_token) VALUES (true,?) ON CONFLICT (singleton) DO UPDATE SET mutation_token=EXCLUDED.mutation_token,requested_at=clock_timestamp()", UUID.fromString(token)); }
+            catch (SQLException error) { throw failure(error); }
+        }
+        @Override public boolean routeCacheSyncPending() {
+            try (var statement=c.createStatement(); var result=statement.executeQuery("SELECT EXISTS(SELECT 1 FROM ly_route_cache_sync)")) {
+                result.next(); return result.getBoolean(1);
+            } catch (SQLException error) { throw failure(error); }
+        }
+        @Override public void acknowledgeRouteCacheSync() {
+            try { exec("DELETE FROM ly_route_cache_sync"); }
+            catch (SQLException error) { throw failure(error); }
+        }
         public void commit(){try{c.commit();committed=true;}catch(SQLException e){throw failure(e);}}
         public void close(){try{if(!committed)c.rollback();}catch(SQLException ignored){}finally{try{c.close();}catch(SQLException ignored){}}}
         private RuntimeException failure(Exception e){if(e instanceof SQLException s && "23505".equals(s.getSQLState()))return RuleException.conflict("配置或路由冲突",Map.of());return new IllegalStateException("元库事务失败",e);}

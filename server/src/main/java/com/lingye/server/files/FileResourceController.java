@@ -10,6 +10,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -56,6 +57,20 @@ public final class FileResourceController {
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(new FileSystemResource(path));
+    }
+
+    @GetMapping("/api/files/storage/status")
+    public ResponseEntity<java.util.Map<String, Object>> storageStatus(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(files.storageStatus(authorization));
+    }
+
+    @DeleteMapping("/api/files/{id}")
+    public ResponseEntity<java.util.Map<String, Object>> delete(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @PathVariable String id) {
+        files.delete(authorization, id);
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(java.util.Map.of("deleted", true));
     }
 
     private static MediaType mediaType(String value) {

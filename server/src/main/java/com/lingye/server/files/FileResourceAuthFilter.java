@@ -33,6 +33,9 @@ public final class FileResourceAuthFilter extends OncePerRequestFilter {
             String header = headers != null && headers.hasMoreElements() ? headers.nextElement() : null;
             if (headers != null && headers.hasMoreElements()) header = null;
             files.authorize(header);
+            if ("POST".equals(request.getMethod())) {
+                try (var reservation = files.reserveUpload(header)) { chain.doFilter(request, response); }
+            } else { chain.doFilter(request, response); }
         } catch (RuleException error) {
             response.setStatus(error.status);
             response.setHeader("Connection", "close");
@@ -43,6 +46,5 @@ public final class FileResourceAuthFilter extends OncePerRequestFilter {
             response.flushBuffer();
             return;
         }
-        chain.doFilter(request, response);
     }
 }

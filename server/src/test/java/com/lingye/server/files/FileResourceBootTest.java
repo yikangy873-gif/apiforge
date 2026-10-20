@@ -66,8 +66,33 @@ class FileResourceBootTest {
                 assertTrue(firstLine.contains("401"), firstLine);
             }
             try (var paths = Files.list(dir.resolve("catalog/files"))) {
-                assertEquals(4, paths.count(), "only two successful uploads should persist");
+                assertEquals(4, paths.filter(path -> !path.getFileName().toString().startsWith(".")).count(), "only two successful uploads should persist");
             }
+            var status = client.send(HttpRequest.newBuilder(URI.create(base + "/api/files/storage/status"))
+                    .header("Authorization", "Bearer fixture-token").GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, status.statusCode(), status.body());
+            assertEquals(21, new ObjectMapper().readTree(status.body()).path("usedBytes").asLong());
+            assertEquals(200, client.send(HttpRequest.newBuilder(URI.create(base + url)).header("Authorization", "Bearer fixture-token")
+                    .DELETE().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+            assertEquals(404, client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+        }
+    }
+    @Test void storageQuotaRejectsBeforeMultipartBodyIsRead() throws Exception {
+        try (var boot = SpringApplication.run(LingyeApplication.class,
+                "--server.port=0", "--server.address=127.0.0.1", "--spring.main.banner-mode=off",
+                "--lingye.data=" + dir.resolve("quota"), "--spring.flyway.enabled=false",
+                "--lingye.files.max-count=0", "--lingye.files.access-token=fixture-token",
+                "--spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration")) {
+            int port = ((WebServerApplicationContext) boot).getWebServer().getPort();
+            try (Socket socket = new Socket("127.0.0.1", port)) {
+                socket.setSoTimeout(2000);
+                socket.getOutputStream().write(("POST /api/files HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer fixture-token\r\n"
+                        + "Content-Type: multipart/form-data; boundary=x\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                socket.getOutputStream().flush();
+                String line = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream())).readLine();
+                assertTrue(line.contains("503"), line);
+            }
+            try (var paths = Files.list(dir.resolve("quota/files/.multipart"))) { assertEquals(0, paths.count()); }
         }
     }
     private HttpResponse<String> upload(HttpClient client, String base, String data, String field, String token) throws Exception {

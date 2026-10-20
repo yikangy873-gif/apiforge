@@ -113,7 +113,7 @@ class FileResourceServiceTest {
 
     private static long countEntries(Path root) throws Exception {
         try (Stream<Path> paths = Files.list(root)) {
-            return paths.count();
+            return paths.filter(path -> !path.getFileName().toString().startsWith(".")).count();
         }
     }
 }

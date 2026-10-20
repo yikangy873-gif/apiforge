@@ -188,6 +188,32 @@ class PublishedRouteCacheTest {
         assertTrue(((Number) status.get("lastRebuildDurationMs")).longValue() >= 0);
     }
 
+    @Test
+    void persistentSynchronizationFenceBlocksExistingPayloadAndHealth(@TempDir Path temp) {
+        InMemoryPublishedRouteCacheStore store = new InMemoryPublishedRouteCacheStore();
+        PublishedRouteCache cache = new PublishedRouteCache(config(), SecretBox.load(temp), JSON, store);
+        cache.refreshAfterCommit("/stale", () -> JSON.createObjectNode().put("version", 1));
+        store.put("test:route:sync-fence", "pending-transaction", Duration.ZERO);
+
+        RuleException unavailable = assertThrows(RuleException.class, () -> cache.resolve("/stale"));
+        assertEquals(503, unavailable.status);
+        assertEquals(false, cache.status().get("healthy"));
+        assertTrue(cache.metadata("/stale", null).isEmpty());
+    }
+
+    @Test
+    void refreshCannotPublishPayloadReadBeforeANewerCatalogMutation(@TempDir Path temp) {
+        InMemoryPublishedRouteCacheStore store = new InMemoryPublishedRouteCacheStore();
+        PublishedRouteCache cache = new PublishedRouteCache(config(), SecretBox.load(temp), JSON, store);
+        cache.refreshAfterCommit("/stale", () -> JSON.createObjectNode().put("version", 1));
+
+        assertThrows(RuleException.class, () -> cache.refreshAfterCommit("/stale", () -> {
+            cache.noteCatalogCommit();
+            return JSON.createObjectNode().put("version", 0);
+        }));
+        assertNotEquals(0, cache.resolve("/stale").path("version").asInt());
+    }
+
     private static final class CountingStore implements PublishedRouteCacheStore {
         private final InMemoryPublishedRouteCacheStore delegate = new InMemoryPublishedRouteCacheStore();
         private int batchCalls;
@@ -197,6 +223,7 @@ class PublishedRouteCacheTest {
         @Override public void delete(String key) { delegate.delete(key); }
         @Override public boolean tryAcquire(String key, String token, Duration ttl) { return delegate.tryAcquire(key, token, ttl); }
         @Override public void release(String key, String token) { delegate.release(key, token); }
+        @Override public boolean compareAndWrite(Map<String, String> expected, Map<String, String> values, java.util.Set<String> deletes, Duration ttl) { batchCalls++; batchTtls.add(ttl); return delegate.compareAndWrite(expected, values, deletes, ttl); }
         @Override public void putAll(Map<String, String> values, Duration ttl) { batchCalls++; batchTtls.add(ttl); values.forEach((key, value) -> delegate.put(key, value, ttl)); }
     }
 

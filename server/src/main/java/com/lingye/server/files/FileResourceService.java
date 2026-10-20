@@ -29,6 +29,7 @@ public final class FileResourceService {
 
     private final FileResourceProperties properties;
     private final Path root;
+    private final FileStorageGuard storage;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public FileResourceService(FileResourceProperties properties) {
@@ -41,9 +42,11 @@ public final class FileResourceService {
         properties.validate();
         this.properties = properties;
         this.root = properties.resolveStorage(dataDirectory);
+        this.storage = new FileStorageGuard(root, properties);
         // Disabled file access must not impose a new storage requirement on existing business APIs.
         if (properties.getAccessToken().isBlank()) return;
         try {
+            if (Files.isSymbolicLink(root)) throw new IOException("Unsafe file root");
             Files.createDirectories(root);
         } catch (IOException error) {
             throw storageFailure(error);
@@ -72,6 +75,14 @@ public final class FileResourceService {
         if (declaredSize == 0) throw RuleException.bad("文件内容不能为空", "file");
         if (declaredSize > properties.getMaxBytes()) tooLarge();
 
+        try (var reservation = reserveUpload(authorization)) {
+            return storeReserved(originalFilename, contentType, input);
+        }
+    }
+
+    FileStorageGuard.Lease reserveUpload(String authorization) { authorize(authorization); return storage.upload(); }
+
+    private FileResource storeReserved(String originalFilename, String contentType, InputStream input) {
         String id = UUID.randomUUID().toString();
         Path temporary = null;
         Path content = root.resolve(id + ".bin");
@@ -82,7 +93,7 @@ public final class FileResourceService {
             MessageDigest digest = sha256();
             long size = 0;
             byte[] buffer = new byte[BUFFER_SIZE];
-            try (InputStream source = input; var output = Files.newOutputStream(temporary, StandardOpenOption.TRUNCATE_EXISTING)) {
+            try (InputStream source = input; var output = Files.newOutputStream(temporary, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
                 int count;
                 while ((count = source.read(buffer)) != -1) {
                     size = Math.addExact(size, count);
@@ -119,10 +130,36 @@ public final class FileResourceService {
         }
     }
 
+    public Map<String, Object> storageStatus(String authorization) {
+        authorize(authorization);
+        return storage.status();
+    }
+
+    public void delete(String authorization, String id) {
+        authorize(authorization);
+        try (var ignored = storage.lock()) {
+            Path content = contentPath(authorization, id);
+            // Removing metadata first makes a crash leave an unreferenced, quota-counted binary.
+            Files.delete(root.resolve(safeId(id) + ".json"));
+            Files.delete(content);
+        } catch (IOException failure) { throw storageFailure(failure); }
+    }
+
+    Path multipartRoot() {
+        if (properties.getAccessToken().isBlank()) return Path.of(System.getProperty("java.io.tmpdir"));
+        Path multipart = root.resolve(".multipart");
+        try {
+            if (Files.isSymbolicLink(multipart)) throw new IOException("Unsafe multipart root");
+            Files.createDirectories(multipart);
+            return multipart;
+        } catch (IOException failure) { throw storageFailure(failure); }
+    }
+
     /** Validates authorization and returns the immutable content path for a resource. */
     Path contentPath(String authorization, String id) {
         authorize(authorization);
         String safeId = safeId(id);
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) notFound();
         Path metadataPath = root.resolve(safeId + ".json");
         Path contentPath = root.resolve(safeId + ".bin");
         if (!Files.isRegularFile(metadataPath, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(contentPath, LinkOption.NOFOLLOW_LINKS)) notFound();

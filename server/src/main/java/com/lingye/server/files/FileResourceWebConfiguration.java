@@ -14,9 +14,9 @@ public class FileResourceWebConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    MultipartConfigElement fileMultipartConfig(FileResourceProperties properties) {
+    MultipartConfigElement fileMultipartConfig(FileResourceProperties properties, FileResourceService files) {
         long requestBytes = Math.addExact(properties.getMaxBytes(), MULTIPART_OVERHEAD_BYTES);
-        return new MultipartConfigElement(System.getProperty("java.io.tmpdir"),
+        return new MultipartConfigElement(files.multipartRoot().toString(),
                 properties.getMaxBytes(), requestBytes, 0);
     }
 }

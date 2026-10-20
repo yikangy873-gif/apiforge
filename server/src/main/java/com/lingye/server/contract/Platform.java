@@ -92,6 +92,9 @@ public final class Platform implements AutoCloseable {
     private long executionStartedNanos;
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
     private final PublishedRouteCache routeCache;
+    private final com.lingye.server.cache.RouteCacheRecoveryCoordinator routeRecovery;
+    private final java.util.concurrent.atomic.AtomicReference<com.lingye.server.idempotency.InvocationIdempotency> invocationIdempotency;
+    private final boolean requireIdempotencyKey;
     private RouteCacheMutationJournal activeCacheJournal;
 
     public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions) {
@@ -117,6 +120,7 @@ public final class Platform implements AutoCloseable {
         if (repository != null) repository.retain();
         com.lingye.server.store.DurableCallLogStore initializedCallLogs = null;
         PublishedRouteCache initializedRouteCache = null;
+        com.lingye.server.cache.RouteCacheRecoveryCoordinator initializedRecovery = null;
         com.lingye.server.transform.GroovyHttpClient initializedHttp = null;
         try {
             this.groovyHttp = new com.lingye.server.transform.GroovyHttpClient(httpSettings);
@@ -128,10 +132,15 @@ public final class Platform implements AutoCloseable {
             this.errorLog = dataDir.resolve("error.log");
             this.callLogMax = callLogMaxFromEnv();
             this.secrets = SecretBox.load(dataDir);
+            this.invocationIdempotency = new java.util.concurrent.atomic.AtomicReference<>();
+            this.requireIdempotencyKey = com.lingye.server.http.InvocationRequestIdentity.requireWriteKey();
             PublishedRouteCacheConfig cacheConfig = repository == null ? PublishedRouteCacheConfig.disabled() : PublishedRouteCacheConfig.fromEnvironment();
             PublishedRouteCacheStore cacheStore = cacheConfig.enabled() ? new RedisPublishedRouteCacheStore(cacheConfig) : null;
             initializedRouteCache = new PublishedRouteCache(cacheConfig, this.secrets, this.mapper, cacheStore);
             this.routeCache = initializedRouteCache;
+            this.routeRecovery = repository != null && cacheConfig.enabled()
+                    ? new com.lingye.server.cache.RouteCacheRecoveryCoordinator(repository, this.routeCache) : null;
+            initializedRecovery = this.routeRecovery;
             this.audit = new AuditLog();
             this.connections = connections;
             this.versions = versions;
@@ -141,13 +150,16 @@ public final class Platform implements AutoCloseable {
             initializedCallLogs = this.callLogs;
             if (repository == null) load();
             else try (var transaction = repository.beginRead()) { loadRoot(transaction.read()); transaction.commit(); }
+            if (routeRecovery != null) routeRecovery.start();
         } catch (RuleException e) {
+            try { if (initializedRecovery != null) initializedRecovery.close(); } catch (Exception shutdown) { e.addSuppressed(shutdown); }
             if (initializedHttp != null) initializedHttp.close();
             if (initializedCallLogs != null) initializedCallLogs.close();
             try { if (initializedRouteCache != null) initializedRouteCache.close(); } catch (Exception ignored) {}
             if (repository != null) repository.release();
             throw e;
         } catch (Exception e) {
+            try { if (initializedRecovery != null) initializedRecovery.close(); } catch (Exception shutdown) { e.addSuppressed(shutdown); }
             if (initializedHttp != null) initializedHttp.close();
             if (initializedCallLogs != null) initializedCallLogs.close();
             try { if (initializedRouteCache != null) initializedRouteCache.close(); } catch (Exception ignored) {}
@@ -165,6 +177,9 @@ public final class Platform implements AutoCloseable {
         this.errorLog = owner.errorLog; this.callLogMax = owner.callLogMax;
         this.secrets = owner.secrets; this.audit = owner.audit;
         this.routeCache = owner.routeCache;
+        this.routeRecovery = owner.routeRecovery;
+        this.invocationIdempotency = owner.invocationIdempotency;
+        this.requireIdempotencyKey = owner.requireIdempotencyKey;
         this.connections = owner.connections; this.versions = owner.versions; this.sessions = owner.sessions;
         this.pooledSessions = owner.pooledSessions;
         this.listenPort = owner.listenPort; this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
@@ -194,12 +209,17 @@ public final class Platform implements AutoCloseable {
 
     @Override public void close() {
         if (callOwner == null && closed.compareAndSet(false, true)) {
-            groovyHttp.close();
-            sourceAdmission.close();
-            try { pools.closeAll(); }
+            try { if (routeRecovery != null) routeRecovery.close(); }
             finally {
-                try { callLogs.close(); }
-                finally { try { routeCache.close(); } finally { if (repository != null) repository.release(); } }
+                try { groovyHttp.close(); }
+                finally {
+                    sourceAdmission.close();
+                    try { pools.closeAll(); }
+                    finally {
+                        try { callLogs.close(); }
+                        finally { try { routeCache.close(); } finally { if (repository != null) repository.release(); } }
+                    }
+                }
             }
         }
     }
@@ -210,17 +230,18 @@ public final class Platform implements AutoCloseable {
         if (catalogSession != null) return action.get();
         RouteCacheMutationJournal journal = new RouteCacheMutationJournal();
         activeCacheJournal = journal;
+        T result;
         try (var transaction = repository.begin()) {
             catalogSession = transaction;
             loadRoot(transaction.read());
-            T result = action.get();
+            result = action.get();
+            if (routeRecovery != null) routeRecovery.beforeCommit(transaction, journal);
             transaction.commit();
-            activeCacheJournal = null;
-            applyCacheMutations(result, journal);
-            return result;
         } catch (RuntimeException e) { throw e; }
         catch (Exception e) { throw new IllegalStateException("无法读取元库", e); }
         finally { catalogSession = null; if (activeCacheJournal == journal) activeCacheJournal = null; }
+        applyCacheMutations(result, journal);
+        return result;
         }
     }
 
@@ -261,8 +282,8 @@ public final class Platform implements AutoCloseable {
     private void applyCacheMutations(Object result, RouteCacheMutationJournal journal) {
         if (!routeCache.enabled() || journal == null || journal.isEmpty()) return;
         try {
-            routeCache.noteCatalogCommit();
-            routeCache.apply(journal, path -> loadInvocationRoot("", path));
+            PublishedRouteCache.RefreshResult recovered = routeRecovery.recoverNow();
+            if (!recovered.cacheReady()) throw new IllegalStateException("Cache recovery is pending");
             if (result instanceof Map<?, ?> map) ((Map<Object, Object>) map).put("cacheReady", true);
         } catch (RuntimeException error) {
             if (result instanceof Map<?, ?> map) {
@@ -1703,6 +1724,7 @@ public final class Platform implements AutoCloseable {
         hit.requestPath = requestPath;
         Map<String, Object> requestParams = Map.of();
         com.lingye.server.store.DurableCallLogStore.Reservation logReservation = null;
+        InvocationEffects effects = new InvocationEffects();
         try {
             resolveCall(hit, httpMethod, requestPath);
             PublishedSnapshot snap = hit.snap;
@@ -1741,10 +1763,11 @@ public final class Platform implements AutoCloseable {
             Map<String, Object> values = ParamBinder.bind(snap.params, payload);
             logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
             long deadline = operationDeadline(snap.timeoutSec);
-            var runtime = scriptRuntime(requestContext("GET".equalsIgnoreCase(httpMethod) ? Map.of() : payload(node), rawQuery(queryString), safeHeaders), values, deadline, true, httpMethod);
+            var runtime = effects.observe(scriptRuntime(requestContext("GET".equalsIgnoreCase(httpMethod) ? Map.of() : payload(node), rawQuery(queryString), safeHeaders), values, deadline, true, httpMethod));
             if (com.lingye.server.transform.BusinessGroovy.supports(snap.responseScript)) {
                 var business = businessExecution(source, snap.method, snap.timeoutSec, snap.maxReturnRows,
                         snap.maxAffectedRows, deadline, true);
+                effects.database = business;
                 Object presented = renderBusiness(snap.responseScript, runtime, business, snap.method);
                 recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")),
                         snap.successHttpStatus, System.currentTimeMillis() - started, business.affectedRows(), null, null,
@@ -1783,13 +1806,19 @@ public final class Platform implements AutoCloseable {
             RuleException mapped = error instanceof RuleException rule ? rule : classifyUnexpected(error);
             if (!(error instanceof RuleException)) logError(mapped.errorId, error);
             RuleException err = mapped.errorId == null ? mapped.withErrorId() : mapped;
+            Map<String, Object> executionEffects = effects.snapshot();
+            if (!executionEffects.isEmpty()) err.details.put("executionEffects", executionEffects);
             if ("CALL_LOG_BUSY".equals(err.resolvedCode())) err.responseShell = failureShell(null, err);
             else if (err.responseShell == null) err.responseShell = failureShell(hit.snap, err);
+            if (!executionEffects.isEmpty() && mapper.valueToTree(err.responseShell) instanceof ObjectNode errorBody) {
+                errorBody.set("executionEffects", mapper.valueToTree(executionEffects));
+                err.responseShell = errorBody;
+            }
             err.responseShell = com.lingye.server.support.RequestIds.attach(err.responseShell, requestId);
             // No transaction began. As with HTTP-lane refusals, do not make overload
             // rejection wait for durable business-journal I/O while holding an HTTP slot.
             if (sourceBusy(err) || "CALL_LOG_BUSY".equals(err.resolvedCode())) throw err;
-            String outcome = "unknown".equals(err.outcome) || "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
+            String outcome = effects.unknown() || "unknown".equals(err.outcome) || "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
             if (hit.recordable) {
                 recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId, requestId, err.responseShell, logReservation);
             }
@@ -3520,10 +3549,11 @@ public final class Platform implements AutoCloseable {
             Endpoint endpoint = current.requireEndpoint(appId, id);
             String path = current.publishedRoutePath(endpoint);
             if (path == null) throw RuleException.bad("接口当前未发布");
-            routeCache.refreshAfterCommit(path, () -> loadInvocationRoot("", path));
+            PublishedRouteCache.RefreshResult refreshed = routeRecovery.recoverNow();
             Map<String, Object> result = new LinkedHashMap<>();
-            result.put("cacheReady", true); result.put("requestPath", path); result.put("message", "接口缓存已刷新");
-            routeCache.metadata(path, endpoint.id).ifPresent(metadata -> {
+            result.put("cacheReady", refreshed.cacheReady()); result.put("requestPath", path);
+            result.put("message", refreshed.cacheReady() ? "接口缓存已刷新" : "接口缓存同步未完成，将自动恢复");
+            if (refreshed.cacheReady()) routeCache.metadata(path, endpoint.id).ifPresent(metadata -> {
                 result.put("cacheRefreshedAt", metadata.loadedAt());
                 result.put("cacheRevisionNumber", metadata.revisionNumber());
             });
@@ -3532,13 +3562,7 @@ public final class Platform implements AutoCloseable {
     }
     public Map<String, Object> refreshPublishedRouteCache() {
         if (!routeCache.enabled()) throw new RuleException(503, "已发布接口缓存未启用", null, null, null, RuleException.newErrorId(), "ROUTE_CACHE_UNAVAILABLE");
-        PublishedRouteCache.RefreshResult result = routeCache.rebuildAll(() -> {
-            try (var transaction = repository.beginRead()) {
-                Map<String, ObjectNode> roots = transaction.readInvocationBuckets();
-                transaction.commit();
-                return roots;
-            }
-        });
+        PublishedRouteCache.RefreshResult result = routeRecovery.recoverNow();
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("cacheReady", result.cacheReady()); response.put("written", result.written());
         response.put("failed", result.failed()); response.put("namespace", result.namespace());
@@ -3646,10 +3670,12 @@ public final class Platform implements AutoCloseable {
     public Object openFailure(String appCodeAndPath, String reason) { return catalogRead(p -> p.openFailureLocal(appCodeAndPath, reason)); }
     public Object openFailure(String appCodeAndPath, String reason, String errorId) { return catalogRead(p -> p.openFailureLocal(appCodeAndPath, reason, errorId)); }
     public InvocationResponse openHttp(String method, String rawPath, String rawBody, String query, Map<String, Object> headers, String address, String requestId) {
-        return invocationOperation(method,rawPath,p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId));
+        return idempotentInvocation(method, rawPath, rawBody, query, headers,
+                () -> invocationOperation(method,rawPath,p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId)));
     }
     public InvocationResponse openPrepared(String method, String rawPath, JsonNode body, String query, Map<String, Object> headers, String address, String requestId) {
-        return invocationOperation(method,rawPath,p -> {
+        return idempotentInvocation(method, rawPath, body == null ? "{}" : mapper.writeValueAsString(body), query, headers,
+                () -> invocationOperation(method,rawPath,p -> {
             try {
                 return p.dispatch(method, rawPath, body == null ? p.mapper.createObjectNode() : body, null, address, query, headers, requestId);
             } catch (RuleException e) {
@@ -3657,7 +3683,66 @@ public final class Platform implements AutoCloseable {
                 Object shell = err.responseShell != null ? err.responseShell : p.failureShell(null, err);
                 return new InvocationResponse(err.status, shell);
             }
-        });
+        }));
+    }
+
+    private InvocationResponse idempotentInvocation(String method, String path, String body, String query,
+            Map<String, Object> headers, java.util.function.Supplier<InvocationResponse> invocation) {
+        try {
+            var identity = com.lingye.server.http.InvocationRequestIdentity.prepare(method, path, body, query, headers, requireIdempotencyKey);
+            if (identity == null) return invocation.get();
+            var result = invocationIdempotency().execute(identity.scope(), identity.key(), identity.fingerprint(), () -> {
+                InvocationResponse response;
+                try { response = invocation.get(); }
+                catch (RuleException error) {
+                    RuleException numbered = error.withErrorId();
+                    response = new InvocationResponse(error.status,
+                            numbered.responseShell == null ? failureShell(null, numbered) : numbered.responseShell);
+                }
+                ResponseBudget.configured().check(mapper, response.body());
+                return new com.lingye.server.idempotency.InvocationIdempotency.StoredResponse(
+                        response.status(), mapper.writeValueAsString(response.body()));
+            });
+            return new InvocationResponse(result.status(), mapper.readTree(result.body()));
+        } catch (RuleException error) {
+            RuleException numbered = error.withErrorId();
+            return new InvocationResponse(numbered.status,
+                    numbered.responseShell == null ? failureShell(null, numbered) : numbered.responseShell);
+        }
+    }
+
+    private com.lingye.server.idempotency.InvocationIdempotency invocationIdempotency() {
+        var current = invocationIdempotency.get();
+        if (current != null) return current;
+        synchronized (invocationIdempotency) {
+            current = invocationIdempotency.get();
+            if (current == null) {
+                var limits = com.lingye.server.idempotency.IdempotencyLimits.configured();
+                com.lingye.server.idempotency.InvocationIdempotencyStore store =
+                        repository instanceof com.lingye.server.store.PostgresCatalogRepository postgres
+                        ? new com.lingye.server.idempotency.PostgresInvocationIdempotencyStore(postgres.maintenanceDataSource(), limits)
+                        : new com.lingye.server.idempotency.FileInvocationIdempotencyStore(dataDir.resolve("invocation-idempotency"), limits);
+                current = new com.lingye.server.idempotency.InvocationIdempotency(store, secrets, limits);
+                invocationIdempotency.set(current);
+            }
+            return current;
+        }
+    }
+
+    /** Read-only status in the existing local management security boundary; never returns response data. */
+    public Map<String, Object> invocationStatus(JsonNode request, Map<String, Object> headers) {
+        if (request == null || !request.isObject() || !request.path("method").isTextual()
+                || !request.path("path").isTextual() || !request.path("key").isTextual())
+            throw RuleException.bad("需要 method、path 和 key 字符串");
+        String scope = com.lingye.server.http.InvocationRequestIdentity.scope(request.path("method").asString(),
+                request.path("path").asString(), headers);
+        var status = invocationIdempotency().lookup(scope, request.path("key").asString());
+        if (status == null) return Map.of("state", "not_found");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("state", status.state()); result.put("createdAt", status.createdAt());
+        result.put("completedAt", status.completedAt()); result.put("httpStatus", status.status());
+        result.put("automaticRetryAllowed", false);
+        return result;
     }
     public boolean hasPublishedRoute(String method, String rawPath) {
         try { return Boolean.TRUE.equals(invocationOperation(method, rawPath, p -> p.publishedHit(method, rawPath))); }

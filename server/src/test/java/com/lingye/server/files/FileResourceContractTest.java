@@ -50,7 +50,7 @@ class FileResourceContractTest {
             assertEquals(200, downloaded.statusCode());
             assertEquals("hello", downloaded.body());
             assertEquals(200, client.send(HttpRequest.newBuilder(URI.create(base + "/api/apps")).GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
-            try (var paths = Files.list(dir.resolve("files"))) { assertEquals(2, paths.count()); }
+            try (var paths = Files.list(dir.resolve("files"))) { assertEquals(2, paths.filter(path -> !path.getFileName().toString().startsWith(".")).count()); }
         }
     }
 

@@ -28,11 +28,14 @@ public class PublishedRouteHandlerMapping extends AbstractHandlerMapping {
             byte[] bytes = req.getInputStream().readNBytes(1_000_001);
             String raw = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
             String requestId = com.lingye.server.bootstrap.web.RequestIdFilter.current(req);
-            java.util.Map<String, Object> headers = new java.util.LinkedHashMap<>();
-            if (req.getHeaderNames() != null) {
-                java.util.Collections.list(req.getHeaderNames()).forEach(name -> headers.put(name.toLowerCase(java.util.Locale.ROOT), req.getHeader(name)));
+            Platform.InvocationResponse response;
+            try {
+                java.util.Map<String, Object> headers = OpenInvokeController.headers(req);
+                response = platform.openHttp(method, rawPath, raw, req.getQueryString(), headers, req.getRemoteAddr(), requestId);
+            } catch (com.lingye.server.RuleException error) {
+                var mapped = new com.lingye.server.bootstrap.web.GlobalExceptionHandler().rule(error, req);
+                response = new Platform.InvocationResponse(mapped.getStatusCode().value(), mapped.getBody());
             }
-            Platform.InvocationResponse response = platform.openHttp(method, rawPath, raw, req.getQueryString(), headers, req.getRemoteAddr(), requestId);
             ResponseDeadlineAdvice.arm(req);
             boolean error = response.status() < 200 || response.status() >= 300;
             Object out = error ? com.lingye.server.support.RequestIds.attach(response.body(), requestId) : response.body();

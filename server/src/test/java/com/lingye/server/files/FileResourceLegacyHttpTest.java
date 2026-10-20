@@ -22,6 +22,22 @@ import static org.junit.jupiter.api.Assertions.*;
 class FileResourceLegacyHttpTest {
     @TempDir Path temporary;
 
+    @Test void storageStatusAndExplicitDeletionAreAuthenticated() throws Exception {
+        try (Fixture fixture = new Fixture("token")) {
+            String status = "/api/files/storage/status";
+            assertEquals(401, fixture.send(HttpRequest.newBuilder(fixture.uri(status)).GET().build()).statusCode());
+            var uploaded = fixture.upload("x", "text/plain", "test", false, "Bearer token");
+            String location = uploaded.headers().firstValue("Location").orElseThrow();
+            var before = fixture.send(HttpRequest.newBuilder(fixture.uri(status)).header("Authorization", "Bearer token").GET().build());
+            assertEquals(200, before.statusCode(), before.body());
+            assertEquals(4, new ObjectMapper().readTree(before.body()).path("usedBytes").asLong());
+            assertFalse(before.body().contains(fixture.root.toString()));
+            assertEquals(401, fixture.send(HttpRequest.newBuilder(fixture.uri(location)).DELETE().build()).statusCode());
+            assertEquals(200, fixture.send(HttpRequest.newBuilder(fixture.uri(location)).header("Authorization", "Bearer token").DELETE().build()).statusCode());
+            assertEquals(404, fixture.send(HttpRequest.newBuilder(fixture.uri(location)).header("Authorization", "Bearer token").GET().build()).statusCode());
+        }
+    }
+
     @Test void uploadsAndDownloadsCompleteAndChunkedBodies() throws Exception {
         try (Fixture fixture = new Fixture("token")) {
             for (boolean chunked : new boolean[]{false, true}) {
@@ -142,8 +158,8 @@ class FileResourceLegacyHttpTest {
         HttpResponse<String> rawMultipart(String body) throws Exception {
             return send(HttpRequest.newBuilder(uri("/api/files")).timeout(Duration.ofSeconds(5)).header("Content-Type", "multipart/form-data; boundary=boundary").header("Authorization", "Bearer token").POST(HttpRequest.BodyPublishers.ofString(body)).build());
         }
-        long storedCount() throws Exception { try (var paths = Files.list(root)) { return paths.count(); } }
-        long multipartCount() throws Exception { try (var paths = Files.list(multipart)) { return paths.count(); } }
+        long storedCount() throws Exception { try (var paths = Files.list(root)) { return paths.filter(path -> !path.getFileName().toString().startsWith(".")).count(); } }
+        long multipartCount() throws Exception { try (var paths = Files.list(multipart)) { return paths.filter(path -> !path.getFileName().toString().startsWith(".")).count(); } }
         public void close() { server.stop(0); guard.close(); executor.close(); client.close(); }
     }
 }

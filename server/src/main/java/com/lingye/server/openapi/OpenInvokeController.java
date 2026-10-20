@@ -45,10 +45,14 @@ public class OpenInvokeController {
         return ResponseEntity.status(response.status()).body(body == null ? NullNode.getInstance() : body);
     }
 
-    private static Map<String, Object> headers(HttpServletRequest request) {
-        Map<String, Object> headers = new LinkedHashMap<>();
-        if (request.getHeaderNames() == null) return headers;
-        java.util.Collections.list(request.getHeaderNames()).forEach(k -> headers.put(k.toLowerCase(java.util.Locale.ROOT), request.getHeader(k)));
-        return headers;
+    public static Map<String, Object> headers(HttpServletRequest request) {
+        if (request.getHeaderNames() == null) return Map.of();
+        return com.lingye.server.http.InvocationRequestIdentity.headers(
+                java.util.Collections.list(request.getHeaderNames()), name -> {
+                    var values = request.getHeaders(name);
+                    if (values != null) return java.util.Collections.list(values);
+                    String value = request.getHeader(name);
+                    return value == null ? java.util.List.of() : java.util.List.of(value);
+                });
     }
 }

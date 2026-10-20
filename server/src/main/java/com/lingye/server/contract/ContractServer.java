@@ -114,9 +114,15 @@ public final class ContractServer implements AutoCloseable {
                 else write(exchange, response.status(), response.body(), requestId, true);
                 return;
             }
+            if ("POST".equals(method) && "/api/admin/invocations/status".equals(path)) {
+                var headers = com.lingye.server.http.InvocationRequestIdentity.headers(
+                        exchange.getRequestHeaders().keySet(), exchange.getRequestHeaders()::get);
+                write(exchange, 200, platform.invocationStatus(readJson(read(exchange)), headers), requestId, true);
+                return;
+            }
             if (!RequestAdmission.management(path) && java.util.Set.of("GET", "POST", "PUT", "DELETE").contains(method)) {
-                Map<String, Object> headers = new LinkedHashMap<>();
-                exchange.getRequestHeaders().forEach((k, v) -> headers.put(k.toLowerCase(java.util.Locale.ROOT), v.isEmpty() ? "" : v.getFirst()));
+                Map<String, Object> headers = com.lingye.server.http.InvocationRequestIdentity.headers(
+                        exchange.getRequestHeaders().keySet(), exchange.getRequestHeaders()::get);
                 Platform.InvocationResponse response = platform.openHttp(method, path, read(exchange, false), query, headers, clientAddress(exchange), requestId);
                 boolean error = response.status() < 200 || response.status() >= 300;
                 write(exchange, response.status(), response.body(), requestId, error);

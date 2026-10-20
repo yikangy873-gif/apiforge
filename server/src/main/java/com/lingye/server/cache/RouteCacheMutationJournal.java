@@ -3,7 +3,7 @@ package com.lingye.server.cache;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-/** Per-catalog-operation route changes applied only after the database commit. */
+/** Per-operation changes that trigger a persisted full-sync intent and Redis fence before catalog commit. */
 public final class RouteCacheMutationJournal {
     private final Set<String> refresh = new LinkedHashSet<>();
     private final Set<String> invalidate = new LinkedHashSet<>();

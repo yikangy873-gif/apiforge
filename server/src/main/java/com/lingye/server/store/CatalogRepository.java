@@ -20,6 +20,10 @@ public interface CatalogRepository extends AutoCloseable {
         /** All route buckets for the administrative cache rebuild path. */
         default Map<String, ObjectNode> readInvocationBuckets() { return Map.of(); }
         void save(ObjectNode catalog);
+        /** Coalesced full-rebuild intent, saved atomically with the catalog mutation. */
+        default void enqueueRouteCacheSync(String token) { throw new UnsupportedOperationException("Persistent route cache sync is unavailable"); }
+        default boolean routeCacheSyncPending() { throw new UnsupportedOperationException("Persistent route cache sync is unavailable"); }
+        default void acknowledgeRouteCacheSync() { throw new UnsupportedOperationException("Persistent route cache sync is unavailable"); }
         void commit();
         @Override void close();
     }

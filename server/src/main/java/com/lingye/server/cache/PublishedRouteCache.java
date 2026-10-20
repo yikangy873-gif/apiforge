@@ -7,7 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.time.Clock;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -34,6 +35,8 @@ public final class PublishedRouteCache implements AutoCloseable {
     private final AtomicLong hits = new AtomicLong(), misses = new AtomicLong(), backfills = new AtomicLong(), waiters = new AtomicLong();
     private final AtomicLong failures = new AtomicLong(), invalidations = new AtomicLong(), epochConflicts = new AtomicLong();
     private final AtomicLong rebuilds = new AtomicLong(), rebuildFailures = new AtomicLong();
+    private final RouteCacheNamespaceCollector collector;
+    private volatile boolean recoveryRequired;
     private volatile Instant lastFailureAt;
     private volatile Instant lastRebuildAt;
     private volatile long lastRebuildDurationMs = -1;
@@ -42,10 +45,14 @@ public final class PublishedRouteCache implements AutoCloseable {
     private volatile int lastRebuildFailed;
 
     public PublishedRouteCache(PublishedRouteCacheConfig config, SecretBox secrets, ObjectMapper mapper, PublishedRouteCacheStore store) {
+        this(config, secrets, mapper, store, Clock.systemUTC());
+    }
+    public PublishedRouteCache(PublishedRouteCacheConfig config, SecretBox secrets, ObjectMapper mapper, PublishedRouteCacheStore store, Clock clock) {
         this.config = config == null ? PublishedRouteCacheConfig.disabled() : config;
         this.secrets = secrets;
         this.mapper = mapper == null ? new ObjectMapper() : mapper;
         this.store = store;
+        this.collector = new RouteCacheNamespaceCollector(store, this.config, clock);
         if (this.config.enabled() && (this.secrets == null || this.store == null)) throw new IllegalArgumentException("Redis 缓存缺少密钥或存储后端");
     }
     public static PublishedRouteCache disabled() { return new PublishedRouteCache(PublishedRouteCacheConfig.disabled(), null, new ObjectMapper(), null); }
@@ -55,6 +62,8 @@ public final class PublishedRouteCache implements AutoCloseable {
         if (!enabled()) throw unavailable("已发布接口缓存未启用", null);
         String path = normalize(requestPath);
         try {
+            long epoch = catalogEpoch();
+            requireUnfenced();
             String namespace = store.get(activeKey()).orElseThrow(() -> unavailable("已发布接口缓存尚未就绪", null));
             String hash = hash(path);
             if (store.get(invalidKey(namespace, hash)).isPresent())
@@ -63,13 +72,16 @@ public final class PublishedRouteCache implements AutoCloseable {
             if (payload.isEmpty()) {
                 misses.incrementAndGet();
                 if (!store.get(knownKey(namespace, hash)).isPresent()) throw RuleException.bad("没有这个接口");
-                throw unavailable("已发布接口缓存缺失，请先刷新缓存", null);
+                markRecoveryRequired();
+                throw unavailable("已发布接口缓存缺失，等待自动恢复", null);
             }
             ObjectNode root = decode(payload.get(), path);
+            if (catalogEpoch() != epoch) throw unavailable("接口配置已变化，请稍后重试", null);
+            requireUnfenced();
             hits.incrementAndGet();
             return root.deepCopy();
         } catch (RuleException error) { throw error; }
-        catch (RuntimeException error) { failures.incrementAndGet(); lastFailureAt = Instant.now(); throw unavailable("已发布接口缓存不可用，请稍后刷新缓存", error); }
+        catch (RuntimeException error) { markRecoveryRequired(); failures.incrementAndGet(); lastFailureAt = Instant.now(); throw unavailable("已发布接口缓存不可用，请稍后刷新缓存", error); }
     }
 
     public void refreshAfterCommit(String requestPath, Supplier<ObjectNode> authoritativeLoad) {
@@ -91,44 +103,41 @@ public final class PublishedRouteCache implements AutoCloseable {
         String token = UUID.randomUUID().toString();
         boolean owner = false;
         try {
+            requireUnfenced();
+            long epoch = catalogEpoch();
             owner = store.tryAcquire(lock, token, config.lease());
             if (!owner) {
-                waiters.incrementAndGet();
-                sleep(config.leaseWait());
+                waiters.incrementAndGet(); sleep(config.leaseWait()); requireUnfenced();
                 if (store.get(routeKey(namespace, hash(path))).isPresent()) return;
                 throw unavailable("接口缓存正在刷新，请稍后重试", null);
             }
             ObjectNode root = authoritativeLoad.get();
-            String payload = encode(path, root);
-            store.put(routeKey(namespace, hash(path)), payload, config.ttl());
-            store.put(knownKey(namespace, hash(path)), "1", Duration.ZERO);
-            store.delete(invalidKey(namespace, hash(path)));
+            var expected = guards(null, epoch); expected.put(activeKey(), namespace); expected.put(lock, token);
+            if (!store.compareAndWrite(expected, Map.of(routeKey(namespace, hash(path)), encode(path, root)), Set.of(), config.ttl()))
+                throw unavailable("接口配置已变化，请稍后重试", null);
+            if (!store.compareAndWrite(expected, Map.of(knownKey(namespace, hash(path)), "1"), Set.of(invalidKey(namespace, hash(path))), Duration.ZERO))
+                throw unavailable("接口配置已变化，请稍后重试", null);
             backfills.incrementAndGet();
-        } catch (RuleException error) { invalidateQuietly(namespace, path); throw error; }
-        catch (RuntimeException error) { failures.incrementAndGet(); lastFailureAt = Instant.now(); invalidateQuietly(namespace, path); throw unavailable("发布成功但接口缓存刷新失败", error); }
+        } catch (RuleException error) { throw error; }
+        catch (RuntimeException error) { markRecoveryRequired(); failures.incrementAndGet(); lastFailureAt = Instant.now(); throw unavailable("接口缓存刷新失败，等待自动恢复", error); }
         finally { if (owner) store.release(lock, token); }
     }
 
     public void invalidateAfterCommit(String requestPath) {
         if (!enabled()) return;
-        String path = normalize(requestPath);
-        String lock = leaseKey("route:" + hash(path));
-        String token = UUID.randomUUID().toString();
-        boolean owner = false;
         try {
-            owner = store.tryAcquire(lock, token, config.lease());
-            if (!owner) throw unavailable("接口缓存正在刷新，请稍后重试", null);
-            Optional<String> namespace = store.get(activeKey());
-            if (namespace.isEmpty()) return;
-            String hash = hash(path);
-            // Tombstone first so a failed delete cannot expose the previous published snapshot.
-            store.put(invalidKey(namespace.get(), hash), "1", Duration.ZERO);
-            store.delete(routeKey(namespace.get(), hash));
-            store.delete(knownKey(namespace.get(), hash));
+            requireUnfenced();
+            long epoch = catalogEpoch();
+            String namespace = store.get(activeKey()).orElse(null);
+            if (namespace == null) return;
+            String hash = hash(normalize(requestPath));
+            var expected = guards(null, epoch); expected.put(activeKey(), namespace);
+            if (!store.compareAndWrite(expected, Map.of(invalidKey(namespace, hash), "1"),
+                    Set.of(routeKey(namespace, hash), knownKey(namespace, hash)), Duration.ZERO))
+                throw unavailable("接口配置已变化，请稍后重试", null);
             invalidations.incrementAndGet();
-        } catch (RuleException error) { throw error;
-        } catch (RuntimeException error) { failures.incrementAndGet(); lastFailureAt = Instant.now(); throw unavailable("接口缓存失效失败，请执行全量刷新", error); }
-        finally { if (owner) store.release(lock, token); }
+        } catch (RuleException error) { throw error; }
+        catch (RuntimeException error) { markRecoveryRequired(); throw unavailable("接口缓存失效失败，等待自动恢复", error); }
     }
 
     public void apply(RouteCacheMutationJournal journal, Function<String, ObjectNode> authoritativeLoad) {
@@ -139,55 +148,104 @@ public final class PublishedRouteCache implements AutoCloseable {
 
     public RefreshResult rebuildAll(Supplier<Map<String, ObjectNode>> authoritativeLoad) {
         if (!enabled()) return new RefreshResult(true, 0, 0, null);
-        String token = UUID.randomUUID().toString();
-        String lock = leaseKey("rebuild");
+        String token = UUID.randomUUID().toString(), lock = leaseKey("rebuild");
         if (!store.tryAcquire(lock, token, config.lease())) throw unavailable("已有全量缓存刷新正在进行", null);
-        long startedAt = System.nanoTime();
-        String namespace = null;
-        int written = 0;
-        int routeCount = 0;
         try {
             for (int attempt = 0; attempt < 2; attempt++) {
-                namespace = UUID.randomUUID().toString();
-                written = 0;
-                long epoch = catalogEpoch();
-                Map<String, ObjectNode> routes = authoritativeLoad.get();
-                routeCount = routes.size();
-                Map<String, String> payloadBatch = new LinkedHashMap<>();
-                Map<String, String> knownBatch = new LinkedHashMap<>();
-                for (Map.Entry<String, ObjectNode> entry : routes.entrySet()) {
-                    String path = normalize(entry.getKey());
-                    String hash = hash(path);
-                    payloadBatch.put(routeKey(namespace, hash), encode(path, entry.getValue()));
-                    knownBatch.put(knownKey(namespace, hash), "1");
-                    written++;
-                    if (payloadBatch.size() >= config.batchSize()) {
-                        store.putAll(payloadBatch, config.ttl());
-                        store.putAll(knownBatch, Duration.ZERO);
-                        payloadBatch.clear();
-                        knownBatch.clear();
-                    }
-                }
-                if (!payloadBatch.isEmpty()) {
-                    store.putAll(payloadBatch, config.ttl());
-                    store.putAll(knownBatch, Duration.ZERO);
-                }
-                if (catalogEpoch() != epoch) {
-                    epochConflicts.incrementAndGet();
-                    continue;
-                }
-                store.put(activeKey(), namespace, Duration.ZERO);
-                recordRebuild(true, routeCount, written, 0, startedAt);
-                return new RefreshResult(true, written, 0, namespace);
+                requireUnfenced();
+                var expected = guards(null, catalogEpoch()); expected.put(lock, token);
+                RefreshResult result = buildAndActivate(authoritativeLoad, expected, lock, token, () -> {});
+                if (result.cacheReady()) return result;
             }
-            recordRebuild(false, routeCount, written, 1, startedAt);
-            return new RefreshResult(false, written, 1, namespace);
+            return new RefreshResult(false, 0, 1, null);
+        } finally { store.release(lock, token); }
+    }
+
+    /** Only call while holding the catalog writer transaction lock. The fence has no expiry. */
+    public void establishSynchronizationFence(String token) {
+        if (!enabled()) return;
+        markRecoveryRequired();
+        try {
+            for (int attempt = 0; attempt < 8; attempt++) {
+                String before = store.get(epochKey()).orElse(null);
+                long next = before == null ? 1 : Math.addExact(Long.parseLong(before), 1);
+                var expected = new LinkedHashMap<String, String>(); expected.put(epochKey(), before);
+                if (store.compareAndWrite(expected, Map.of(fenceKey(), token, epochKey(), Long.toString(next)), Set.of(), Duration.ZERO)) return;
+            }
+            throw unavailable("缓存同步围栏竞争，请重试", null);
         } catch (RuntimeException error) {
             failures.incrementAndGet(); lastFailureAt = Instant.now();
-            recordRebuild(false, routeCount, written, 1, startedAt);
+            throw unavailable("无法建立缓存同步围栏，配置未提交", error);
+        }
+    }
+
+    /** Rebuild under the writer lock; acknowledge commits/releases DB before the final Redis CAS. */
+    RefreshResult reconcileLocked(Supplier<Map<String, ObjectNode>> load, Runnable acknowledge) {
+        String token = UUID.randomUUID().toString();
+        establishSynchronizationFence(token);
+        return buildAndActivate(load, guards(token, catalogEpoch()), fenceKey(), token, acknowledge);
+    }
+
+    private RefreshResult buildAndActivate(Supplier<Map<String, ObjectNode>> authoritativeLoad,
+                                           Map<String, String> expected, String ownerKey, String ownerToken,
+                                           Runnable acknowledge) {
+        long started = System.nanoTime();
+        String namespace = UUID.randomUUID().toString();
+        int written = 0, count = 0;
+        try {
+            String markerKey = collector.markerKey(namespace), marker = collector.marker(ownerKey, ownerToken);
+            if (!store.compareAndWrite(expected, Map.of(markerKey, marker), Set.of(), Duration.ZERO))
+                throw unavailable("缓存刷新版本已失效", null);
+            var buildGuards = new LinkedHashMap<>(expected); buildGuards.put(markerKey, marker);
+            Map<String, ObjectNode> routes = authoritativeLoad.get(); count = routes.size();
+            Map<String, String> payloads = new LinkedHashMap<>(), known = new LinkedHashMap<>();
+            for (var entry : routes.entrySet()) {
+                if (Thread.currentThread().isInterrupted() || System.nanoTime() - started > Duration.ofSeconds(30).toNanos())
+                    throw unavailable("缓存恢复超时，等待下次重试", null);
+                String path = normalize(entry.getKey()), hash = hash(path);
+                payloads.put(routeKey(namespace, hash), encode(path, entry.getValue()));
+                known.put(knownKey(namespace, hash), "1"); written++;
+                if (payloads.size() >= config.batchSize()) { writeBatch(buildGuards, payloads, known); payloads.clear(); known.clear(); }
+            }
+            if (!payloads.isEmpty()) writeBatch(buildGuards, payloads, known);
+            // The authoritative snapshot and intent acknowledgement are committed before Redis becomes readable.
+            acknowledge.run();
+            String old = store.get(activeKey()).orElse(null);
+            buildGuards.put(activeKey(), old);
+            Map<String, String> activation = new LinkedHashMap<>(); activation.put(activeKey(), namespace);
+            if (old != null && !old.equals(namespace)) activation.put(collector.markerKey(old), collector.marker(null, null));
+            Set<String> deletes = ownerKey.equals(fenceKey()) ? Set.of(fenceKey()) : Set.of();
+            if (!store.compareAndWrite(buildGuards, activation, deletes, Duration.ZERO)) {
+                epochConflicts.incrementAndGet(); throw unavailable("缓存刷新版本已失效", null);
+            }
+            if (ownerKey.equals(fenceKey())) recoveryRequired = false;
+            recordRebuild(true, count, written, 0, started);
+            return new RefreshResult(true, written, 0, namespace);
+        } catch (RuntimeException error) {
+            failures.incrementAndGet(); lastFailureAt = Instant.now(); recordRebuild(false, count, written, 1, started);
             return new RefreshResult(false, written, 1, namespace);
         }
-        finally { store.release(lock, token); }
+    }
+    private void writeBatch(Map<String, String> expected, Map<String, String> payloads, Map<String, String> known) {
+        if (!store.compareAndWrite(expected, payloads, Set.of(), config.ttl())
+                || !store.compareAndWrite(expected, known, Set.of(), Duration.ZERO))
+            throw unavailable("缓存刷新版本已失效", null);
+    }
+    private LinkedHashMap<String, String> guards(String fence, long epoch) {
+        var expected = new LinkedHashMap<String, String>();
+        expected.put(fenceKey(), fence); expected.put(epochKey(), epoch == 0 ? null : Long.toString(epoch));
+        return expected;
+    }
+    public void markRecoveryRequired() { recoveryRequired = true; }
+    public boolean recoveryPending() {
+        if (!enabled()) return false;
+        try { return recoveryRequired || store.get(fenceKey()).isPresent() || store.get(activeKey()).isEmpty(); }
+        catch (RuntimeException error) { markRecoveryRequired(); return true; }
+    }
+    public Duration recoveryInterval() { return config.recoveryInterval(); }
+    public void cleanupNamespaces() { if (enabled()) collector.sweep(); }
+    private void requireUnfenced() {
+        if (recoveryRequired || store.get(fenceKey()).isPresent()) throw unavailable("接口缓存同步恢复中，请稍后重试", null);
     }
 
     /** Reads the timestamp embedded in a published route payload without affecting hit/miss metrics. */
@@ -202,6 +260,8 @@ public final class PublishedRouteCache implements AutoCloseable {
         if (!enabled()) return Optional.empty();
         String path = normalize(requestPath);
         try {
+            long epoch = catalogEpoch();
+            requireUnfenced();
             Optional<String> namespace = store.get(activeKey());
             if (namespace.isEmpty()) return Optional.empty();
             Optional<String> payload = store.get(routeKey(namespace.get(), hash(path)));
@@ -229,6 +289,8 @@ public final class PublishedRouteCache implements AutoCloseable {
                     }
                 }
             }
+            if (catalogEpoch() != epoch) return Optional.empty();
+            requireUnfenced();
             return Optional.of(new CacheMetadata(loadedAt, revisionNumber));
         } catch (RuntimeException ignored) {
             return Optional.empty();
@@ -258,7 +320,9 @@ public final class PublishedRouteCache implements AutoCloseable {
             try { activeNamespace = store.get(activeKey()).orElse(null); }
             catch (RuntimeException error) { failures.incrementAndGet(); lastFailureAt = Instant.now(); }
         }
-        result.put("mode", config.mode().name().toLowerCase()); result.put("healthy", enabled() && activeNamespace != null);
+        boolean pending = recoveryPending();
+        result.put("mode", config.mode().name().toLowerCase()); result.put("healthy", enabled() && activeNamespace != null && !pending);
+        result.put("recoveryPending", pending); result.put("namespaceKeysDeleted", collector.deleted());
         result.put("activeNamespace", activeNamespace);
         result.put("hits", hits.get()); result.put("misses", misses.get()); result.put("backfills", backfills.get());
         result.put("singleFlightWaiters", waiters.get()); result.put("backendFailures", failures.get());
@@ -274,24 +338,15 @@ public final class PublishedRouteCache implements AutoCloseable {
     }
 
     private String activeNamespaceOrCreate() {
+        requireUnfenced();
         Optional<String> active = store.get(activeKey());
         if (active.isPresent()) return active.get();
-        String token = UUID.randomUUID().toString();
-        String lock = leaseKey("initialize");
-        boolean owner = store.tryAcquire(lock, token, config.lease());
-        try {
-            active = store.get(activeKey());
-            if (active.isPresent()) return active.get();
-            if (!owner) {
-                sleep(config.leaseWait());
-                return store.get(activeKey()).orElseThrow(() -> unavailable("已发布接口缓存尚未就绪", null));
-            }
-            String created = UUID.randomUUID().toString();
-            store.put(activeKey(), created, Duration.ZERO);
-            return created;
-        } finally { if (owner) store.release(lock, token); }
+        String created = UUID.randomUUID().toString();
+        var expected = guards(null, catalogEpoch()); expected.put(activeKey(), null);
+        if (store.compareAndWrite(expected, Map.of(activeKey(), created,
+                collector.markerKey(created), collector.marker(null, null)), Set.of(), Duration.ZERO)) return created;
+        return store.get(activeKey()).orElseThrow(() -> unavailable("已发布接口缓存尚未就绪", null));
     }
-    private void invalidateQuietly(String namespace, String path) { try { store.put(invalidKey(namespace, hash(path)), "1", Duration.ZERO); store.delete(routeKey(namespace, hash(path))); store.delete(knownKey(namespace, hash(path))); } catch (RuntimeException ignored) {} }
     private String encode(String path, ObjectNode root) {
         try {
             ObjectNode envelope = mapper.createObjectNode().put("schema", 1).put("requestPath", path).put("loadedAt", Instant.now().toString());
@@ -310,10 +365,10 @@ public final class PublishedRouteCache implements AutoCloseable {
                     || !expectedPath.equals(envelope.path("requestPath").asString())
                     || !envelope.path("root").isObject()) throw unavailable("接口缓存载荷无效", null);
             return envelope;
-        } catch (RuleException error) { throw error; }
-        catch (Exception error) { throw unavailable("接口缓存载荷无法读取", error); }
+        } catch (Exception error) { markRecoveryRequired(); throw unavailable("接口缓存载荷无法读取，等待自动恢复", error); }
     }
     private String activeKey() { return config.prefix() + "active"; }
+    private String fenceKey() { return config.prefix() + "sync-fence"; }
     private String epochKey() { return config.prefix() + "catalog-epoch"; }
     private String routeKey(String namespace, String hash) { return config.prefix() + namespace + ":route:" + hash; }
     private String knownKey(String namespace, String hash) { return config.prefix() + namespace + ":known:" + hash; }
