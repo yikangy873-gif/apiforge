@@ -10,6 +10,7 @@
 
 ## 合同与开发参考
 
+- [数据库建表与注释](数据库说明.md)：两套迁移入口、21 张表的用途、中文表/字段注释及查询方式。
 - 公共 Agent：[服务说明](../agent-service/README.md)、[工作台适配器](../agent-service/contracts/workbench-adapter.md)、[任务 API](../agent-service/contracts/task-api.md)、[管理 API](../agent-service/contracts/admin-api.md)、[OpenAPI](../agent-service/contracts/openapi.yaml)。
 - SQL Agent：[模型输出规范](设计/SQL-Agent模型输出规范.md)、[未保存草稿合同](设计/2026-10-15-SQL-Agent未保存草稿合同.md)。
 - 手工 SQL：[SQL 配置规范](SQL配置规范.md)、[复杂 SQL 能力矩阵](复杂SQL能力矩阵.md)。与 Agent 受限只读子集的范围不同。
