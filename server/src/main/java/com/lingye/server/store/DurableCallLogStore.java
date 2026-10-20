@@ -88,7 +88,9 @@ public final class DurableCallLogStore implements AutoCloseable {
     private long usableSpaceBytes;
     private Instant storageSampledAt;
     private final CallLogStoragePolicy storagePolicy;
+    private final UsableSpace usableSpace;
     private boolean archiveRetentionBlocked;
+    private boolean archiveStatsKnown;
     private long protectedByReaders;
     private long removedArchiveCount;
     private final LinkedHashMap<Locator, byte[]> payloadCache = new LinkedHashMap<>(16, 0.75f, true);
@@ -129,6 +131,11 @@ public final class DurableCallLogStore implements AutoCloseable {
     }
 
     DurableCallLogStore(Path directory, int maxCount, Duration maxAge, Clock clock, ForceOperation force) {
+        this(directory, maxCount, maxAge, clock, force, null);
+    }
+
+    /** {@code usableSpace} overrides only the worker's disk sample. Null uses the log directory's file store. */
+    DurableCallLogStore(Path directory, int maxCount, Duration maxAge, Clock clock, ForceOperation force, UsableSpace usableSpace) {
         if (maxCount < 1 || maxAge == null || maxAge.isNegative()) throw new IllegalArgumentException("Invalid call-log retention");
         this.directory = Objects.requireNonNull(directory).toAbsolutePath().normalize();
         this.journal = this.directory.resolve("open-calls.jsonl");
@@ -143,6 +150,7 @@ public final class DurableCallLogStore implements AutoCloseable {
         this.maxAge = maxAge;
         this.clock = Objects.requireNonNull(clock);
         this.storagePolicy = new CallLogStoragePolicy(this.directory, clock);
+        this.usableSpace = usableSpace == null ? this.storagePolicy::usableSpace : usableSpace;
         this.force = Objects.requireNonNull(force);
         this.compactedAt = clock.instant();
         this.worker = new Thread(this::drain, "lingye-call-log-" + UUID.randomUUID());
@@ -470,6 +478,17 @@ public final class DurableCallLogStore implements AutoCloseable {
     }
 
     private boolean synchronizeJournalOnWorker() {
+        boolean synced = false;
+        try {
+            synced = synchronizeJournalLocked();
+        } finally {
+            // Disk freshness is independent of journal health. A bad open-calls file must not freeze the sample.
+            sampleUsableSpace();
+        }
+        return synced;
+    }
+
+    private boolean synchronizeJournalLocked() {
         long deadline = System.nanoTime() + LOCK_WAIT_NANOS;
         try {
             if (!io.tryLock(LOCK_WAIT_NANOS, TimeUnit.NANOSECONDS)) { failed(); return false; }
@@ -502,7 +521,7 @@ public final class DurableCallLogStore implements AutoCloseable {
                 if (needsForce) flushPending();
                 String beforeCompaction = generation;
                 compactIfNeeded();
-                sampleStorage(!beforeCompaction.equals(generation));
+                sampleArchives(!beforeCompaction.equals(generation));
                 synchronized (state) { healthy = true; }
                 return true;
             } finally { local.unlock(); }
@@ -513,14 +532,25 @@ public final class DurableCallLogStore implements AutoCloseable {
         } finally { io.unlock(); }
     }
 
-    /** Worker-only sampling; admission reads only this bounded snapshot. */
-    private void sampleStorage(boolean archiveChanged) throws IOException {
+    /** Archive bytes, reader protection, and deletion counts. Only after a locked sync succeeds. */
+    private void sampleArchives(boolean archiveChanged) throws IOException {
         var sample = storagePolicy.sample(journal, generation, archiveChanged);
         synchronized (state) {
             activeFileBytes = sample.active(); archiveFileBytes = sample.archived();
-            usableSpaceBytes = sample.free(); storageSampledAt = sample.at();
             archiveRetentionBlocked = sample.blocked(); protectedByReaders = sample.protectedByReaders();
             removedArchiveCount = sample.removed();
+            archiveStatsKnown = true;
+        }
+    }
+
+    /** Worker-only. A failed read keeps the previous disk snapshot; admission never calls this. */
+    private void sampleUsableSpace() {
+        try {
+            Instant at = clock.instant();
+            long free = usableSpace.bytes();
+            synchronized (state) { usableSpaceBytes = free; storageSampledAt = at; }
+        } catch (IOException | RuntimeException unavailable) {
+            // Missing directory or file-store failure stays unknown until a later sample succeeds.
         }
     }
 
@@ -529,6 +559,9 @@ public final class DurableCallLogStore implements AutoCloseable {
         if (storageSampledAt == null) return "STORAGE_UNKNOWN";
         if (clock.instant().isAfter(storageSampledAt.plusSeconds(5))) return "STORAGE_SAMPLE_STALE";
         if (usableSpaceBytes < storagePolicy.minFreeBytes) return "DISK_LOW";
+        // Byte retention cannot prove it is under the cap until one locked scan succeeds.
+        // Age-only retention and the default (both limits zero) do not reject for missing archive stats.
+        if (storagePolicy.maxBytes > 0 && !archiveStatsKnown) return "ARCHIVE_READER_STATE_UNKNOWN";
         if (storagePolicy.maxBytes > 0 && archiveFileBytes > storagePolicy.maxBytes)
             return archiveRetentionBlocked ? "ARCHIVE_READER_STATE_UNKNOWN" : protectedByReaders > 0 ? "ARCHIVES_PROTECTED_BY_READERS" : "ARCHIVE_CAP";
         return "";
@@ -979,4 +1012,7 @@ public final class DurableCallLogStore implements AutoCloseable {
     }
 
     @FunctionalInterface interface ForceOperation { void force(FileChannel channel) throws IOException; }
+
+    /** Worker-thread disk sample. Tests inject a failure without filling the filesystem. */
+    @FunctionalInterface interface UsableSpace { long bytes() throws IOException; }
 }

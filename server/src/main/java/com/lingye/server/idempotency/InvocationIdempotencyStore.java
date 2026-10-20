@@ -9,4 +9,10 @@ public interface InvocationIdempotencyStore {
     Claim claim(String scopeHash, String keyHash, String fingerprintHash);
     Entry lookup(String scopeHash, String keyHash);
     void complete(String scopeHash, String keyHash, String owner, int status, String responseCipher);
+
+    /**
+     * Deletes an unknown claim owned by {@code owner} and returns its reserved capacity.
+     * A different owner or a completed record is left unchanged and reported as unavailable.
+     */
+    void release(String scopeHash, String keyHash, String owner);
 }

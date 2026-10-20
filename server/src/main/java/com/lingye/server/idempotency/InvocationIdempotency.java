@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** At most one admitted attempt per scoped key, never an exactly-once business transaction. */
@@ -25,6 +26,14 @@ public final class InvocationIdempotency {
     public record Status(String state, long createdAt, Long completedAt, Integer status) {}
 
     public StoredResponse execute(String scope, String key, String fingerprint, Supplier<StoredResponse> invocation) {
+        Objects.requireNonNull(invocation);
+        return execute(scope, key, fingerprint, attempt -> {
+            attempt.markStarted();
+            return invocation.get();
+        });
+    }
+
+    public StoredResponse execute(String scope, String key, String fingerprint, Function<ExecutionAttempt, StoredResponse> invocation) {
         validateKey(key); validateIdentity(scope); validateIdentity(fingerprint); Objects.requireNonNull(invocation);
         String scopeHash = hash(scope), keyHash = hash(key), fingerprintHash = hash(fingerprint);
         InvocationIdempotencyStore.Claim claim = store.claim(scopeHash, keyHash, fingerprintHash);
@@ -39,14 +48,20 @@ public final class InvocationIdempotency {
                 return new StoredResponse(entry.status(), body, true);
             } catch (RuntimeException error) { throw unavailable(); }
         }
+        ExecutionAttempt attempt = new ExecutionAttempt();
         try {
-            StoredResponse response = Objects.requireNonNull(invocation.get());
+            StoredResponse response = Objects.requireNonNull(invocation.apply(attempt));
+            if (!attempt.started() && response.status() >= 400 && response.status() <= 599 && response.body() != null) {
+                // Release failure must keep the unknown claim. Never tell the caller the key is free.
+                store.release(scopeHash, keyHash, entry.owner());
+                return new StoredResponse(response.status(), response.body(), false);
+            }
             checkResponse(response);
             String cipher = secrets.encrypt(response.body());
             store.complete(scopeHash, keyHash, entry.owner(), response.status(), cipher);
             return new StoredResponse(response.status(), response.body(), false);
         } catch (RuntimeException error) {
-            // The durable unknown claim is never removed, even when execution or completion failed.
+            // A failed release, a started failure, or an exception all leave the unknown claim in place.
             throw unknown();
         }
     }

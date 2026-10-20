@@ -8,7 +8,9 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CallLogStreamedPageTest {
@@ -31,7 +33,19 @@ class CallLogStreamedPageTest {
             assertInstanceOf(List.class, eager.get("items"));
             assertInstanceOf(Iterable.class, stream.get("items"));
             assertFalse(stream.get("items") instanceof List<?>);
-            assertEquals(json.readTree(json.writeValueAsString(eager)), json.readTree(json.writeValueAsString(stream)));
+            JsonNode eagerJson = json.readTree(json.writeValueAsString(eager));
+            JsonNode streamJson = json.readTree(json.writeValueAsString(stream));
+            // Each list re-enters the call-log worker, which samples disk again. These two observations
+            // are rewritten every pass: storageSampledAt is the sample instant, and usableSpaceBytes is
+            // FileStore.getUsableSpace. They are not part of the page. active/archive bytes stay in the
+            // comparison because this journal does not change between the two reads.
+            for (String field : List.of("storageSampledAt", "usableSpaceBytes")) {
+                assertTrue(eagerJson.path("persistence").has(field), field);
+                assertTrue(streamJson.path("persistence").has(field), field);
+                ((ObjectNode) eagerJson.get("persistence")).remove(field);
+                ((ObjectNode) streamJson.get("persistence")).remove(field);
+            }
+            assertEquals(eagerJson, streamJson);
             @SuppressWarnings("unchecked") var items = (List<Map<String, Object>>) eager.get("items");
             items.getFirst().put("id", "changed");
             items.clear();

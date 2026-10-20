@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.idempotency.ExecutionAttempt;
 import com.lingye.server.transform.BusinessScriptDatabase;
 import com.lingye.server.transform.GroovyResponseTransform;
 import java.util.LinkedHashMap;
@@ -8,13 +9,17 @@ import java.util.Map;
 /** Per-invocation evidence; never infers rollback for external systems. */
 final class InvocationEffects {
     BusinessScriptDatabase database;
+    private final ExecutionAttempt attempt;
     private int externalAttempts;
     private int externalResponses;
     private boolean externalUnknown;
 
+    InvocationEffects(ExecutionAttempt attempt) { this.attempt = attempt; }
+
     GroovyResponseTransform.RuntimeContext observe(GroovyResponseTransform.RuntimeContext context) {
         return new GroovyResponseTransform.RuntimeContext(context.request(), context.params(), options -> {
-            // Conservative: even a failed call may have reached the remote system.
+            // The remote call is the side effect. Mark before it leaves this process.
+            if (attempt != null) attempt.markStarted();
             externalAttempts++;
             try {
                 Map<String, Object> response = context.http().request(options);

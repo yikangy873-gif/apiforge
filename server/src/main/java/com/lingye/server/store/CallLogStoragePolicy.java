@@ -17,7 +17,8 @@ import java.util.Comparator;
 import java.util.UUID;
 import tools.jackson.databind.ObjectMapper;
 
-/** Worker-only retention. All methods run under the stable journal writer lock.
+/** Worker-only retention. Archive scans and deletion run under the stable journal writer lock.
+ * Usable-space sampling does not take that lock and must not gate a journal sync.
  * A process-lifetime reader epoch deliberately protects frozen pages even after store.close().
  * It is conservative: archives from a live reader's epoch are reclaimed only after that process exits.
  */
@@ -58,11 +59,15 @@ final class CallLogStoragePolicy {
 
     Instant archivalTime() { return clock.instant().isBefore(readerEpoch) ? readerEpoch : clock.instant(); }
 
+    /** Filesystem free space for the log directory. Does not scan or delete archives. */
+    long usableSpace() throws IOException {
+        return Files.getFileStore(directory).getUsableSpace();
+    }
+
     Sample sample(Path journal, String generation, boolean archiveChanged) throws IOException {
         Instant now = clock.instant();
-        long free = Files.getFileStore(directory).getUsableSpace();
         if (!archiveChanged && generation.equals(sampledGeneration) && previous != null && now.isBefore(previous.at.plusSeconds(60))) {
-            return new Sample(Files.size(journal), previous.archived, free, previous.blocked,
+            return new Sample(Files.size(journal), previous.archived, previous.blocked,
                     previous.protectedByReaders, previous.removed, now);
         }
         long bytes = 0; long protectedBytes = 0; long removed = previous == null ? 0 : previous.removed;
@@ -109,7 +114,7 @@ final class CallLogStoragePolicy {
             }
         }
         sampledGeneration = generation;
-        previous = new Sample(Files.size(journal), bytes, free, blocked, protectedBytes, removed, now);
+        previous = new Sample(Files.size(journal), bytes, blocked, protectedBytes, removed, now);
         return previous;
     }
 
@@ -162,6 +167,6 @@ final class CallLogStoragePolicy {
         try { long value = Long.parseLong(raw.trim()); if (value >= 0) return value; } catch (NumberFormatException ignored) {}
         throw new IllegalArgumentException("Invalid call-log storage " + property);
     }
-    record Sample(long active, long archived, long free, boolean blocked, long protectedByReaders, long removed, Instant at) {}
+    record Sample(long active, long archived, boolean blocked, long protectedByReaders, long removed, Instant at) {}
     private record Archive(Path path, long bytes, Instant modified) {}
 }

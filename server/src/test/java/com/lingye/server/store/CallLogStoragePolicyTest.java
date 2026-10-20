@@ -1,15 +1,19 @@
 package com.lingye.server.store;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -124,6 +128,130 @@ class CallLogStoragePolicyTest {
             finally { System.clearProperty("lingye.callLog." + key); }
         }
     }
+    @Test void journalFailureStillSamplesDiskAndStopsAtThePendingBudget() throws Exception {
+        System.setProperty("lingye.callLog.minFreeBytes", "0");
+        Files.createDirectory(dir.resolve("open-calls.jsonl"));
+        try (var store = new DurableCallLogStore(dir, 1, Duration.ZERO)) {
+            assertEquals("", store.status().get("storagePressureReason"));
+            assertFalse(((String) store.status().get("storageSampledAt")).isBlank());
+            assertTrue(((Number) store.status().get("usableSpaceBytes")).longValue() > 0);
+            assertFalse(store.append(Map.of("id", "pending")));
+            assertEquals(1, store.status().get("pendingCount"));
+            assertNull(store.reserve(1));
+            assertEquals(1, store.status().get("pendingCount"));
+            assertEquals("", store.status().get("storagePressureReason"));
+            assertEquals(1L, ((Number) store.status().get("reservationRejectedCount")).longValue());
+        }
+    }
+
+    @Test void journalFailureKeepsTheLastArchiveStats() throws Exception {
+        Path kept = archive(dir, Instant.now());
+        long size = Files.size(kept);
+        System.setProperty("lingye.callLog.minFreeBytes", "0");
+        System.setProperty("lingye.callLog.archiveMaxBytes", Long.toString(size + 10_000));
+        try (var store = new DurableCallLogStore(dir, 5, Duration.ZERO)) {
+            assertEquals(size, ((Number) store.status().get("archiveFileBytes")).longValue());
+            assertEquals("", store.status().get("storagePressureReason"));
+            long protectedBytes = ((Number) store.status().get("protectedByReaders")).longValue();
+            long removed = ((Number) store.status().get("removedArchiveCount")).longValue();
+            boolean blocked = (boolean) store.status().get("archiveRetentionBlocked");
+            replaceJournalWithDirectory(dir);
+            assertFalse(store.append(Map.of("id", "kept")));
+            var status = store.status();
+            assertEquals(1, status.get("pendingCount"));
+            assertEquals(size, ((Number) status.get("archiveFileBytes")).longValue());
+            assertEquals(protectedBytes, ((Number) status.get("protectedByReaders")).longValue());
+            assertEquals(removed, ((Number) status.get("removedArchiveCount")).longValue());
+            assertEquals(blocked, status.get("archiveRetentionBlocked"));
+            assertEquals("", status.get("storagePressureReason"));
+            assertFalse(((String) status.get("storageSampledAt")).isBlank());
+            try (var reservation = store.reserve(1)) { assertNotNull(reservation); }
+        }
+    }
+
+    @Test void diskSampleFailureRejectsWhileTheJournalItselfIsHealthy() throws Exception {
+        var offWorker = new AtomicBoolean();
+        try (var store = new DurableCallLogStore(dir, 4, Duration.ZERO, Clock.systemUTC(), channel -> channel.force(true), () -> {
+            if (!Thread.currentThread().getName().startsWith("lingye-call-log-")) offWorker.set(true);
+            throw new IOException("file store unavailable");
+        })) {
+            assertEquals("STORAGE_UNKNOWN", store.status().get("storagePressureReason"));
+            assertEquals("", store.status().get("storageSampledAt"));
+            assertEquals(true, store.status().get("durable"));
+            assertNull(store.reserve(1));
+            assertFalse(offWorker.get());
+        }
+    }
+
+    @Test void missingLogDirectoryKeepsTheDiskSampleUnknown() throws Exception {
+        Path parent = dir.resolve("not-a-directory");
+        Files.writeString(parent, "x");
+        try (var store = new DurableCallLogStore(parent.resolve("logs"), 4, Duration.ZERO)) {
+            assertEquals("STORAGE_UNKNOWN", store.status().get("storagePressureReason"));
+            assertEquals("", store.status().get("storageSampledAt"));
+            assertEquals(true, store.status().get("storagePressure"));
+            assertNull(store.reserve(1));
+        }
+    }
+
+    @Test void failedDiskSampleBecomesStaleWithoutAnotherRead() throws Exception {
+        var clock = new MutableClock();
+        var fail = new AtomicBoolean();
+        var offWorker = new AtomicBoolean();
+        try (var store = new DurableCallLogStore(dir, 4, Duration.ZERO, clock, channel -> channel.force(true), () -> {
+            if (!Thread.currentThread().getName().startsWith("lingye-call-log-")) offWorker.set(true);
+            if (fail.get()) throw new IOException("file store unavailable");
+            return 1L << 40;
+        })) {
+            assertEquals("", store.status().get("storagePressureReason"));
+            String sampledAt = (String) store.status().get("storageSampledAt");
+            assertFalse(sampledAt.isBlank());
+            fail.set(true);
+            clock.millis += 6_000;
+            assertEquals("STORAGE_SAMPLE_STALE", store.status().get("storagePressureReason"));
+            assertEquals(sampledAt, store.status().get("storageSampledAt"));
+            assertNull(store.reserve(1));
+            assertFalse(offWorker.get());
+        }
+    }
+
+    @Test void archiveByteCapRejectsUntilTheFirstArchiveScanSucceeds() throws Exception {
+        Files.createDirectory(dir.resolve("open-calls.jsonl"));
+        System.setProperty("lingye.callLog.archiveMaxBytes", "1");
+        System.setProperty("lingye.callLog.minFreeBytes", "0");
+        try (var store = new DurableCallLogStore(dir, 4, Duration.ZERO)) {
+            assertFalse(((String) store.status().get("storageSampledAt")).isBlank());
+            assertEquals(0L, ((Number) store.status().get("archiveFileBytes")).longValue());
+            assertEquals(false, store.status().get("archiveRetentionBlocked"));
+            assertEquals("ARCHIVE_READER_STATE_UNKNOWN", store.status().get("storagePressureReason"));
+            assertNull(store.reserve(1));
+        }
+    }
+
+    private static void replaceJournalWithDirectory(Path directory) throws Exception {
+        Path journal = directory.resolve("open-calls.jsonl");
+        IOException last = new IOException("journal was not replaced");
+        for (int attempt = 0; attempt < 30; attempt++) {
+            try {
+                Files.deleteIfExists(journal);
+                Files.createDirectory(journal);
+                return;
+            } catch (IOException failure) {
+                last = failure;
+                Thread.sleep(10);
+            }
+        }
+        throw last;
+    }
+
+    static final class MutableClock extends Clock {
+        volatile long millis = 1_700_000_000_000L;
+        public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+        public Clock withZone(java.time.ZoneId zone) { return this; }
+        public Instant instant() { return Instant.ofEpochMilli(millis); }
+        public long millis() { return millis; }
+    }
+
     @Test void invalidReaderRegistryBlocksDeletion() throws Exception {
         Path old = archive(dir, Instant.now().minusSeconds(3600));
         Files.createDirectories(dir.resolve("open-calls-readers"));

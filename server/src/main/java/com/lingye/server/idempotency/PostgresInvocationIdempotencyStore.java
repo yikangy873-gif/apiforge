@@ -65,6 +65,20 @@ public final class PostgresInvocationIdempotencyStore implements InvocationIdemp
         });
     }
 
+    @Override public void release(String scope, String key, String owner) {
+        transaction(connection -> {
+            Budget budget = budget(connection, true); Entry entry = read(connection, scope, key, false);
+            if (entry == null || !entry.owner().equals(owner) || !"unknown".equals(entry.state())
+                    || budget.count() < 1 || budget.bytes() < entry.reservedBytes()) throw InvocationIdempotency.unavailable();
+            try (var delete = prepare(connection, "DELETE FROM ly_invocation_idempotency WHERE scope_hash=? AND key_hash=? AND owner=? AND state='unknown'")) {
+                delete.setString(1, scope); delete.setString(2, key); delete.setObject(3, UUID.fromString(owner));
+                if (delete.executeUpdate() != 1) throw InvocationIdempotency.unavailable();
+            }
+            updateBudget(connection, budget.count() - 1, budget.bytes() - entry.reservedBytes());
+            return null;
+        });
+    }
+
     private Budget budget(Connection connection, boolean lock) throws SQLException {
         try (var query = prepare(connection, "SELECT max_records,max_stored_bytes,max_response_bytes,record_count,reserved_bytes FROM ly_invocation_idempotency_budget WHERE id=1" + (lock ? " FOR UPDATE" : "")); var rows = query.executeQuery()) {
             if (!rows.next() || rows.getInt(1) != limits.maxRecords() || rows.getLong(2) != limits.maxStoredBytes() || rows.getInt(3) != limits.maxResponseBytes())

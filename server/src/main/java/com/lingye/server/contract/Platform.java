@@ -13,6 +13,7 @@ import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.PgConnectionTester;
 import com.lingye.server.datasource.PgConnections;
 import com.lingye.server.datasource.SecretBox;
+import com.lingye.server.idempotency.ExecutionAttempt;
 import com.lingye.server.cache.PublishedRouteCache;
 import com.lingye.server.cache.PublishedRouteCacheConfig;
 import com.lingye.server.cache.PublishedRouteCacheStore;
@@ -91,6 +92,8 @@ public final class Platform implements AutoCloseable {
     private Platform callOwner;
     private long executionStartedNanos;
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+    /** Tests inject a cache without opening Redis. Production leaves this empty. */
+    static final ThreadLocal<PublishedRouteCache> routeCacheOverride = new ThreadLocal<>();
     private final PublishedRouteCache routeCache;
     private final com.lingye.server.cache.RouteCacheRecoveryCoordinator routeRecovery;
     private final java.util.concurrent.atomic.AtomicReference<com.lingye.server.idempotency.InvocationIdempotency> invocationIdempotency;
@@ -134,13 +137,22 @@ public final class Platform implements AutoCloseable {
             this.secrets = SecretBox.load(dataDir);
             this.invocationIdempotency = new java.util.concurrent.atomic.AtomicReference<>();
             this.requireIdempotencyKey = com.lingye.server.http.InvocationRequestIdentity.requireWriteKey();
-            PublishedRouteCacheConfig cacheConfig = repository == null ? PublishedRouteCacheConfig.disabled() : PublishedRouteCacheConfig.fromEnvironment();
-            PublishedRouteCacheStore cacheStore = cacheConfig.enabled() ? new RedisPublishedRouteCacheStore(cacheConfig) : null;
-            initializedRouteCache = new PublishedRouteCache(cacheConfig, this.secrets, this.mapper, cacheStore);
-            this.routeCache = initializedRouteCache;
-            this.routeRecovery = repository != null && cacheConfig.enabled()
-                    ? new com.lingye.server.cache.RouteCacheRecoveryCoordinator(repository, this.routeCache) : null;
-            initializedRecovery = this.routeRecovery;
+            PublishedRouteCache override = routeCacheOverride.get();
+            if (override != null) {
+                initializedRouteCache = override;
+                this.routeCache = override;
+                this.routeRecovery = repository != null && override.enabled()
+                        ? new com.lingye.server.cache.RouteCacheRecoveryCoordinator(repository, override) : null;
+                initializedRecovery = this.routeRecovery;
+            } else {
+                PublishedRouteCacheConfig cacheConfig = repository == null ? PublishedRouteCacheConfig.disabled() : PublishedRouteCacheConfig.fromEnvironment();
+                PublishedRouteCacheStore cacheStore = cacheConfig.enabled() ? new RedisPublishedRouteCacheStore(cacheConfig) : null;
+                initializedRouteCache = new PublishedRouteCache(cacheConfig, this.secrets, this.mapper, cacheStore);
+                this.routeCache = initializedRouteCache;
+                this.routeRecovery = repository != null && cacheConfig.enabled()
+                        ? new com.lingye.server.cache.RouteCacheRecoveryCoordinator(repository, this.routeCache) : null;
+                initializedRecovery = this.routeRecovery;
+            }
             this.audit = new AuditLog();
             this.connections = connections;
             this.versions = versions;
@@ -303,6 +315,27 @@ public final class Platform implements AutoCloseable {
 
     private SqlSession openSession(Source source, int timeoutSec, long deadline) {
         return openSession(source, timeoutSec, deadline, SourceAdmission.Kind.TEST);
+    }
+
+    /** Admission stays outside the marker. begin and execute are the first JDBC side effects. */
+    private SqlSession publishedSession(Source source, int timeoutSec, long deadline, ExecutionAttempt attempt) {
+        SqlSession session = openSession(source, timeoutSec, deadline, SourceAdmission.Kind.PUBLISHED);
+        return attempt == null ? session : marking(session, attempt);
+    }
+
+    private static SqlSession marking(SqlSession session, ExecutionAttempt attempt) {
+        return new SqlSession() {
+            @Override public void setResponseEncoding(String encoding) { session.setResponseEncoding(encoding); }
+            @Override public void setDeadlineNanos(long deadlineNanos) { session.setDeadlineNanos(deadlineNanos); }
+            @Override public void begin(int timeoutSeconds) { attempt.markStarted(); session.begin(timeoutSeconds); }
+            @Override public SqlSession.QueryResult execute(String sql, List<Object> params, int timeoutSeconds, int maxRows) {
+                attempt.markStarted();
+                return session.execute(sql, params, timeoutSeconds, maxRows);
+            }
+            @Override public void commit() { session.commit(); }
+            @Override public boolean rollback() { return session.rollback(); }
+            @Override public void close() { session.close(); }
+        };
     }
 
     private SqlSession openSession(Source source, int timeoutSec, long deadline, SourceAdmission.Kind kind) {
@@ -1699,12 +1732,12 @@ public final class Platform implements AutoCloseable {
         return openInvokeLocal(httpMethod,appCodeAndPath,body,clientAddress,queryString,headers,null);
     }
     private Object openInvokeLocal(String httpMethod,String appCodeAndPath,JsonNode body,String clientAddress,String queryString,Map<String,Object> headers,String requestId) {
-        return dispatch(httpMethod, "/api/open/" + appCodeAndPath, body, null, clientAddress, queryString, headers, requestId).body();
+        return dispatch(httpMethod, "/api/open/" + appCodeAndPath, body, null, clientAddress, queryString, headers, requestId, null).body();
     }
 
-    private InvocationResponse openHttpLocal(String httpMethod, String rawPath, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId) {
+    private InvocationResponse openHttpLocal(String httpMethod, String rawPath, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId, ExecutionAttempt attempt) {
         try {
-            return dispatch(httpMethod, rawPath, null, rawBody, clientAddress, queryString, headers, requestId);
+            return dispatch(httpMethod, rawPath, null, rawBody, clientAddress, queryString, headers, requestId, attempt);
         } catch (RuleException e) {
             RuleException err = e.errorId == null ? e.withErrorId() : e;
             Object shell = err.responseShell != null ? err.responseShell : failureShell(null, err);
@@ -1717,14 +1750,14 @@ public final class Platform implements AutoCloseable {
     }
 
     /** 同一次目录快照里按 method + 完整 requestPath 解析，成功和错误都只用这份发布快照。 */
-    private InvocationResponse dispatch(String httpMethod, String requestPath, JsonNode parsed, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId) {
+    private InvocationResponse dispatch(String httpMethod, String requestPath, JsonNode parsed, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId, ExecutionAttempt attempt) {
         requestId = com.lingye.server.support.RequestIds.resolve(requestId);
         long started = System.currentTimeMillis();
         CallHit hit = new CallHit();
         hit.requestPath = requestPath;
         Map<String, Object> requestParams = Map.of();
         com.lingye.server.store.DurableCallLogStore.Reservation logReservation = null;
-        InvocationEffects effects = new InvocationEffects();
+        InvocationEffects effects = new InvocationEffects(attempt);
         try {
             resolveCall(hit, httpMethod, requestPath);
             PublishedSnapshot snap = hit.snap;
@@ -1751,7 +1784,7 @@ public final class Platform implements AutoCloseable {
             if ("workflow".equals(snap.mode)) {
                 logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
                 long deadline = operationDeadline(snap.timeoutSec);
-                var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), openSession(source, snap.timeoutSec, deadline, SourceAdmission.Kind.PUBLISHED), true, snap.responseEncoding, deadline);
+                var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), publishedSession(source, snap.timeoutSec, deadline, attempt), true, snap.responseEncoding, deadline);
                 if (!result.ok()) throw new RuleException("TIMEOUT".equals(result.code()) ? 504 : "unknown".equals(result.transactionStatus()) ? 500 : 400, result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
                 recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, result.body(), logReservation);
                 return new InvocationResponse(snap.successHttpStatus, result.body());
@@ -1766,9 +1799,9 @@ public final class Platform implements AutoCloseable {
             var runtime = effects.observe(scriptRuntime(requestContext("GET".equalsIgnoreCase(httpMethod) ? Map.of() : payload(node), rawQuery(queryString), safeHeaders), values, deadline, true, httpMethod));
             if (com.lingye.server.transform.BusinessGroovy.supports(snap.responseScript)) {
                 var business = businessExecution(source, snap.method, snap.timeoutSec, snap.maxReturnRows,
-                        snap.maxAffectedRows, deadline, true);
+                        snap.maxAffectedRows, deadline, true, attempt);
                 effects.database = business;
-                Object presented = renderBusiness(snap.responseScript, runtime, business, snap.method);
+                Object presented = renderBusiness(snap.responseScript, runtime, business, snap.method, attempt);
                 recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")),
                         snap.successHttpStatus, System.currentTimeMillis() - started, business.affectedRows(), null, null,
                         requestId, presented, logReservation);
@@ -1784,7 +1817,7 @@ public final class Platform implements AutoCloseable {
                 ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(snap.sql, snap.method, secrets.decrypt(source.passwordCipher));
                 requireReliableAffectedCount(prepared);
                 ParameterPolicy.validate(snap.sql, snap.method, snap.params);
-                try (SqlSession session = openSession(source, snap.timeoutSec, deadline, SourceAdmission.Kind.PUBLISHED)) {
+                try (SqlSession session = publishedSession(source, snap.timeoutSec, deadline, attempt)) {
                     session.setResponseEncoding(snap.responseEncoding);
                     Object[] rendered = new Object[1];
                     ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> rendered[0] = renderer.render(responseConfig(snap), ResultSelector.select(r).rows(), runtime), deadline);
@@ -2458,15 +2491,28 @@ public final class Platform implements AutoCloseable {
 
     private com.lingye.server.transform.BusinessScriptDatabase businessExecution(Source source, String method,
             int timeout, int maxReturn, int maxAffected, long deadline, boolean published) {
+        return businessExecution(source, method, timeout, maxReturn, maxAffected, deadline, published, null);
+    }
+
+    private com.lingye.server.transform.BusinessScriptDatabase businessExecution(Source source, String method,
+            int timeout, int maxReturn, int maxAffected, long deadline, boolean published, ExecutionAttempt attempt) {
         return new com.lingye.server.transform.BusinessScriptDatabase(() -> {
             if (source == null) throw RuleException.field("datasourceId", "Groovy JDBC 脚本需要绑定 default 数据源");
-            return openSession(source, timeout, deadline, published ? SourceAdmission.Kind.PUBLISHED : SourceAdmission.Kind.TEST);
+            SqlSession session = openSession(source, timeout, deadline, published ? SourceAdmission.Kind.PUBLISHED : SourceAdmission.Kind.TEST);
+            return attempt == null ? session : marking(session, attempt);
         }, published, method, timeout, maxReturn, maxAffected, deadline);
     }
 
     private Object renderBusiness(String script,
             com.lingye.server.transform.GroovyResponseTransform.RuntimeContext runtime,
             com.lingye.server.transform.BusinessScriptDatabase database, String method) {
+        return renderBusiness(script, runtime, database, method, null);
+    }
+
+    private Object renderBusiness(String script,
+            com.lingye.server.transform.GroovyResponseTransform.RuntimeContext runtime,
+            com.lingye.server.transform.BusinessScriptDatabase database, String method, ExecutionAttempt attempt) {
+        if (attempt != null) attempt.markStarted();
         Map<String,Object> request = new LinkedHashMap<>(runtime.request());
         request.put("method", method);
         Object result;
@@ -3671,13 +3717,13 @@ public final class Platform implements AutoCloseable {
     public Object openFailure(String appCodeAndPath, String reason, String errorId) { return catalogRead(p -> p.openFailureLocal(appCodeAndPath, reason, errorId)); }
     public InvocationResponse openHttp(String method, String rawPath, String rawBody, String query, Map<String, Object> headers, String address, String requestId) {
         return idempotentInvocation(method, rawPath, rawBody, query, headers,
-                () -> invocationOperation(method,rawPath,p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId)));
+                attempt -> invocationOperation(method,rawPath,p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId, attempt)));
     }
     public InvocationResponse openPrepared(String method, String rawPath, JsonNode body, String query, Map<String, Object> headers, String address, String requestId) {
         return idempotentInvocation(method, rawPath, body == null ? "{}" : mapper.writeValueAsString(body), query, headers,
-                () -> invocationOperation(method,rawPath,p -> {
+                attempt -> invocationOperation(method,rawPath,p -> {
             try {
-                return p.dispatch(method, rawPath, body == null ? p.mapper.createObjectNode() : body, null, address, query, headers, requestId);
+                return p.dispatch(method, rawPath, body == null ? p.mapper.createObjectNode() : body, null, address, query, headers, requestId, attempt);
             } catch (RuleException e) {
                 RuleException err = e.errorId == null ? e.withErrorId() : e;
                 Object shell = err.responseShell != null ? err.responseShell : p.failureShell(null, err);
@@ -3687,13 +3733,13 @@ public final class Platform implements AutoCloseable {
     }
 
     private InvocationResponse idempotentInvocation(String method, String path, String body, String query,
-            Map<String, Object> headers, java.util.function.Supplier<InvocationResponse> invocation) {
+            Map<String, Object> headers, java.util.function.Function<ExecutionAttempt, InvocationResponse> invocation) {
         try {
             var identity = com.lingye.server.http.InvocationRequestIdentity.prepare(method, path, body, query, headers, requireIdempotencyKey);
-            if (identity == null) return invocation.get();
-            var result = invocationIdempotency().execute(identity.scope(), identity.key(), identity.fingerprint(), () -> {
+            if (identity == null) return invocation.apply(null);
+            var result = invocationIdempotency().execute(identity.scope(), identity.key(), identity.fingerprint(), attempt -> {
                 InvocationResponse response;
-                try { response = invocation.get(); }
+                try { response = invocation.apply(attempt); }
                 catch (RuleException error) {
                     RuleException numbered = error.withErrorId();
                     response = new InvocationResponse(error.status,

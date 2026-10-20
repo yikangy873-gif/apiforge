@@ -100,4 +100,68 @@ class InvocationIdempotencyPostgresTest {
             }
         }
     }
+
+    @Test void preExecutionRejectionReturnsBudgetAndStartedErrorReplays() throws Exception {
+        try (var pg = new IsolatedPostgres(dir)) {
+            assertNotEquals(16332, pg.port);
+            var ds = new PGSimpleDataSource(); ds.setUrl("jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres"); ds.setUser("lingye");
+            ds.setConnectTimeout(2); ds.setSocketTimeout(3);
+            Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
+            var settings = new IdempotencyLimits(1, 1024 * 1024, 4096, 250);
+            var secrets = SecretBox.load(dir.resolve("secrets"));
+            var service = new InvocationIdempotency(new PostgresInvocationIdempotencyStore(ds, settings), secrets, settings);
+            var calls = new AtomicInteger();
+            var rejected = service.execute("POST /order caller", "pg-release-key", "payload", attempt -> {
+                calls.incrementAndGet();
+                assertFalse(attempt.started());
+                return new InvocationIdempotency.StoredResponse(400, "missing");
+            });
+            assertEquals(400, rejected.status());
+            assertNull(service.lookup("POST /order caller", "pg-release-key"));
+            try (var c = pg.connection(); var statement = c.createStatement(); var rows = statement.executeQuery("SELECT record_count, reserved_bytes FROM ly_invocation_idempotency_budget")) {
+                assertTrue(rows.next()); assertEquals(0, rows.getInt(1)); assertEquals(0L, rows.getLong(2));
+            }
+            var again = service.execute("POST /order caller", "pg-release-key", "payload", attempt -> {
+                calls.incrementAndGet();
+                attempt.markStarted();
+                return new InvocationIdempotency.StoredResponse(422, "kept");
+            });
+            assertEquals(422, again.status());
+            assertEquals(2, calls.get());
+            var replay = service.execute("POST /order caller", "pg-release-key", "payload", attempt -> { calls.incrementAndGet(); return new InvocationIdempotency.StoredResponse(200, "no"); });
+            assertTrue(replay.replayed());
+            assertEquals("kept", replay.body());
+            assertEquals(2, calls.get());
+        }
+    }
+
+    @Test void releaseRejectsWrongOwnerAndFailedDeleteKeepsUnknown() throws Exception {
+        try (var pg = new IsolatedPostgres(dir)) {
+            var ds = new PGSimpleDataSource(); ds.setUrl("jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres"); ds.setUser("lingye"); ds.setSocketTimeout(3);
+            Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
+            var settings = new IdempotencyLimits(4, 1024 * 1024, 4096, 250);
+            var secrets = SecretBox.load(dir.resolve("secrets"));
+            var store = new PostgresInvocationIdempotencyStore(ds, settings);
+            var service = new InvocationIdempotency(store, secrets, settings);
+            var claim = store.claim(InvocationIdempotency.hash("scope"), InvocationIdempotency.hash("owner-key-1234"), InvocationIdempotency.hash("fp"));
+            var foreign = assertThrows(RuleException.class, () -> store.release(claim.entry().scopeHash(), claim.entry().keyHash(), java.util.UUID.randomUUID().toString()));
+            assertEquals("IDEMPOTENCY_UNAVAILABLE", foreign.resolvedCode());
+            assertEquals(claim.entry().owner(), store.lookup(claim.entry().scopeHash(), claim.entry().keyHash()).owner());
+            service.execute("scope-done", "owner-key-1234", "fp", () -> new InvocationIdempotency.StoredResponse(201, "done"));
+            var done = store.lookup(InvocationIdempotency.hash("scope-done"), InvocationIdempotency.hash("owner-key-1234"));
+            assertEquals("IDEMPOTENCY_UNAVAILABLE", assertThrows(RuleException.class, () -> store.release(done.scopeHash(), done.keyHash(), done.owner())).resolvedCode());
+            assertEquals("completed", store.lookup(done.scopeHash(), done.keyHash()).state());
+            try (var c = pg.connection(); var statement = c.createStatement()) {
+                statement.execute("CREATE FUNCTION reject_idempotency_release() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'simulated release failure'; END IF; RETURN OLD; END $$");
+                statement.execute("CREATE TRIGGER reject_release BEFORE DELETE ON ly_invocation_idempotency FOR EACH ROW EXECUTE FUNCTION reject_idempotency_release()");
+            }
+            assertEquals("IDEMPOTENCY_UNKNOWN", assertThrows(RuleException.class, () -> service.execute("scope-fail", "release-fail-1", "fp", attempt -> new InvocationIdempotency.StoredResponse(503, "busy"))).resolvedCode());
+            try (var c = pg.connection(); var statement = c.createStatement(); var rows = statement.executeQuery("SELECT state, response_cipher FROM ly_invocation_idempotency WHERE key_hash='" + InvocationIdempotency.hash("release-fail-1") + "'")) {
+                assertTrue(rows.next()); assertEquals("unknown", rows.getString(1)); assertNull(rows.getString(2));
+            }
+            try (var c = pg.connection(); var statement = c.createStatement(); var rows = statement.executeQuery("SELECT record_count FROM ly_invocation_idempotency_budget")) {
+                assertTrue(rows.next()); assertEquals(3, rows.getInt(1));
+            }
+        }
+    }
 }

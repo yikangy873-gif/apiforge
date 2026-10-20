@@ -42,6 +42,8 @@ public final class InvocationRequestIdentity {
                                   Map<String, Object> headers, boolean required) {
         String verb = method == null ? "" : method.toUpperCase(Locale.ROOT);
         if (!WRITE_METHODS.contains(verb)) return null;
+        // A legacy write without a key keeps its old behavior: do not inspect header values at all.
+        if (!required && !hasIdempotencyKey(headers)) return null;
         Map<String, String> normalized = normalizedHeaders(headers);
         String key = normalized.get("idempotency-key");
         if (key == null) {
@@ -56,7 +58,7 @@ public final class InvocationRequestIdentity {
                 || rawQuery.length() > 65_536) throw invalid("幂等请求内容超过预算");
         Map<String, String> functional = new TreeMap<>(normalized);
         TRANSPORT_HEADERS.forEach(functional::remove);
-        String fingerprint = hash(JSON.writeValueAsString(Map.of("body", rawBody, "query", rawQuery, "headers", functional)));
+        String fingerprint = hash(JSON.writeValueAsString(canonical("body", rawBody, "query", rawQuery, "headers", functional)));
         return new Request(scope(verb, path, normalized), key, fingerprint);
     }
 
@@ -69,7 +71,25 @@ public final class InvocationRequestIdentity {
         Map<String, String> credentials = new TreeMap<>();
         for (String header : List.of("authorization", "cookie", "x-api-key"))
             if (normalized.containsKey(header)) credentials.put(header, normalized.get(header));
-        return hash(JSON.writeValueAsString(Map.of("method", verb, "path", route, "credentials", credentials)));
+        return hash(JSON.writeValueAsString(canonical("method", verb, "path", route, "credentials", credentials)));
+    }
+
+    /** Key presence only. Values are ignored so a missing key cannot fail on unrelated header types. */
+    private static boolean hasIdempotencyKey(Map<String, ?> headers) {
+        if (headers == null) return false;
+        for (String name : headers.keySet()) {
+            if (name != null && "idempotency-key".equals(name.toLowerCase(Locale.ROOT))) return true;
+        }
+        return false;
+    }
+
+    /** Object keys are sorted so the hashed JSON is identical across JVM processes. */
+    private static Map<String, Object> canonical(String first, Object firstValue, String second, Object secondValue, String third, Object thirdValue) {
+        Map<String, Object> result = new TreeMap<>();
+        result.put(first, firstValue);
+        result.put(second, secondValue);
+        result.put(third, thirdValue);
+        return result;
     }
 
     private static Map<String, String> normalizedHeaders(Map<String, ?> headers) {

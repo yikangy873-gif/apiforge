@@ -86,6 +86,17 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
         });
     }
 
+    @Override public void release(String scope, String key, String owner) {
+        locked(() -> {
+            Scan current = scan(scope, key, null); Entry before = current.found();
+            if (before == null || !before.owner().equals(owner) || !"unknown".equals(before.state())) throw new IOException("claim missing");
+            Header h = current.header();
+            if (h.count() < 1 || h.reservedBytes() < before.reservedBytes()) throw new IOException("budget underflow");
+            rewrite(current, before, new Header(1, h.maxRecords(), h.maxStoredBytes(), h.maxResponseBytes(), h.count() - 1, h.reservedBytes() - before.reservedBytes()), true);
+            return null;
+        });
+    }
+
     private Scan scan(String scope, String key, Visitor visitor) throws Exception {
         if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(snapshot, LinkOption.NOFOLLOW_LINKS)
                 || Files.size(snapshot) > limits.maxStoredBytes() + 4096) throw new IOException("snapshot missing or oversized");
@@ -125,7 +136,11 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
     private static boolean hash(String value) { return value != null && value.matches("[0-9a-f]{64}"); }
 
     private void rewrite(Scan previous, Entry replacement, Header header) throws Exception {
-        if (replacement != null) validate(replacement);
+        rewrite(previous, replacement, header, false);
+    }
+
+    private void rewrite(Scan previous, Entry replacement, Header header, boolean remove) throws Exception {
+        if (replacement != null && !remove) validate(replacement);
         Path temporary = directory.resolve("records.next");
         if (Files.isSymbolicLink(temporary)) throw new IOException("invalid temporary file");
         try {
@@ -134,10 +149,12 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
                 privatePermissions(temporary, false);
                 writeLine(writer, digest, JSON.writeValueAsString(header));
                 if (previous != null) scan(null, null, entry -> {
-                    Entry selected = replacement != null && entry.scopeHash().equals(replacement.scopeHash()) && entry.keyHash().equals(replacement.keyHash()) ? replacement : entry;
+                    boolean match = replacement != null && entry.scopeHash().equals(replacement.scopeHash()) && entry.keyHash().equals(replacement.keyHash());
+                    if (remove && match) return;
+                    Entry selected = !remove && match ? replacement : entry;
                     writeLine(writer, digest, JSON.writeValueAsString(selected));
                 });
-                if (replacement != null && (previous == null || previous.found() == null)) writeLine(writer, digest, JSON.writeValueAsString(replacement));
+                if (!remove && replacement != null && (previous == null || previous.found() == null)) writeLine(writer, digest, JSON.writeValueAsString(replacement));
                 writer.write("sha256:" + HexFormat.of().formatHex(digest.digest())); writer.write('\n');
             }
             if (Files.size(temporary) > limits.maxStoredBytes() + 4096) throw new IOException("snapshot exceeds disk budget");

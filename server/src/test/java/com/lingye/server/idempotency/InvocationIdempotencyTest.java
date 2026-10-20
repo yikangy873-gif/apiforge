@@ -120,6 +120,7 @@ class InvocationIdempotencyTest {
             public Claim claim(String scope, String key, String fingerprint) { return backing.claim(scope, key, fingerprint); }
             public Entry lookup(String scope, String key) { return backing.lookup(scope, key); }
             public void complete(String scope, String key, String owner, int status, String cipher) { throw new IllegalStateException("disk failed"); }
+            public void release(String scope, String key, String owner) { backing.release(scope, key, owner); }
         };
         var service = new InvocationIdempotency(failure, SecretBox.load(dir.resolve("secrets")), limits);
         assertEquals("IDEMPOTENCY_UNKNOWN", assertThrows(RuleException.class, () -> service.execute(SCOPE, KEY, "a", () -> new InvocationIdempotency.StoredResponse(200, "effect happened"))).resolvedCode());

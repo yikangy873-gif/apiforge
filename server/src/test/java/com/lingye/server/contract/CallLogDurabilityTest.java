@@ -3,12 +3,16 @@ package com.lingye.server.contract;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.sql.SqlSession;
+import com.lingye.server.store.DurableCallLogStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import tools.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -41,6 +45,49 @@ class CallLogDurabilityTest {
         }
     }
 
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void journalFaultStillServesPublishedCallsUntilThePendingBudgetIsFull() throws Exception {
+        String previousFree = System.getProperty("lingye.callLog.minFreeBytes");
+        System.setProperty("lingye.callLog.minFreeBytes", "0");
+        var calls = new AtomicInteger();
+        try {
+            Files.createDirectory(dir.resolve("open-calls.jsonl"));
+            try (Platform platform = countingPlatform(calls)) {
+                publish(platform);
+                int baseline = calls.get();
+                var accepted = platform.openHttp("GET", "/api/open/durable/query", "", null, Map.of(), "local", "journal-fault-accepted");
+                assertEquals(200, accepted.status());
+                assertEquals(baseline + 1, calls.get());
+                var pending = json.valueToTree(platform.listCallLogs("", "", "", "50", "0"));
+                assertEquals(1, pending.path("persistence").path("pendingCount").asInt());
+                assertEquals("", pending.path("persistence").path("storagePressureReason").asString());
+                assertFalse(pending.path("persistence").path("storagePressure").asBoolean());
+                assertFalse(pending.path("persistence").path("storageSampledAt").asString().isBlank());
+                assertTrue(pending.path("persistence").path("usableSpaceBytes").asLong() > 0);
+                var field = Platform.class.getDeclaredField("callLogs");
+                field.setAccessible(true);
+                var store = (DurableCallLogStore) field.get(platform);
+                int limit = ((Number) store.status().get("pendingLimit")).intValue();
+                while (((Number) store.status().get("pendingCount")).intValue() < limit) {
+                    int before = ((Number) store.status().get("pendingCount")).intValue();
+                    assertFalse(store.append(Map.of("id", "fill-" + before)));
+                    assertEquals(before + 1, ((Number) store.status().get("pendingCount")).intValue());
+                }
+                var refused = platform.openHttp("GET", "/api/open/durable/query", "", null, Map.of(), "local", "journal-fault-full");
+                assertEquals(429, refused.status());
+                assertEquals("CALL_LOG_BUSY", json.valueToTree(refused.body()).path("code").asString());
+                assertEquals(baseline + 1, calls.get(), "a full pending budget is refused before SQL");
+                var full = json.valueToTree(platform.listCallLogs("", "", "", "200", "0"));
+                assertEquals(limit, full.path("persistence").path("pendingCount").asInt());
+                assertEquals("", full.path("persistence").path("storagePressureReason").asString());
+            }
+        } finally {
+            if (previousFree == null) System.clearProperty("lingye.callLog.minFreeBytes");
+            else System.setProperty("lingye.callLog.minFreeBytes", previousFree);
+        }
+    }
+
     private void publish(Platform platform) {
         String app = (String) platform.createApp(json.readTree("{\"name\":\"durable\",\"code\":\"durable\"}")).get("id");
         var source = json.readTree("{\"name\":\"probe\",\"host\":\"127.0.0.1\",\"database\":\"postgres\",\"schema\":\"public\",\"username\":\"lingye\",\"password\":\"fixture-password\"}");
@@ -56,6 +103,20 @@ class CallLogDurabilityTest {
                 (source, secrets, timeout) -> new SqlSession() {
                     public void begin(int seconds) {}
                     public QueryResult execute(String sql, List<Object> values, int seconds, int maxRows) { return new QueryResult(List.of("n"), List.of(List.of(1)), -1, true); }
+                    public void commit() {}
+                    public boolean rollback() { return true; }
+                    public void close() {}
+                });
+    }
+
+    private Platform countingPlatform(AtomicInteger calls) {
+        return new Platform(dir, request -> ConnectionTester.Probe.ok("16",16,true), new VersionRegistry(dir.resolve("versions.json")),
+                (source, secrets, timeout) -> new SqlSession() {
+                    public void begin(int seconds) {}
+                    public QueryResult execute(String sql, List<Object> values, int seconds, int maxRows) {
+                        calls.incrementAndGet();
+                        return new QueryResult(List.of("n"), List.of(List.of(1)), -1, true);
+                    }
                     public void commit() {}
                     public boolean rollback() { return true; }
                     public void close() {}
