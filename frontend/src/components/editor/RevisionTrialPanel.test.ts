@@ -27,7 +27,7 @@ describe('RevisionTrialPanel (Task 2: Version Management & Internal Trial)', () 
     expect(html).toContain('版本管理与测试')
     expect(html).toContain('选择一个版本，查看配置并试运行。')
     expect(html).toContain('内部测试 · 不记调用日志')
-    expect(html).toContain('试运行自动回滚，不写入业务数据；不计入调用日志。')
+    expect(html).toContain('试运行 SQL 自动回滚（外部 HTTP 不可回滚），不写入业务数据；不计入调用日志。')
     expect(html).toContain('测试历史版本不会影响当前草稿和线上版本。')
   })
 

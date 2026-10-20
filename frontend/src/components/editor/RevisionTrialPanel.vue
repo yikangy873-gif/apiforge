@@ -212,6 +212,7 @@ async function runTrial() {
   const parsed = parseJsonInputs()
   if (!parsed.ok) return
 
+  const authorized = allowExternalCalls.value
   const token = ++sequence
   clearTrial()
   trialBusy.value = true
@@ -222,7 +223,7 @@ async function runTrial() {
       headers: parsed.headers,
       query: parsed.query,
       allowExternalCalls: scriptRequiresExternalCalls(detail.value.responseScript)
-        ? allowExternalCalls.value
+        ? authorized
         : undefined,
     }, detail.value.timeoutSec)
     if (token !== sequence) return
@@ -450,7 +451,7 @@ function panelDetailTitle(detail: { revisionNumber?: unknown; revisionId?: strin
               <div class="subhead-right">
                 <label v-if="scriptRequiresExternalCalls(detail.responseScript)" class="external-call-consent">
                   <input v-model="allowExternalCalls" type="checkbox" />
-                  允许本次外部 HTTP 调用
+                  允许本次外部 HTTP 调用（外部操作不可回滚）
                 </label>
                 <button
                   type="button"
@@ -466,7 +467,7 @@ function panelDetailTitle(detail: { revisionNumber?: unknown; revisionId?: strin
                   class="btn btn-sm btn-primary-run"
                   :disabled="trialBusy || busy"
                   @click="runTrial"
-                  title="执行版本试运行，自动回滚且不记调用日志"
+                  title="执行版本试运行，SQL 自动回滚（外部 HTTP 不可回滚）且不记调用日志"
                 >
                   <Loader2 v-if="trialBusy" :size="13" class="spin" />
                   <Play v-else :size="13" />
@@ -552,7 +553,7 @@ function panelDetailTitle(detail: { revisionNumber?: unknown; revisionId?: strin
                 <div class="pane-editor-container dark-result-theme">
                   <div v-if="trialBusy" class="trial-empty-state">
                     <Loader2 class="spin" :size="20" />
-                    <span>正在试运行并验证自动回滚…</span>
+                    <span>正在试运行并验证 SQL 自动回滚（外部 HTTP 不可回滚）…</span>
                   </div>
                   <CodeEditor
                     v-else-if="trialResultText"
@@ -579,7 +580,7 @@ function panelDetailTitle(detail: { revisionNumber?: unknown; revisionId?: strin
         <div class="trial-footer-notice">
           <span class="notice-left">
             <Info :size="13" class="info-icon" />
-            试运行自动回滚，不写入业务数据；不计入调用日志。
+            试运行 SQL 自动回滚（外部 HTTP 不可回滚），不写入业务数据；不计入调用日志。
           </span>
           <span class="notice-right">
             测试历史版本不会影响当前草稿和线上版本。

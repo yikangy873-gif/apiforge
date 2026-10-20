@@ -2210,7 +2210,7 @@ defineExpose({
                   尚未运行测试
                 </span>
               </div>
-              <span class="rollback-badge">试运行自动回滚，不写入业务库</span>
+              <span class="rollback-badge">试运行 SQL 自动回滚（外部 HTTP 不可回滚），不写入业务库</span>
               <label v-if="scriptRequiresExternalCalls(form.responseScript)" class="external-call-consent">
                 <input v-model="allowExternalCalls" type="checkbox" />
                 允许本次外部 HTTP 调用（外部操作不可回滚）
@@ -2338,7 +2338,7 @@ defineExpose({
               <input v-model.number="form.maxAffectedRows" type="number" min="1" />
             </label>
           </div>
-          <p class="sub">多行查询可使用 rows 或 array；返回外形不会自动分页。超出上限时整次查询失败，不会截取前几行。试运行测试自动回滚事务；正式调用如超出返回/写入行数上限将自动中止并回滚。</p>
+          <p class="sub">多行查询可使用 rows 或 array；返回外形不会自动分页。超出上限时整次查询失败，不会截取前几行。试运行测试自动回滚 SQL 事务（外部 HTTP 不可回滚）；正式调用如超出返回/写入行数上限将自动中止并回滚。</p>
         </div>
 
         <div class="dialog-footer">
@@ -2369,7 +2369,7 @@ defineExpose({
             <li><strong>参数绑定</strong>：使用 <code>:参数名</code> 绑定请求字段，支持显式类型转换（如 <code>:id::int</code>、<code>:amount::numeric</code>）。</li>
             <li><strong>列名与条件</strong>：<code>SELECT</code> 和 <code>RETURNING</code> 须明确指定列名且不重复；<code>INSERT</code> 必须声明列名；<code>UPDATE</code> / <code>DELETE</code> 必须带有 <code>WHERE</code> 条件。</li>
             <li><strong>GET 与只读</strong>：<code>GET</code> 请求仅支持只读查询；禁止使用 <code>CREATE TABLE</code>、<code>DROP</code>、权限管理或显式事务语句（<code>BEGIN / COMMIT</code>），事务由平台统一托管。</li>
-            <li><strong>事务保障</strong>：测试运行自动在事务末尾回滚，绝不污染真实业务库；正式调用在组合响应成功后一并提交。</li>
+            <li><strong>事务保障</strong>：测试运行自动在事务末尾回滚 SQL（外部 HTTP 不可回滚），绝不污染真实业务库；正式调用在组合响应成功后一并提交。</li>
           </ul>
         </div>
 
@@ -2488,7 +2488,7 @@ defineExpose({
     <!-- Sticky Bottom Bar -->
     <footer class="workbench-bottom-bar">
       <div class="bottom-bar-left">
-        <span class="rollback-note">试运行自动回滚，不写入业务库</span>
+        <span class="rollback-note">试运行 SQL 自动回滚（外部 HTTP 不可回滚），不写入业务库</span>
         <span v-if="dirty" class="dirty-badge">● 配置有未保存修改</span>
       </div>
 

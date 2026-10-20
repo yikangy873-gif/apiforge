@@ -96,4 +96,53 @@ describe('revision trial interactions', () => {
     expect(state.panelRevisionLabel({ revisionId: 'x', revisionNumber: null, currentDraft: true, published: false })).toBe('草稿')
     expect(state.panelDetailTitle({ revisionId: 'x', revisionNumber: null, currentDraft: true, published: false })).toBe('草稿配置')
   })
+  it('captures allowExternalCalls so checked sends true, next trial defaults to false, and switching version resets authorization', async () => {
+    const httpScript = 'def res = http.request([method: "GET", url: "https://example.com"])\nreturn res.body'
+    api.getRevision.mockImplementation(async (_a, _e, id) => ({
+      ...detail(id),
+      responseScript: httpScript,
+    }))
+    api.testRevision.mockResolvedValue({
+      outcome: 'passed',
+      responsePreview: { status: 200, body: { ok: true } },
+    })
+
+    const { state } = mount()
+    await tick()
+
+    // 初始状态下 allowExternalCalls 为 false
+    expect(state.allowExternalCalls.value).toBe(false)
+
+    // 用户勾选允许本次外部 HTTP 调用
+    state.allowExternalCalls.value = true
+    expect(state.allowExternalCalls.value).toBe(true)
+
+    // 1. 运行试跑：发送勾选的 true，且内部状态已重置为 false
+    await state.runTrial()
+    expect(api.testRevision).toHaveBeenCalledTimes(1)
+    expect(api.testRevision.mock.calls[0][3].allowExternalCalls).toBe(true)
+    expect(state.allowExternalCalls.value).toBe(false)
+
+    // 2. 下一次试跑默认 false
+    await state.runTrial()
+    expect(api.testRevision).toHaveBeenCalledTimes(2)
+    expect(api.testRevision.mock.calls[1][3].allowExternalCalls).toBe(false)
+    expect(state.allowExternalCalls.value).toBe(false)
+
+    // 3. 再次勾选后切版本：版本切换重置为 false
+    state.allowExternalCalls.value = true
+    expect(state.allowExternalCalls.value).toBe(true)
+
+    await state.selectRevision('b')
+    await tick()
+
+    expect(state.selectedId.value).toBe('b')
+    expect(state.allowExternalCalls.value).toBe(false)
+
+    // 切换版本后执行试跑，发送重置后的 false
+    await state.runTrial()
+    expect(api.testRevision).toHaveBeenCalledTimes(3)
+    expect(api.testRevision.mock.calls[2][2]).toBe('b')
+    expect(api.testRevision.mock.calls[2][3].allowExternalCalls).toBe(false)
+  })
 })
