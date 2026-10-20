@@ -22,7 +22,7 @@ import SqlAgentDrawer from '../components/editor/SqlAgentDrawer.vue'
 import { getSqlAgentStatus, type SqlAgentStatus, type SqlAgentValidateResult } from '../api/sqlAgent'
 import { convertScript, flowErrors, requestInputStamp } from '../flowConfig'
 import ResultPanel from '../components/editor/ResultPanel.vue'
-import { DEFAULT_GROOVY_RESPONSE_SCRIPT } from '../scriptResponse'
+import { DEFAULT_GROOVY_RESPONSE_SCRIPT, scriptRequiresExternalCalls } from '../scriptResponse'
 import UiSelect, { type SelectOption } from '../components/UiSelect.vue'
 import { paramNameError, validatePayload, paramTypeLabel, paramContractErrors, queryPayloadErrors } from '../json/params'
 import { readPathValue } from '../json/requestPath'
@@ -177,6 +177,7 @@ const docMode = ref<'draft' | 'published'>('draft')
 const rightCardTab = ref<'params' | 'response'>('params')
 const testModalOpen = ref(false)
 const testModalFullscreen = ref(false)
+const allowExternalCalls = ref(false)
 const errorModalOpen = ref(false)
 
 const nameInputRef = ref<HTMLInputElement | null>(null)
@@ -330,13 +331,19 @@ function openTestModalAndRun() {
   primaryTest()
 }
 
+function closeTestWorkbench() {
+  testModalOpen.value = false
+  testModalFullscreen.value = false
+  allowExternalCalls.value = false
+}
+
 function focusParamInEditor(name: string) {
   rightCardTab.value = 'params'
   parameterPanel.value?.focusParam(name)
 }
 
 function focusParamAndCloseModal(name: string) {
-  testModalOpen.value = false
+  closeTestWorkbench()
   focusParamInEditor(name)
 }
 
@@ -351,7 +358,7 @@ function handleKeydown(e: KeyboardEvent) {
       return
     }
     if (testModalOpen.value) {
-      testModalOpen.value = false
+      closeTestWorkbench()
       return
     }
     if (limitsOpen.value) limitsOpen.value = false
@@ -650,6 +657,7 @@ function fill(ep: Endpoint) {
   savedTestInputStamp.value = computeCurrentTestInputStamp(testBody.value, testHeaders.value, testQuery.value)
   result.value = ep.lastTest
   resultHistorical.value = !ep.lastTest
+  allowExternalCalls.value = false
   resultStamp.value = ep.testedRevisionId === ep.revisionId ? savedStamp.value : ''
   resultPayload.value = currentPayloadStamp.value
   resultDraft.value = false
@@ -706,6 +714,7 @@ async function load() {
       testBody.value = '{}'
       testHeaders.value = {}
       testQuery.value = {}
+      allowExternalCalls.value = false
       savedTestInputStamp.value = computeCurrentTestInputStamp('{}', {}, {})
       errors.value = []
       testErrors.value = []
@@ -808,8 +817,9 @@ function configErrors(input: EndpointInput, forSave: boolean): string[] {
   }
   if (forSave && !input.name.trim()) list.push('填写接口名称')
   if (forSave && !input.path.startsWith('/')) list.push('调用路径须以 / 开头')
-  if (input.mode !== 'workflow' && !input.sql.trim()) list.push('填写 SQL')
-  if (!input.datasourceId) list.push('选择数据源')
+  const pureGroovy = input.mode !== 'workflow' && !input.sql.trim() && !!input.responseScript?.trim()
+  if (input.mode !== 'workflow' && !input.sql.trim() && !pureGroovy) list.push('填写 SQL')
+  if (!pureGroovy && !input.datasourceId) list.push('选择数据源')
   for (const p of input.mode === 'workflow' ? [] : input.params) {
     if (p.typeConfirmed === false) list.push(`确认参数 ${p.name} 的类型`)
   }
@@ -943,7 +953,7 @@ async function execute(
   const sentQuery = input.mode === 'workflow' && input.method === 'POST' ? JSON.parse(JSON.stringify(querySource)) : undefined
   const payloadText = requestInputStamp(payload, sentHeaders, sentQuery)
   const response = await api.testScript(app.value.id, ep.id, {
-    ...testRequest(input, payload),
+    ...testRequest(input, payload, allowExternalCalls.value),
     headers: sentHeaders,
     query: sentQuery,
     draft,
@@ -1395,7 +1405,7 @@ function go(sectionName: typeof section.value) {
 }
 
 function goToPublish() {
-  testModalOpen.value = false
+  closeTestWorkbench()
   go('publish')
 }
 
@@ -1616,7 +1626,9 @@ defineExpose({
               v-model="form.method"
               :options="[
                 { label: 'POST', value: 'POST', badge: 'POST', desc: '提交/变更' },
-                { label: 'GET', value: 'GET', badge: 'GET', desc: '查询/读取' }
+                { label: 'GET', value: 'GET', badge: 'GET', desc: '查询/读取' },
+                { label: 'PUT', value: 'PUT', badge: 'PUT', desc: '更新/替换' },
+                { label: 'DELETE', value: 'DELETE', badge: 'DELETE', desc: '删除资源' }
               ]"
               size="sm"
               align="left"
@@ -2167,7 +2179,7 @@ defineExpose({
       </section>
     </main>
 <!-- Test Workbench Modal Dialog -->
-    <div v-if="testModalOpen" class="modal-shade test-workbench-shade" @click.self="testModalOpen = false">
+    <div v-if="testModalOpen" class="modal-shade test-workbench-shade" @click.self="closeTestWorkbench">
       <section
         class="modal-dialog test-workbench-dialog"
         :class="{ 'is-fullscreen': testModalFullscreen }"
@@ -2199,6 +2211,10 @@ defineExpose({
                 </span>
               </div>
               <span class="rollback-badge">试运行自动回滚，不写入业务库</span>
+              <label v-if="scriptRequiresExternalCalls(form.responseScript)" class="external-call-consent">
+                <input v-model="allowExternalCalls" type="checkbox" />
+                允许本次外部 HTTP 调用（外部操作不可回滚）
+              </label>
             </div>
           </div>
 
@@ -2241,7 +2257,7 @@ defineExpose({
               class="dialog-close-btn"
               aria-label="关闭"
               title="关闭 (Esc)"
-              @click="testModalOpen = false"
+              @click="closeTestWorkbench"
             >
               <X :size="16" />
             </button>
@@ -2278,7 +2294,7 @@ defineExpose({
               </div>
               <ResultPanel
                 @focus-parameter="focusParamAndCloseModal($event)"
-                @configure-limits="testModalOpen = false; limitsOpen = true"
+                @configure-limits="closeTestWorkbench(); limitsOpen = true"
                 :value="result"
                 :expired="expired"
                 :unsaved-test="resultDraft"

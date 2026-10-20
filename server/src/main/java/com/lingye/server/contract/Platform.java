@@ -77,6 +77,8 @@ public final class Platform implements AutoCloseable {
     private final boolean pooledSessions;
     private final ObjectMapper mapper = new ObjectMapper();
     private final ResponseRenderer renderer = new ResponseRenderer(mapper);
+    private final com.lingye.server.transform.GroovyHttpClient groovyHttp;
+    private final String groovyRuntimeId;
     private final List<App> apps = new ArrayList<>();
     private final List<Source> sources = new ArrayList<>();
     private final List<Endpoint> endpoints = new ArrayList<>();
@@ -101,6 +103,13 @@ public final class Platform implements AutoCloseable {
     }
 
     public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions, com.lingye.server.store.CatalogRepository repository, BusinessExecutionSettings businessSettings) {
+        this(dataDir, connections, versions, sessions, repository, businessSettings,
+                com.lingye.server.transform.GroovyHttpClient.Settings.configured());
+    }
+
+    public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions,
+                    com.lingye.server.store.CatalogRepository repository, BusinessExecutionSettings businessSettings,
+                    com.lingye.server.transform.GroovyHttpClient.Settings httpSettings) {
         this.repository = repository;
         this.businessSettings = businessSettings;
         this.sourceAdmission = new SourceAdmission(businessSettings.admission());
@@ -108,7 +117,11 @@ public final class Platform implements AutoCloseable {
         if (repository != null) repository.retain();
         com.lingye.server.store.DurableCallLogStore initializedCallLogs = null;
         PublishedRouteCache initializedRouteCache = null;
+        com.lingye.server.transform.GroovyHttpClient initializedHttp = null;
         try {
+            this.groovyHttp = new com.lingye.server.transform.GroovyHttpClient(httpSettings);
+            initializedHttp = this.groovyHttp;
+            this.groovyRuntimeId = java.util.UUID.randomUUID().toString();
             Files.createDirectories(dataDir);
             this.dataDir = dataDir;
             this.file = dataDir.resolve("contract-catalog.json");
@@ -129,11 +142,13 @@ public final class Platform implements AutoCloseable {
             if (repository == null) load();
             else try (var transaction = repository.beginRead()) { loadRoot(transaction.read()); transaction.commit(); }
         } catch (RuleException e) {
+            if (initializedHttp != null) initializedHttp.close();
             if (initializedCallLogs != null) initializedCallLogs.close();
             try { if (initializedRouteCache != null) initializedRouteCache.close(); } catch (Exception ignored) {}
             if (repository != null) repository.release();
             throw e;
         } catch (Exception e) {
+            if (initializedHttp != null) initializedHttp.close();
             if (initializedCallLogs != null) initializedCallLogs.close();
             try { if (initializedRouteCache != null) initializedRouteCache.close(); } catch (Exception ignored) {}
             if (repository != null) repository.release();
@@ -144,6 +159,7 @@ public final class Platform implements AutoCloseable {
     /** Lightweight immutable request state; the owner keeps credentials, pools and call-log lifecycle. */
     private Platform(Platform owner, ObjectNode root, long started) {
         this.repository = owner.repository;
+        this.groovyHttp = owner.groovyHttp; this.groovyRuntimeId = owner.groovyRuntimeId;
         this.businessSettings = owner.businessSettings; this.sourceAdmission = owner.sourceAdmission; this.pools = owner.pools;
         this.dataDir = owner.dataDir; this.file = owner.file; this.callLogs = owner.callLogs;
         this.errorLog = owner.errorLog; this.callLogMax = owner.callLogMax;
@@ -163,6 +179,8 @@ public final class Platform implements AutoCloseable {
         return new Platform(dataDir, new PgConnectionTester(), new VersionRegistry(dataDir.resolve("tested-versions.json")), null);
     }
 
+    Path dataDirectory() { return dataDir; }
+
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) throw new IllegalStateException("缺少环境变量 " + name);
@@ -176,6 +194,7 @@ public final class Platform implements AutoCloseable {
 
     @Override public void close() {
         if (callOwner == null && closed.compareAndSet(false, true)) {
+            groovyHttp.close();
             sourceAdmission.close();
             try { pools.closeAll(); }
             finally {
@@ -1128,11 +1147,17 @@ public final class Platform implements AutoCloseable {
         long sourceVersion = -1;
         Map<String, Object> result;
         try {
+            if (pureScript("script", sql, response.responseScript())) {
+                result = execute(null, sql, method, params, payload, timeout, maxReturn, maxAffected, response, routeStatus,
+                        null, testRequest(method, payload, body), body.path("allowExternalCalls").asBoolean(false));
+            } else {
             if (datasourceId == null || datasourceId.isBlank()) throw RuleException.bad("请先选择数据源");
             Source source = sourceSnapshot(datasourceId);
             sourceVersion = source.configVersion;
             if (!"connected".equals(source.status)) throw RuleException.bad("数据源还没连接成功，不能测");
-            result = execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, routeStatus);
+            result = execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, routeStatus,
+                    null, testRequest(method, payload, body), body.path("allowExternalCalls").asBoolean(false));
+            }
         } catch (RuleException e) {
             if (sourceBusy(e)) throw e;
             result = failedBody(sql, method, e.getMessage());
@@ -1142,6 +1167,7 @@ public final class Platform implements AutoCloseable {
         }
         // 试跑只用请求里的临时配置；绝不改已保存的 sql/params/method/limits/datasourceId/published。
         // 仅当试跑指纹与已保存版本一致时，才把 testStatus 等写回已保存版本（发布门禁只认已保存版本）。
+        result.put("externalCallsPossible", usesHttp(response));
         long testedSourceVersion = sourceVersion;
         final Map<String, Object> completed = result;
         return catalogOperation(() -> {
@@ -1149,7 +1175,7 @@ public final class Platform implements AutoCloseable {
         String draftStamp = configStamp(method, endpoint.path, sql, timeout, maxReturn, maxAffected, endpoint.jsonExample, datasourceId, params) + "\n" + response + workflowStamp("script", null, null) + EndpointRoutePolicy.routeStamp(routeMode, routeStatus);
         Endpoint current = requireEndpoint(appId, id);
         boolean matchesSaved = Objects.equals(current.revisionId, endpoint.revisionId)
-                && sources.stream().anyMatch(item -> item.id.equals(datasourceId) && item.configVersion == testedSourceVersion && "connected".equals(item.status))
+                && (pureScript("script", sql, response.responseScript()) || sources.stream().anyMatch(item -> item.id.equals(datasourceId) && item.configVersion == testedSourceVersion && "connected".equals(item.status)))
                 && draftStamp.equals(configStamp(current))
                 && response.equals(responseConfig(endpoint))
                 && !body.path("draft").asBoolean(false)
@@ -1171,6 +1197,7 @@ public final class Platform implements AutoCloseable {
             Map<String, Object> summary = new LinkedHashMap<>(completed);
             summary.remove("result");
             summary.remove("responsePreview");
+            if (usesHttp(response)) summary.put("httpRuntimeId", groovyRuntimeId);
             current.lastTest = mapper.writeValueAsString(summary);
             current.updatedAt = now();
             completed.put("testedRevisionId", current.testedRevisionId);
@@ -1520,11 +1547,13 @@ public final class Platform implements AutoCloseable {
         if (!body.isObject()) throw RuleException.bad("版本试运行请求必须是 JSON 对象");
         for (var entry : body.properties()) {
             String key = entry.getKey();
-            if (!key.equals("payload") && !key.equals("headers") && !key.equals("query")) {
+            if (!key.equals("payload") && !key.equals("headers") && !key.equals("query") && !key.equals("allowExternalCalls")) {
                 throw RuleException.bad("版本试运行不能覆盖配置：" + key, key);
             }
         }
-        return new TrialRequest(objectField(body, "payload"), headerField(body), objectField(body, "query"));
+        if (body.has("allowExternalCalls") && !body.path("allowExternalCalls").isBoolean())
+            throw RuleException.bad("allowExternalCalls 必须是布尔值", "allowExternalCalls");
+        return new TrialRequest(objectField(body, "payload"), headerField(body), objectField(body, "query"), body.path("allowExternalCalls").asBoolean(false));
     }
 
     private Map<String, Object> objectField(JsonNode body, String field) {
@@ -1547,13 +1576,20 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> runRevisionTrial(RevisionTrial trial, TrialRequest input, String requestId) {
+        if (pureScript(trial.mode, trial.sql, trial.response.responseScript())) {
+            Map<String, Object> bound = "GET".equalsIgnoreCase(trial.method) ? input.query : input.payload;
+            return execute(null, trial.sql, trial.method, trial.params, bound, trial.timeoutSec, trial.maxReturnRows,
+                    trial.maxAffectedRows, trial.response, trial.successHttpStatus, null,
+                    requestContext(input.payload, input.query, input.headers), input.allowExternalCalls);
+        }
         if (trial.sourceProblem != null) return failedTrial(trial, trial.sourceProblem);
         if (trial.planProblem != null) return failedTrial(trial, trial.planProblem);
         if (trial.source == null || !"connected".equals(activeStatus(trial.source))) return failedTrial(trial, "数据源还没连接成功，不能测");
         if ("workflow".equals(trial.mode)) return runWorkflowTrial(trial, input, requestId);
         Map<String, Object> bound = "GET".equalsIgnoreCase(trial.method) ? input.query : input.payload;
         RollbackProbe[] holder = new RollbackProbe[1];
-        Map<String, Object> result = execute(trial.source, trial.sql, trial.method, trial.params, bound, trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows, trial.response, trial.successHttpStatus, holder);
+        Map<String, Object> result = execute(trial.source, trial.sql, trial.method, trial.params, bound, trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows, trial.response, trial.successHttpStatus, holder,
+                requestContext(input.payload, input.query, input.headers), input.allowExternalCalls);
         honorRollback(result, holder[0]);
         return result;
     }
@@ -1675,9 +1711,13 @@ public final class Platform implements AutoCloseable {
                 captured.put("query", rawQuery(queryString));
                 requestParams = maskParams(captured);
             }
-            if (snap.datasourceId == null || snap.datasourceId.isBlank()) throw RuleException.coded(400, "请先选择数据源");
-            Source source = snap.frozenSource != null ? sourceNode(snap.frozenSource) : sourceSnapshot(snap.datasourceId);
-            if (!"connected".equals(activeStatus(source))) throw RuleException.coded(503, "数据库不可用：数据源还没连接成功");
+            boolean pure = pureScript(snap.mode, snap.sql, snap.responseScript);
+            Source source = null;
+            if (!pure) {
+                if (snap.datasourceId == null || snap.datasourceId.isBlank()) throw RuleException.coded(400, "请先选择数据源");
+                source = snap.frozenSource != null ? sourceNode(snap.frozenSource) : sourceSnapshot(snap.datasourceId);
+                if (!"connected".equals(activeStatus(source))) throw RuleException.coded(503, "数据库不可用：数据源还没连接成功");
+            }
             Map<String, Object> safeHeaders = headers == null ? Map.of() : headers;
             if ("workflow".equals(snap.mode)) {
                 logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
@@ -1694,6 +1734,13 @@ public final class Platform implements AutoCloseable {
             Map<String, Object> values = ParamBinder.bind(snap.params, payload);
             logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
             long deadline = operationDeadline(snap.timeoutSec);
+            var runtime = scriptRuntime(requestContext("GET".equalsIgnoreCase(httpMethod) ? Map.of() : payload(node), rawQuery(queryString), safeHeaders), values, deadline, true, httpMethod);
+            if (pure) {
+                ParameterPolicy.validate(snap.sql, snap.method, snap.params);
+                Object presented = renderer.render(responseConfig(snap), List.of(), runtime);
+                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, presented, logReservation);
+                return new InvocationResponse(snap.successHttpStatus, presented);
+            }
             try {
                 ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(snap.sql, snap.method, secrets.decrypt(source.passwordCipher));
                 requireReliableAffectedCount(prepared);
@@ -1701,7 +1748,7 @@ public final class Platform implements AutoCloseable {
                 try (SqlSession session = openSession(source, snap.timeoutSec, deadline, SourceAdmission.Kind.PUBLISHED)) {
                     session.setResponseEncoding(snap.responseEncoding);
                     Object[] rendered = new Object[1];
-                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> rendered[0] = renderer.render(responseConfig(snap), ResultSelector.select(r).rows()), deadline);
+                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> rendered[0] = renderer.render(responseConfig(snap), ResultSelector.select(r).rows(), runtime), deadline);
                     if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw openFault(report);
                     List<Map<String, Object>> rows = ResultSelector.select(report).rows();
                     Object presented = rendered[0];
@@ -2246,7 +2293,7 @@ public final class Platform implements AutoCloseable {
         snapshot.pathMode = endpoint.pathMode == null || endpoint.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : endpoint.pathMode;
         snapshot.successHttpStatus = endpoint.successHttpStatus == 0 ? 200 : endpoint.successHttpStatus;
         snapshot.revisionNumber = endpoint.revisionNumber;
-        if (endpoint.datasourceId != null) snapshot.frozenSource = mapper.valueToTree(sourceSnapshot(endpoint.datasourceId));
+        if (endpoint.datasourceId != null && !pureScript(endpoint.mode, endpoint.sql, endpoint.responseScript)) snapshot.frozenSource = mapper.valueToTree(sourceSnapshot(endpoint.datasourceId));
         return snapshot;
     }
 
@@ -2267,22 +2314,39 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload, int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response, int successStatus, RollbackProbe[] rollbackProbe) {
+        return execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, successStatus,
+                rollbackProbe, requestContext("GET".equals(method) ? Map.of() : payload, "GET".equals(method) ? payload : Map.of(), Map.of()), false);
+    }
+
+    private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload,
+                                        int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response, int successStatus,
+                                        RollbackProbe[] rollbackProbe, Map<String, Object> request, boolean allowExternalCalls) {
         long deadline = operationDeadline(timeout);
+        boolean pure = pureScript("script", sql, response.responseScript());
         try {
-            ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(sql, method, secrets.decrypt(source.passwordCipher));
-            requireReliableAffectedCount(prepared);
+            requireHttpConsent(response, allowExternalCalls);
             ParameterPolicy.validate(sql, method, params);
-            if ("GET".equalsIgnoreCase(method)) {
-                for (Map.Entry<String,Object> entry : payload.entrySet()) {
-                    if (entry.getValue() == null) throw RuleException.bad("GET 查询参数无法表达 null，请省略或使用 POST：" + entry.getKey(), entry.getKey());
-                }
+            if ("GET".equalsIgnoreCase(method)) for (var entry : payload.entrySet()) {
+                if (entry.getValue() == null) throw RuleException.bad("GET 查询参数无法表达 null：" + entry.getKey(), entry.getKey());
             }
             Map<String, Object> values = ParamBinder.bind(params, payload);
+            var runtime = scriptRuntime(request, values, deadline, allowExternalCalls, method);
+            if (pure) {
+                Object rendered = renderer.render(response, List.of(), runtime);
+                Map<String, Object> result = failedBody(sql, method, "");
+                result.put("outcome", "passed"); result.put("statements", List.of());
+                result.put("transactionStatus", "not_applicable"); result.put("externalCallsPossible", usesHttp(response));
+                result.put("responsePreview", renderer.preview(successStatus, rendered));
+                return result;
+            }
+            ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(sql, method, secrets.decrypt(source.passwordCipher));
+            requireReliableAffectedCount(prepared);
             try (SqlSession session = trackRollback(openSession(source, timeout, deadline), rollbackProbe)) {
                 session.setResponseEncoding(response.responseEncoding());
                 Object[] rendered = new Object[1];
-                ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> rendered[0] = renderer.render(response,ResultSelector.select(r).rows()), deadline);
+                ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> rendered[0] = renderer.render(response,ResultSelector.select(r).rows(), runtime), deadline);
                 Map<String, Object> result = toTestResponse(prepared, report);
+                result.put("externalCallsPossible", usesHttp(response));
                 Object previewBody;
                 int status;
                 if (report.ok()) {
@@ -2300,11 +2364,52 @@ public final class Platform implements AutoCloseable {
         } catch (RuleException e) {
             if (sourceBusy(e)) throw e;
             Map<String, Object> result = failedBody(sql, method, e.getMessage());
+            result.put("externalCallsPossible", usesHttp(response));
+            if (pure) { result.put("transactionStatus", "not_applicable"); result.put("statements", List.of()); }
             result.put("responsePreview", failurePreview(response, e));
             result.put("code", e.resolvedCode()); result.put("limitExceeded", "超时".equals(e.limit) ? "timeout" : e.limit);
             if (e.field != null) result.put("field", e.field);
             return result;
         }
+    }
+
+    private static boolean pureScript(String mode, String sql, String script) {
+        return !"workflow".equals(mode) && (sql == null || sql.isBlank()) && script != null && !script.isBlank();
+    }
+
+    private static boolean usesHttp(ResponseRenderer.Config config) {
+        return config.responseScript() != null && !config.responseScript().isBlank()
+                && com.lingye.server.transform.GroovyResponseTransform.requiresHttp(config.responseScript());
+    }
+
+    private static void requireHttpConsent(ResponseRenderer.Config config, boolean allowed) {
+        if (!allowed && usesHttp(config)) throw new RuleException(400,
+                "该脚本包含外部 HTTP 调用，请明确允许本次测试；外部操作无法随 SQL 回滚", null, "responseScript", null, null, "EXTERNAL_CALL_CONFIRMATION_REQUIRED");
+    }
+
+    private boolean currentHttpProof(Endpoint endpoint) {
+        if (endpoint.lastTest == null) return false;
+        try { return groovyRuntimeId.equals(mapper.readTree(endpoint.lastTest).path("httpRuntimeId").asString()); }
+        catch (RuntimeException error) { return false; }
+    }
+
+    private static Map<String, Object> requestContext(Map<String, Object> body, Map<String, Object> query, Map<String, Object> headers) {
+        return Map.of("body", body, "query", query, "headers", headers == null ? Map.of() : headers);
+    }
+
+    private Map<String, Object> testRequest(String method, Map<String, Object> payload, JsonNode input) {
+        if (input.has("allowExternalCalls") && !input.path("allowExternalCalls").isBoolean())
+            throw RuleException.bad("allowExternalCalls 必须是布尔值", "allowExternalCalls");
+        return requestContext("GET".equals(method) ? Map.of() : payload,
+                "GET".equals(method) ? payload : objectField(input, "query"), headerField(input));
+    }
+
+    private com.lingye.server.transform.GroovyResponseTransform.RuntimeContext scriptRuntime(
+            Map<String, Object> request, Map<String, Object> values, long deadline, boolean allowCalls, String method) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        values.forEach((name, value) -> params.put(name, value instanceof ParamBinder.TypedValue typed ? typed.value() : value));
+        return new com.lingye.server.transform.GroovyResponseTransform.RuntimeContext(request, params,
+                groovyHttp.invoker(deadline, allowCalls, "GET".equalsIgnoreCase(method)), deadline);
     }
 
     private Map<String, Object> failurePreview(ResponseRenderer.Config response, RuleException error) {
@@ -2455,14 +2560,10 @@ public final class Platform implements AutoCloseable {
         int successHttpStatus = EndpointRoutePolicy.status(body, current == null ? 200 : current.successHttpStatus);
         EndpointRoutePolicy.validatePath(pathMode, path);
         String method = body.path("method").asString(current == null ? "POST" : current.method).trim().toUpperCase();
-        if (!method.equals("POST") && !method.equals("GET")) throw RuleException.bad("方法只能是 POST 或 GET", "method");
+        if (!Set.of("GET", "POST", "PUT", "DELETE").contains(method)) throw RuleException.bad("方法只能是 GET、POST、PUT 或 DELETE", "method");
         String contentType = body.path("contentType").asString("application/json").trim();
         if (!contentType.equals("application/json")) throw RuleException.bad("内容类型只接受 application/json", "contentType");
         String datasourceId = body.path("datasourceId").isNull() ? null : blankToNull(body.path("datasourceId").asString(current == null ? null : current.datasourceId));
-        if (datasourceId != null) {
-            Source source = requireSource(datasourceId);
-            if (!"connected".equals(source.status)) throw RuleException.bad("数据源还没连接成功，不能保存接口", "datasourceId");
-        }
         String sql = body.path("sql").asString(current == null ? "" : current.sql);
         if (!sql.isBlank()) ScriptPolicy.prepare(sql, method, null);
         List<Param> params = body.path("params").isArray() ? params(body.path("params")) : current == null ? List.of() : current.params;
@@ -2849,8 +2950,9 @@ public final class Platform implements AutoCloseable {
     private boolean hasCurrentTest(Endpoint endpoint) {
         return "passed".equals(endpoint.testStatus) && endpoint.testedRevisionId != null
                 && endpoint.testedRevisionId.equals(endpoint.revisionId) && endpoint.testedSourceVersion != null
-                && sources.stream().anyMatch(source -> source.id.equals(endpoint.datasourceId)
-                    && "connected".equals(source.status) && source.configVersion == endpoint.testedSourceVersion);
+                && (pureScript(endpoint.mode, endpoint.sql, endpoint.responseScript) || sources.stream().anyMatch(source -> source.id.equals(endpoint.datasourceId)
+                    && "connected".equals(source.status) && source.configVersion == endpoint.testedSourceVersion))
+                && (!usesHttp(responseConfig(endpoint)) || currentHttpProof(endpoint));
     }
 
     private Map<String, Object> endpointSummary(Endpoint endpoint) {
@@ -3600,7 +3702,7 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private record TrialRequest(Map<String, Object> payload, Map<String, Object> headers, Map<String, Object> query) {}
+    private record TrialRequest(Map<String, Object> payload, Map<String, Object> headers, Map<String, Object> query, boolean allowExternalCalls) {}
 
     /** 试运行开始前复制的快照。执行期间草稿、发布和路由可以变化，这份副本不变。 */
     private static final class RevisionTrial {

@@ -4,6 +4,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.*;
 import java.math.BigInteger;
 class GroovyResponseTransformTest {
+ @Test void permitsBoundedRequestProcessingAndDetectsOnlyActualHttpCalls(){
+  String script="def payload=[value:request.body.value]; def reply=http.request([method:'POST',url:params.target,body:payload]); return [data:reply.body,sql:rows]";
+  assertDoesNotThrow(()->GroovyResponseTransform.validate(script));
+ }
+
  @Test void singleOrNullPreservesZeroAndOneRowWithoutSelectingFromMany(){
   String script="def row=rows.singleOrNull(); return row == null ? null : [id:row.id]";
   GroovyResponseTransform.validate(script,Set.of("id"));
@@ -54,7 +59,7 @@ class GroovyResponseTransformTest {
   }
   assertEquals(Map.of("same",true,"different",false),GroovyResponseTransform.evaluate("return [same:null==null,different:null!=null]",List.of()));
  }
- @Test void rejectsScalarResultAndUnknownInputVariables(){assertThrows(RuntimeException.class,()->GroovyResponseTransform.evaluate("return 'json'",List.of()));assertThrows(RuntimeException.class,()->GroovyResponseTransform.validate("return [data: request]"));}
+ @Test void rejectsScalarResultAndUnknownInputVariables(){assertThrows(RuntimeException.class,()->GroovyResponseTransform.evaluate("return 'json'",List.of()));assertThrows(RuntimeException.class,()->GroovyResponseTransform.validate("return [data: unknownInput]"));}
  @Test void refusesContainerEqualityWithoutRecursiveTraversal(){
   StringBuilder script=new StringBuilder("def a0=[1]; def b0=[1];");
   for(int i=1;i<=30;i++)script.append("def a"+i+"=[a"+(i-1)+",a"+(i-1)+"];def b"+i+"=[b"+(i-1)+",b"+(i-1)+"];");

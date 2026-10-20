@@ -11,7 +11,7 @@ public final class EndpointRoutePolicy {
     private static final Pattern PREFIXED_PATH = Pattern.compile("/[A-Za-z0-9/_\\-]{0,120}");
     private static final Pattern SEGMENT = Pattern.compile("[A-Za-z0-9._~-]+");
     private static final String[] RESERVED_TREES = {
-            "/api/apps", "/api/datasources", "/api/sql", "/api/admin", "/error", "/actuator",
+            "/api/files", "/api/apps", "/api/datasources", "/api/sql", "/api/admin", "/error", "/actuator",
             "/apps", "/datasources", "/assets", "/src", "/node_modules", "/@vite", "/@id", "/@fs",
             "/@react-refresh", "/__vite", "/__open-in-editor", "/index.html", "/favicon.ico", "/call-logs", "/sql-specification", "/model-services", "/models", "/admin"
     };

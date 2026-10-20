@@ -6,15 +6,16 @@ import { transformSync } from 'esbuild'
 import { contractPayload } from '../../publishedContract'
 import { validRevisionNumber, revisionVersion } from '../../revisionNumber'
 import { trialCandidates, defaultSelectedRevision, formatRevisionTime } from '../../revisionState'
+import { scriptRequiresExternalCalls } from '../../scriptResponse'
 
 // Compile the actual setup code for client execution. Vitest's node SFC loader
 // otherwise produces an SSR-only component, which cannot exercise interactions.
 const descriptor = parse(readFileSync(new URL('./RevisionTrialPanel.vue', import.meta.url), 'utf8')).descriptor
 const script = compileScript(descriptor, { id: 'trial-behavior', genDefaultAs: 'component' })
 const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
-const makeComponent = new Function('context', `const { defineComponent, computed, ref, watch, onBeforeUnmount, api, contractPayload, validRevisionNumber, revisionVersion, trialCandidates, defaultSelectedRevision, formatRevisionTime } = context; const _defineComponent = defineComponent; const Database={},Play={},RotateCcw={},Copy={},Loader2={},CheckCircle2={},XCircle={},AlertTriangle={},Info={},CodeEditor={}; ${code}; return component`)
+const makeComponent = new Function('context', `const { defineComponent, computed, ref, watch, onBeforeUnmount, api, contractPayload, validRevisionNumber, revisionVersion, trialCandidates, defaultSelectedRevision, formatRevisionTime, scriptRequiresExternalCalls } = context; const _defineComponent = defineComponent; const Database={},Play={},RotateCcw={},Copy={},Loader2={},CheckCircle2={},XCircle={},AlertTriangle={},Info={},CodeEditor={}; ${code}; return component`)
 const api = { getRevision: vi.fn(), testRevision: vi.fn() }
-const component = makeComponent({ ...Vue, api, contractPayload, validRevisionNumber, revisionVersion, trialCandidates, defaultSelectedRevision, formatRevisionTime })
+const component = makeComponent({ ...Vue, api, contractPayload, validRevisionNumber, revisionVersion, trialCandidates, defaultSelectedRevision, formatRevisionTime, scriptRequiresExternalCalls })
 const renderer = Vue.createRenderer<any, any>({
   createElement: () => ({}), createText: () => ({}), createComment: () => ({}), insert: () => {}, remove: () => {},
   setText: () => {}, setElementText: () => {}, patchProp: () => {}, parentNode: () => null, nextSibling: () => null,

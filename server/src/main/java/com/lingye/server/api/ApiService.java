@@ -77,7 +77,9 @@ public final class ApiService {
             String name = body.has("name") ? body.path("name").asString("") : current.name();
             String path = body.has("path") ? body.path("path").asString("") : current.path();
             String method = (body.has("method") ? body.path("method").asString("POST") : current.method()).toUpperCase();
-            if (!method.equals("POST") && !method.equals("GET")) throw RuleException.bad("请求方式只支持 POST 或 GET");
+            if (!java.util.Set.of("GET", "POST", "PUT", "DELETE").contains(method)) {
+                throw RuleException.bad("请求方式只支持 GET、POST、PUT 或 DELETE");
+            }
             String contentType = body.has("contentType") ? body.path("contentType").asString("application/json") : current.contentType();
             if (!"application/json".equalsIgnoreCase(contentType)) throw RuleException.bad("Content-Type 必须是 application/json");
             String datasourceId = body.has("datasourceId") ? (body.path("datasourceId").isNull() ? null : body.path("datasourceId").asString()) : current.datasourceId();

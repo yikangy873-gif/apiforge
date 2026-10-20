@@ -10,12 +10,29 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import tools.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class CallLogLocatorProtectionTest {
     @TempDir Path dir;
+    private String previousAppendWait;
+
+    @BeforeEach void allowPersistenceSetupToFinish() {
+        previousAppendWait = System.getProperty("lingye.callLog.appendWaitMs");
+        // These tests exercise archive integrity, not the production 250 ms response budget.
+        System.setProperty("lingye.callLog.appendWaitMs", "5000");
+    }
+
+    @AfterEach void restoreAppendWait() {
+        if (previousAppendWait == null) System.clearProperty("lingye.callLog.appendWaitMs");
+        else System.setProperty("lingye.callLog.appendWaitMs", previousAppendWait);
+    }
 
     @Test void aSelectedPageKeepsItsGenerationAcrossOtherWritersCompactionWithoutPayloadCache() throws Exception {
         String previous = System.getProperty("lingye.callLog.cacheBytes");
@@ -24,7 +41,7 @@ class CallLogLocatorProtectionTest {
              var writer = new DurableCallLogStore(dir, 5, Duration.ZERO)) {
             for (int i = 0; i < 5; i++) assertTrue(reader.append(Map.of("id", "old-" + i, "responseBody", Map.of("payload", archivalPayload(i)))));
             var page = reader.query(row -> true, 2, 1);
-            for (int i = 0; i < 300; i++) assertTrue(writer.append(Map.of("id", "new-" + i)));
+            for (int i = 0; i < 300; i++) assertTrue(writer.append(Map.of("id", "new-" + i)), () -> writer.status().toString());
             var items = new ArrayList<Map<String, Object>>();
             page.items().forEach(items::add);
             assertEquals(5, page.total());
@@ -60,7 +77,7 @@ class CallLogLocatorProtectionTest {
                      if (remaining.get() > 0 && remaining.decrementAndGet() == 0) throw new IOException("isolated archive force failure");
                      channel.force(true);
                  })) {
-                for (int i = 0; i < 132; i++) assertTrue(store.append(Map.of("id", "record-" + i)));
+                for (int i = 0; i < 132; i++) assertTrue(store.append(Map.of("id", "record-" + i)), () -> store.status().toString());
                 remaining.set(failAt);
                 assertTrue(store.append(Map.of("id", "record-132")), "the business record was forced before maintenance failed");
                 assertEquals(false, store.status().get("durable"));

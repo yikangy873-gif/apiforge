@@ -15,23 +15,40 @@ public final class GroovyResponseTransform {
     private static final Set<String> METHODS = Set.of("groupBy", "collect", "findAll", "unique", "values", "get", "size", "isEmpty", "singleOrNull");
     private static final Set<String> OPS = Set.of("[", "==", "!=", "&&", "||", "<", ">", "<=", ">=");
     private enum Kind { ANY, ROW, ROWS, GROUPS, ROW_GROUPS, LIST, MAP }
+    private static final Set<String> BINDINGS = Set.of("rows", "request", "params", "http");
+    @FunctionalInterface public interface HttpInvoker { Map<String,Object> request(Map<String,Object> options); }
+    public record RuntimeContext(Map<String,Object> request, Map<String,Object> params, HttpInvoker http, long deadlineNanos) {
+        public RuntimeContext { Objects.requireNonNull(request); Objects.requireNonNull(params); }
+    }
+    private static Map<String,Kind> initialKinds() { return new HashMap<>(Map.of("rows",Kind.ROWS,"request",Kind.MAP,"params",Kind.MAP)); }
+    public static boolean requiresHttp(String script) {
+        if (script == null || script.isBlank()) return false;
+        Check check = new Check(null);
+        check.block(parse(script), initialKinds(), 0);
+        return check.usesHttp;
+    }
     private GroovyResponseTransform() {}
     private static RuleException bad(String message) { return RuleException.bad("Groovy 转换：" + message, "responseScript"); }
     public static void validate(String script) { validate(script, null); }
     public static void validate(String script, Set<String> columns) {
         if(script == null || script.isBlank()) return;
-        new Check(columns).block(parse(script), new HashMap<>(Map.of("rows",Kind.ROWS)), 0);
+        new Check(columns).block(parse(script), initialKinds(), 0);
     }
     public static Object evaluate(String script, List<Map<String,Object>> rows) {
+        return evaluate(script, rows, new RuntimeContext(Map.of(), Map.of(), null, Long.MAX_VALUE));
+    }
+    public static Object evaluate(String script, List<Map<String,Object>> rows, RuntimeContext context) {
         BlockStatement tree = parse(script);
-        new Check(null).block(tree,new HashMap<>(Map.of("rows",Kind.ROWS)),0);
-        Budget budget = new Budget();
+        new Check(null).block(tree,initialKinds(),0);
+        Budget budget = new Budget(context);
         if(rows.size()>10_000) throw bad("输入行数超过 10000");
         data(rows,budget,0);
-        Object result = run(tree,new HashMap<>(Map.of("rows",rows)),budget,0);
+        data(context.request(),budget,0);
+        data(context.params(),budget,0);
+        Object result = run(tree,new HashMap<>(Map.of("rows",rows,"request",context.request(),"params",context.params())),budget,0);
         if(result instanceof Returned returned) result=returned.value;
         if(result != null && !(result instanceof Map) && !(result instanceof List)) throw bad("return 必须返回对象、数组或 null");
-        data(result,new Budget(),0);
+        data(result,budget.freshDataBudget(),0);
         return result;
     }
     private static BlockStatement parse(String script) {
@@ -56,7 +73,7 @@ public final class GroovyResponseTransform {
         return t.getExpressions();
     }
     private static final class Check {
-        final Set<String> columns; int visited;
+        final Set<String> columns; int visited; boolean usesHttp;
         Check(Set<String> columns){this.columns=columns;}
         void tick(int depth) { if(++visited>4000 || depth>48) throw bad("脚本超过静态复杂度限制"); }
         Kind block(Statement stmt, Map<String,Kind> scope, int depth) {
@@ -73,7 +90,7 @@ public final class GroovyResponseTransform {
             if(e instanceof ConstantExpression c) {Object v=c.getValue();if(v==null||v instanceof String||v instanceof Number||v instanceof Boolean)return Kind.ANY;throw bad("常量类型不支持");}
             if(e instanceof VariableExpression v) {if(!scope.containsKey(v.getName())||FORBIDDEN.contains(v.getName()))throw bad("未知变量 " + v.getName());return scope.get(v.getName());}
             if(e instanceof DeclarationExpression d) {
-                if(!(d.getLeftExpression() instanceof VariableExpression v) || FORBIDDEN.contains(v.getName()) || v.getName().equals("rows") || !v.isDynamicTyped() || scope.containsKey(v.getName())) throw bad("只允许定义不重复的 def 局部变量");
+                if(!(d.getLeftExpression() instanceof VariableExpression v) || FORBIDDEN.contains(v.getName()) || BINDINGS.contains(v.getName()) || !v.isDynamicTyped() || scope.containsKey(v.getName())) throw bad("只允许定义不重复的 def 局部变量");
                 Kind value=expr(d.getRightExpression(),scope,depth+1);scope.put(v.getName(),value);return value;
             }
             if(e instanceof MapExpression m) {Set<String> keys=new HashSet<>();for(MapEntryExpression entry:m.getMapEntryExpressions()){if(!(entry.getKeyExpression() instanceof ConstantExpression c)||!keys.add(key(c.getValue())))throw bad("Map 键必须是唯一字符串常量");expr(entry.getValueExpression(),scope,depth+1);}return Kind.MAP;}
@@ -84,6 +101,13 @@ public final class GroovyResponseTransform {
             if(e instanceof TernaryExpression t) {expr(t.getBooleanExpression(),scope,depth+1);Kind a=expr(t.getTrueExpression(),scope,depth+1),b=expr(t.getFalseExpression(),scope,depth+1);return a==b?a:Kind.ANY;}
             if(e instanceof BinaryExpression b) {String op=b.getOperation().getText();if(!OPS.contains(op))throw bad("不支持运算 " + op);Kind left=expr(b.getLeftExpression(),scope,depth+1);expr(b.getRightExpression(),scope,depth+1);if(op.equals("[")&& b.getRightExpression() instanceof ConstantExpression c && c.getValue() instanceof String) {String name=key(c.getValue());if(left==Kind.ROW&&columns!=null&&!columns.contains(name))throw bad("查询结果没有字段 " + name);}return op.equals("[") ? (left==Kind.ROWS?Kind.ROW:left==Kind.ROW_GROUPS?Kind.ROWS:Kind.ANY) : Kind.ANY;}
             if(e instanceof MethodCallExpression call) {
+                if (isHttpCall(call)) {
+                    if (call.isSafe() || call.isSpreadSafe() || call.isImplicitThis() || args(call).size()!=1) throw bad("http.request 需要一个请求对象");
+                    Kind options=expr(args(call).getFirst(),scope,depth+1);
+                    if (options!=Kind.MAP && options!=Kind.ANY) throw bad("http.request 需要请求对象");
+                    usesHttp=true;
+                    return Kind.MAP;
+                }
                 String method=call.getMethodAsString();if(call.isImplicitThis()||call.isSpreadSafe()||!METHODS.contains(method==null?"":method))throw bad("方法不在数据转换白名单内");
                 Kind target=expr(call.getObjectExpression(),scope,depth+1);List<Expression> args=args(call);
                 if(method.equals("singleOrNull")) {
@@ -95,7 +119,7 @@ public final class GroovyResponseTransform {
                     Map<String,Kind> inner=new HashMap<>(scope);Parameter[] params=closure.getParameters();
                     Kind item=target==Kind.ROWS?Kind.ROW:target==Kind.ROW_GROUPS?Kind.ROWS:Kind.ANY;
                     if(params==null || params.length==0) inner.put("it",item);
-                    else {if(params.length>2||target!=Kind.GROUPS&&target!=Kind.MAP&&params.length>1)throw bad("闭包参数数量不匹配");for(int i=0;i<params.length;i++){if(FORBIDDEN.contains(params[i].getName())||params[i].getName().equals("rows"))throw bad("闭包参数名不支持");inner.put(params[i].getName(),target==Kind.GROUPS&&i==1?Kind.ROWS:item);}}
+                    else {if(params.length>2||target!=Kind.GROUPS&&target!=Kind.MAP&&params.length>1)throw bad("闭包参数数量不匹配");for(int i=0;i<params.length;i++){if(FORBIDDEN.contains(params[i].getName())||BINDINGS.contains(params[i].getName()))throw bad("闭包参数名不支持");inner.put(params[i].getName(),target==Kind.GROUPS&&i==1?Kind.ROWS:item);}}
                     Kind returned=block(closure.getCode(),inner,depth+1);
                     return method.equals("groupBy")?(target==Kind.ROWS?Kind.GROUPS:Kind.MAP):method.equals("collect")?(returned==Kind.ROW?Kind.ROWS:returned==Kind.ROWS?Kind.ROW_GROUPS:Kind.LIST):target;
                 }
@@ -106,11 +130,18 @@ public final class GroovyResponseTransform {
             throw bad("不支持表达式 " + e.getClass().getSimpleName());
         }
     }
+    private static boolean isHttpCall(MethodCallExpression call) {
+        return call.getObjectExpression() instanceof VariableExpression v && v.getName().equals("http") && "request".equals(call.getMethodAsString());
+    }
     private record Returned(Object value) {}
     private static final class Budget {
         int remaining=200_000, chars;
-        final long deadline=System.nanoTime()+500_000_000L;
-        void tick(int depth) {if(--remaining<0 || depth>64 || System.nanoTime()>deadline)throw bad("转换超过操作次数、嵌套或时间限制");}
+        long deadline=System.nanoTime()+500_000_000L;
+        final RuntimeContext context;
+        Budget() { this(new RuntimeContext(Map.of(), Map.of(), null, Long.MAX_VALUE)); }
+        Budget(RuntimeContext context) { this.context=context; }
+        Budget freshDataBudget() { Budget fresh=new Budget(context); fresh.deadline=deadline; fresh.remaining=remaining; return fresh; }
+        void tick(int depth) {if(--remaining<0 || depth>64 || System.nanoTime()>deadline || System.nanoTime()>context.deadlineNanos())throw bad("转换超过操作次数、嵌套或时间限制");}
     }
     private static Object run(Statement stmt,Map<String,Object> scope,Budget b,int depth) {
         b.tick(depth);
@@ -133,6 +164,21 @@ public final class GroovyResponseTransform {
         if(e instanceof ElvisOperatorExpression t){Object value=eval(t.getTrueExpression(),scope,b,depth+1);return truth(value)?value:eval(t.getFalseExpression(),scope,b,depth+1);}
         if(e instanceof TernaryExpression t)return eval(truth(eval(t.getBooleanExpression(),scope,b,depth+1))?t.getTrueExpression():t.getFalseExpression(),scope,b,depth+1);
         if(e instanceof BinaryExpression x){String op=x.getOperation().getText();Object left=eval(x.getLeftExpression(),scope,b,depth+1);if(op.equals("&&")&&!truth(left))return false;if(op.equals("||")&&truth(left))return true;Object right=eval(x.getRightExpression(),scope,b,depth+1);return switch(op){case "["->get(left,right,false);case "=="->equal(left,right);case "!="->!equal(left,right);case "&&","||"->truth(right);case "<"->compare(left,right)<0;case ">"->compare(left,right)>0;case "<="->compare(left,right)<=0;case ">="->compare(left,right)>=0;default->throw bad("不支持运算");};}
+        if(e instanceof MethodCallExpression call && isHttpCall(call)) {
+            Object options=eval(args(call).getFirst(),scope,b,depth+1);
+            if (!(options instanceof Map<?,?> map)) throw bad("http.request 需要请求对象");
+            data(options,b.freshDataBudget(),0);
+            if (b.context.http()==null) throw bad("当前执行未启用 HTTP 调用");
+            Map<String,Object> copy=new LinkedHashMap<>();
+            for(var entry:map.entrySet()) copy.put(key(entry.getKey()),entry.getValue());
+            long started=System.nanoTime();
+            Map<String,Object> response;
+            try { response=b.context.http().request(Collections.unmodifiableMap(copy)); }
+            finally { b.deadline+=System.nanoTime()-started; }
+            b.tick(depth);
+            data(response,b.freshDataBudget(),0);
+            return response;
+        }
         if(e instanceof MethodCallExpression call){Object target=eval(call.getObjectExpression(),scope,b,depth+1);if(target==null&&call.isSafe())return null;String method=call.getMethodAsString();List<Expression> args=args(call);
             if(method.equals("singleOrNull")) {
                 if(!(target instanceof List<?> list))throw bad("singleOrNull 要求 List");

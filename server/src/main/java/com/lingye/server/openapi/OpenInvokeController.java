@@ -26,7 +26,7 @@ public class OpenInvokeController {
         this.platform = platform;
     }
 
-    @RequestMapping(value = "/api/open/**", method = {RequestMethod.GET, RequestMethod.POST})
+    @RequestMapping(value = "/api/open/**", method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE})
     public ResponseEntity<?> invoke(HttpServletRequest request) throws java.io.IOException {
         String rawPath = request.getRequestURI();
         byte[] bytes = request.getInputStream().readNBytes(1_000_001);

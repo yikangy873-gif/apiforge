@@ -1,4 +1,4 @@
-import type { ParamRow } from '../types'
+import type { ParamRow, HttpMethod } from '../types'
 
 /**
  * 规整请求取值路径：空值、空白、null 归一为 null（代表按 SQL 参数名取顶层）。
@@ -20,7 +20,7 @@ const SEGMENT_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
  * - 非空路径：trim 后点分键，每段 [A-Za-z_][A-Za-z0-9_]{0,62}，最多 32 段，总长 <= 1024
  * - 不支持 $、[]、通配符、空段等
  */
-export function validateRequestPath(path?: string | null, method: 'GET' | 'POST' = 'POST'): string | null {
+export function validateRequestPath(path?: string | null, method: HttpMethod = 'POST'): string | null {
   if (path === null || path === undefined) return null
   if (typeof path !== 'string') {
     return '请求取值路径须为字符串'

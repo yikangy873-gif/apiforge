@@ -132,7 +132,7 @@ export async function saveThenTest<S, R>(input: EndpointInput, payload: unknown,
   if (saved === null) return null
   return test(saved, snapshot, payloadSnapshot)
 }
-export function testRequest(input: EndpointInput, payload: unknown): ScriptTestRequest {
+export function testRequest(input: EndpointInput, payload: unknown, allowExternalCalls?: boolean): ScriptTestRequest {
   return { mode: input.mode, workflow: input.workflow, responseMapping: input.responseMapping, method: input.method, datasourceId: input.datasourceId ?? '', sql: input.sql,
     params: input.params.map(row => ({ ...row })), payload, timeoutSec: input.timeoutSec,
     maxReturnRows: input.maxReturnRows, maxAffectedRows: input.maxAffectedRows,
@@ -142,7 +142,8 @@ export function testRequest(input: EndpointInput, payload: unknown): ScriptTestR
     failureCode: input.failureCode, failureMessage: input.failureMessage,
     pathMode: input.pathMode === undefined ? 'prefixed' : input.pathMode,
     path: input.path,
-    successHttpStatus: input.successHttpStatus === undefined ? 200 : input.successHttpStatus }
+    successHttpStatus: input.successHttpStatus === undefined ? 200 : input.successHttpStatus,
+    ...(typeof allowExternalCalls === 'boolean' ? { allowExternalCalls } : {}) }
 }
 
 export interface ExampleFillResult {

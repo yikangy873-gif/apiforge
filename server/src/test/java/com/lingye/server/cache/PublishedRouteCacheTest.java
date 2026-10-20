@@ -75,13 +75,25 @@ class PublishedRouteCacheTest {
             });
             return null;
         })).toList();
-        start.countDown();
-        assertTrue(allReady.await(1, java.util.concurrent.TimeUnit.SECONDS));
-        assertTrue(loaderEntered.await(1, java.util.concurrent.TimeUnit.SECONDS));
-        releaseLoader.countDown();
-        for (var future : futures) future.get();
-        executor.shutdownNow();
-        assertEquals(1, loads.get());
+        try {
+            start.countDown();
+            assertTrue(allReady.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(loaderEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            // Ready threads can still be unscheduled before refreshAfterCommit. Keep the
+            // first load open until every other caller has actually joined that flight.
+            long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+            while (((Number) cache.status().get("singleFlightWaiters")).longValue() < 31 && System.nanoTime() < deadline) {
+                Thread.sleep(1);
+            }
+            assertEquals(31L, cache.status().get("singleFlightWaiters"));
+            releaseLoader.countDown();
+            for (var future : futures) future.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(1, loads.get());
+        } finally {
+            releaseLoader.countDown();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
     }
 
     @Test

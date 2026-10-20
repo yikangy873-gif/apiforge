@@ -2,7 +2,7 @@ import type { PublishedContract } from './publishedContract'
 import type { EndpointTestInput } from './testInput'
 import type { PathMode, RouteConfig, RouteView } from './endpointRoute'
 export type { EndpointTestInput, PathMode, RouteConfig, RouteView }
-export type HttpMethod = 'POST' | 'GET'
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
 
 export type ParamType = 'integer' | 'number' | 'string' | 'boolean' | 'null' | 'array' | 'json' | 'jsonb'
 
@@ -325,7 +325,7 @@ export interface StatementTestResult {
 export type LimitExceeded = 'timeout' | 'maxReturnRows' | 'maxAffectedRows'
 
 /** 后端真实返回的测试结果。测试不提交事务。 */
-export type TransactionStatus = 'not_started' | 'committed' | 'rolled_back' | 'unknown'
+export type TransactionStatus = 'not_started' | 'committed' | 'rolled_back' | 'unknown' | 'not_applicable'
 
 export interface RealScriptTest {
   workflowSteps?: { name: string; status: string; durationMs?: number; affectedRows?: number; data?: unknown; error?: string }[]
@@ -342,6 +342,7 @@ export interface RealScriptTest {
   limitExceeded: LimitExceeded | null
   statements: StatementTestResult[]
   outputFields: string[]
+  externalCallsPossible?: boolean
   message?: string
   revisionId?: string
   revisionNumber?: number | null
@@ -413,6 +414,7 @@ export interface ScriptTestRequest extends FlowFields {
   timeoutSec: number
   maxReturnRows: number
   maxAffectedRows: number
+  allowExternalCalls?: boolean
 }
 
 export interface PublishBlockReason {
@@ -604,6 +606,7 @@ export interface RevisionTestRequest {
   payload?: Record<string, unknown> | unknown
   headers?: Record<string, string>
   query?: Record<string, unknown>
+  allowExternalCalls?: boolean
 }
 
 /** POST …/rollback 成功体：endpoint 详情 + 提示字段 */

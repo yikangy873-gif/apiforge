@@ -1,0 +1,125 @@
+{
+  "date": "2026-10-20T08:55:11.872591+08:00",
+  "url": "http://127.0.0.1:18080",
+  "maxBytes": 10485760,
+  "checks": [
+    {
+      "case": "upload 文件验收-二进制.bin",
+      "status": 201
+    },
+    {
+      "case": "download 文件验收-二进制.bin",
+      "status": 200
+    },
+    {
+      "case": "missing token upload",
+      "status": 401,
+      "code": "UNAUTHORIZED"
+    },
+    {
+      "case": "missing token download",
+      "status": 401,
+      "code": "UNAUTHORIZED"
+    },
+    {
+      "case": "wrong token upload",
+      "status": 401,
+      "code": "UNAUTHORIZED"
+    },
+    {
+      "case": "wrong token download",
+      "status": 401,
+      "code": "UNAUTHORIZED"
+    },
+    {
+      "case": "upload exact-10MiB.bin",
+      "status": 201
+    },
+    {
+      "case": "download exact-10MiB.bin",
+      "status": 200
+    },
+    {
+      "case": "10MiB plus one byte",
+      "status": 413,
+      "code": "FILE_TOO_LARGE"
+    },
+    {
+      "case": "empty file",
+      "status": 400
+    },
+    {
+      "case": "missing file field",
+      "status": 400
+    },
+    {
+      "case": "unknown resource",
+      "status": 404,
+      "code": "NOT_FOUND"
+    }
+  ],
+  "uploads": [
+    {
+      "id": "a0a82e30-5d10-4874-9f2c-983bf0090829",
+      "filename": "文件验收-二进制.bin",
+      "contentType": "application/octet-stream",
+      "size": 262144,
+      "sha256": "2312394bd99545d9de131c24efb781e765ac1aec243f2ed9347597a793a415e9",
+      "createdAt": "2026-10-20T00:55:11.551106Z",
+      "downloadUrl": "/api/files/a0a82e30-5d10-4874-9f2c-983bf0090829"
+    },
+    {
+      "id": "03963984-5a64-4f37-9ef6-2d504aa22d46",
+      "filename": "exact-10MiB.bin",
+      "contentType": "application/octet-stream",
+      "size": 10485760,
+      "sha256": "d0a88e09299f5d09a4461b5b806a823d62149846b61b3ab5f0985d0849c81f46",
+      "createdAt": "2026-10-20T00:55:11.731917Z",
+      "downloadUrl": "/api/files/03963984-5a64-4f37-9ef6-2d504aa22d46"
+    }
+  ],
+  "contentAndHeadersVerified": true,
+  "failedUploadLeavesNoFiles": true,
+  "temporaryResourcesCleaned": true,
+  "gitBase": "11a5c0bfd939207f71241ce2057affd8d49106c6",
+  "workingTreeBuild": true,
+  "runtimePid": 21336,
+  "previousPid": 13990,
+  "release": "/Users/yangyikang/lp/lingye/scripts/run/backend-releases/20261020-file-resource-mvp",
+  "releaseFileCount": 234,
+  "releaseMatchesTestedClasses": true,
+  "jarSha256": "b1874d596e511138963ea78a61133a45af5a51703dc0963a53d03d953ba74945",
+  "fileTests": {
+    "tests": 24,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "businessCounts": {
+    "apps": 7,
+    "datasources": 4,
+    "endpoints": 2
+  },
+  "businessResponseHashesUnchanged": {
+    "apps": true,
+    "datasources": true,
+    "endpoints": true
+  },
+  "protectedConfigsUnchanged": {
+    "data/master.key": true,
+    "scripts/run/catalog.env": true,
+    "agent-service/.local/acceptance/workbench-agent.env": true
+  },
+  "retainedServicePids": {
+    "18180": 8188,
+    "16379": 33637,
+    "18432": 23082
+  },
+  "cacheHealthy": true,
+  "tokenConfigured": true,
+  "tokenFile": "scripts/run/file-access.env",
+  "tokenFileMode": "0o600",
+  "startupConfig": "scripts/run/agent-acceptance/backend.env",
+  "runtimeEntry": "Main / ContractServer",
+  "screenControlUsed": false
+}

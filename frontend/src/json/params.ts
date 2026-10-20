@@ -1,4 +1,4 @@
-import type { ParamRow, ParamType } from '../types'
+import type { ParamRow, ParamType, HttpMethod } from '../types'
 import { readPathValue, validateRequestPath, extractNestedParamCandidates } from './requestPath'
 
 export interface ExampleParse {
@@ -117,7 +117,7 @@ export function mergeParams(prev: ParamRow[], inferred: ParamRow[]): ParamRow[] 
   return result
 }
 
-export function validatePayload(raw: string, params: ParamRow[], method: 'GET' | 'POST' = 'POST'): string[] {
+export function validatePayload(raw: string, params: ParamRow[], method: HttpMethod = 'POST'): string[] {
   if (!raw.trim()) {
     return params.filter((p) => p.required).map((p) => {
       const pathDesc = p.requestPath ? `（路径 ${p.requestPath}）` : ''
@@ -191,7 +191,7 @@ export function paramNameError(params: ParamRow[]): string[] {
 }
 
 /** Same contract checks as the server, including backwards-compatible nullable. */
-export function paramContractErrors(params: ParamRow[], method: 'GET' | 'POST'): string[] {
+export function paramContractErrors(params: ParamRow[], method: HttpMethod): string[] {
   const errors: string[] = []
   for (const p of params) {
     const nullable = p.nullable ?? !p.required
@@ -301,7 +301,7 @@ export function paramImportPreview(
 
 
 /** Each rule belongs to its parameter row, including both sides of a duplicate. */
-export function parameterIssues(params: ParamRow[], method: 'GET' | 'POST'): string[][] {
+export function parameterIssues(params: ParamRow[], method: HttpMethod): string[][] {
   const counts = new Map<string, number>()
   for (const p of params) counts.set(p.name.toLowerCase(), (counts.get(p.name.toLowerCase()) ?? 0) + 1)
   return params.map(p => {

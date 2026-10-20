@@ -33,8 +33,8 @@ public final class SqlAnalysis {
             diagnostics.add(new Diagnostic("SQL_LEXICAL", "error", e.getMessage(), null, null));
             return new Analysis(List.copyOf(parameters), statements, diagnostics, "invalid");
         }
-        if (!Set.of("GET", "POST").contains(method == null ? "" : method.toUpperCase(java.util.Locale.ROOT))) {
-            diagnostics.add(new Diagnostic("METHOD_UNSUPPORTED", "error", "方法只能是 POST 或 GET", null, null));
+        if (!Set.of("GET", "POST", "PUT", "DELETE").contains(method == null ? "" : method.toUpperCase(java.util.Locale.ROOT))) {
+            diagnostics.add(new Diagnostic("METHOD_UNSUPPORTED", "error", "方法只能是 GET、POST、PUT 或 DELETE", null, null));
         }
         int cursor = 0;
         for (int i = 0; i < parts.size(); i++) {

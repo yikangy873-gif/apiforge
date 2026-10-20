@@ -43,26 +43,29 @@ class DeletionFileFailureTest {
         }
     }
 
-    @Test void appDeleteFailureRestoresAllChildrenAssetsOrderAndAudit() throws Exception {
-        String app;
+    @Test void emptyAppDeleteFailureRestoresAssetsOrderAndAuditAndPreservesOtherEndpoints() throws Exception {
+        String app, other;
         List<Map<String, Object>> appsBefore, endpointsBefore;
         tools.jackson.databind.JsonNode assetsBefore;
         try (var p = fixture.filePlatform(dir)) {
             app = fixture.app(p, "delete_app");
-            String other = fixture.app(p, "keep_app");
+            other = fixture.app(p, "keep_app");
             String source = fixture.source(p);
-            p.createEndpoint(app, fixture.endpoint("one", "/one", source, "SELECT 1 AS n"));
-            p.createEndpoint(app, fixture.endpoint("two", "/two", source, "SELECT 1 AS n"));
+            // Only an application without endpoints may reach the deletion persistence step.
+            p.createEndpoint(other, fixture.endpoint("one", "/one", source, "SELECT 1 AS n"));
+            p.createEndpoint(other, fixture.endpoint("two", "/two", source, "SELECT 1 AS n"));
             p.createSqlAsset(app, json.valueToTree(Map.of("name", "lookup", "code", "lookup", "datasourceId", source,
                     "sql", "SELECT 1 AS n", "params", List.of())));
             appsBefore = p.listApps();
-            endpointsBefore = p.listEndpoints(app);
+            endpointsBefore = p.listEndpoints(other);
+            assertTrue(p.listEndpoints(app).isEmpty());
             assetsBefore = json.valueToTree(p.listSqlAssets(app));
             String auditBefore = Files.readString(dir.resolve("audit.log"));
             withBrokenCatalog(() -> {
                 assertThrows(IllegalStateException.class, () -> p.deleteApp(app));
                 assertEquals(appsBefore, p.listApps());
-                assertEquals(endpointsBefore, p.listEndpoints(app));
+                assertTrue(p.listEndpoints(app).isEmpty());
+                assertEquals(endpointsBefore, p.listEndpoints(other));
                 assertEquals(assetsBefore, json.valueToTree(p.listSqlAssets(app)));
                 assertEquals(auditBefore, Files.readString(dir.resolve("audit.log")));
             });
@@ -70,7 +73,8 @@ class DeletionFileFailureTest {
         }
         try (var p = fixture.filePlatform(dir)) {
             assertEquals(app, p.listApps().getFirst().get("id"));
-            assertEquals(endpointsBefore, p.listEndpoints(app));
+            assertTrue(p.listEndpoints(app).isEmpty());
+            assertEquals(endpointsBefore, p.listEndpoints(other));
             assertEquals(assetsBefore, json.valueToTree(p.listSqlAssets(app)));
         }
     }

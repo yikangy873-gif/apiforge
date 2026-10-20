@@ -21,7 +21,7 @@ public class PublishedRouteHandlerMapping extends AbstractHandlerMapping {
     @Override
     protected Object getHandlerInternal(HttpServletRequest request) {
         String method = request.getMethod();
-        if (!"GET".equals(method) && !"POST".equals(method)) return null;
+        if (!java.util.Set.of("GET", "POST", "PUT", "DELETE").contains(method)) return null;
         String rawPath = request.getRequestURI();
         if (!platform.hasPublishedRoute(method, rawPath)) return null;
         HttpRequestHandler handler = (req, res) -> {

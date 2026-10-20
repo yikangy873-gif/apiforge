@@ -16,6 +16,7 @@ import com.lingye.server.store.Catalog;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -161,6 +162,20 @@ public class BackendFlowTest {
         harness.apis.test(apiId, "{\"id\":\"x'; drop table t; --\"}");
         assertEquals("SELECT id FROM t WHERE id = ?", harness.session.sqls.get(0).trim().replaceAll("\\s+", " "));
         assertFalse(harness.session.sqls.get(0).contains("drop"));
+    }
+
+    @Test
+    void legacyApiAcceptsPutAndDeleteMethods(@TempDir Path dir) throws Exception {
+        Harness harness = new Harness(dir);
+        harness.sources.test(null, draft("127.0.0.1"), true);
+        String sourceId = String.valueOf(harness.sources.create(draft("127.0.0.1")).get("id"));
+        for (String method : List.of("PUT", "DELETE")) {
+            String id = String.valueOf(harness.apis.createBlank().get("id"));
+            Map<String, Object> saved = harness.apis.update(id, harness.mapper.readTree("""
+                    {"name":"%s","path":"/legacy-%s","method":"%s","datasourceId":"%s","sql":"SELECT 1 AS n"}
+                    """.formatted(method.toLowerCase(), method.toLowerCase(), method, sourceId)));
+            assertEquals(method, saved.get("method"));
+        }
     }
 
     private static DataSourceService.Draft draft(String host) {

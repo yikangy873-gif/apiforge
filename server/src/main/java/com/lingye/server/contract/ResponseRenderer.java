@@ -66,9 +66,16 @@ public final class ResponseRenderer {
 
     /** 空模板沿用 responseShape。有模板时占位也按 responseShape 填（不再按行数决定对象/数组/null）。 */
     public Object render(Config endpoint, List<Map<String, Object>> rows) {
+        return render(endpoint, rows, null);
+    }
+
+    public Object render(Config endpoint, List<Map<String, Object>> rows,
+                         com.lingye.server.transform.GroovyResponseTransform.RuntimeContext context) {
         ResponseBudget budget = ResponseBudget.configured();
         if (endpoint.responseScript != null && !endpoint.responseScript.isBlank()) {
-            Object result = com.lingye.server.transform.GroovyResponseTransform.evaluate(endpoint.responseScript, rows);
+            Object result = context == null
+                    ? com.lingye.server.transform.GroovyResponseTransform.evaluate(endpoint.responseScript, rows)
+                    : com.lingye.server.transform.GroovyResponseTransform.evaluate(endpoint.responseScript, rows, context);
             budget.check(mapper, result);
             return result;
         }

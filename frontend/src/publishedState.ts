@@ -1,4 +1,4 @@
-import type { Endpoint, EndpointInput, PublishResult } from './types'
+import type { Endpoint, EndpointInput, PublishResult, HttpMethod } from './types'
 import type { PublishedContract } from './publishedContract'
 import { endpointStamp, executionStamp } from './stamp'
 import { DEFAULT_RESULT_CODES, formatCallAddress } from './open/call'
@@ -20,7 +20,7 @@ export interface InvocationSnapshot {
   session: number
   revisionId: string
   revisionNumber?: number | null
-  method: 'GET' | 'POST'
+  method: HttpMethod
   path: string
   payload: unknown
 }
@@ -151,7 +151,7 @@ export function classifyPublishReceipt(
     const callUrl = receipt.callUrl
     const hasContract = !!contract && typeof contract === 'object'
       && typeof contractRev === 'string' && contractRev.trim().length > 0
-      && (contract.method === 'GET' || contract.method === 'POST')
+      && ['GET', 'POST', 'PUT', 'DELETE'].includes(contract.method)
       && typeof contract.path === 'string' && contract.path.trim().length > 0
       && Array.isArray(contract.params)
       && contract.params.every(p => p !== null && typeof p === 'object' && !Array.isArray(p) && typeof (p as any).name === 'string')

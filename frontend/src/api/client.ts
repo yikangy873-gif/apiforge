@@ -255,6 +255,7 @@ export function asScriptTest(data: unknown): RealScriptTest | null {
     durationMs?: unknown
     source?: unknown
     draft?: unknown
+    externalCallsPossible?: unknown
   }
   if (row.outcome !== 'passed' && row.outcome !== 'failed' && row.outcome !== 'unknown') return null
   if (typeof row.committed !== 'boolean') return null
@@ -263,7 +264,7 @@ export function asScriptTest(data: unknown): RealScriptTest | null {
   if (limit !== null && limit !== 'timeout' && limit !== 'maxReturnRows' && limit !== 'maxAffectedRows') return null
   const tx = row.transactionStatus
   const transactionStatus =
-    tx === 'not_started' || tx === 'committed' || tx === 'rolled_back' || tx === 'unknown' ? tx : undefined
+    tx === 'not_started' || tx === 'committed' || tx === 'rolled_back' || tx === 'unknown' || tx === 'not_applicable' ? tx : undefined
   const parsed: RealScriptTest = {
     unreachable: false,
     committed: row.committed,
@@ -273,6 +274,7 @@ export function asScriptTest(data: unknown): RealScriptTest | null {
     limitExceeded: limit,
     statements: row.statements as RealScriptTest['statements'],
     outputFields: row.outputFields.filter((item): item is string => typeof item === 'string'),
+    externalCallsPossible: typeof row.externalCallsPossible === 'boolean' ? row.externalCallsPossible : undefined,
     message: typeof row.message === 'string' ? row.message : undefined,
     revisionId: typeof row.revisionId === 'string' ? row.revisionId : undefined,
     revisionNumber: validRevisionNumber(row.revisionNumber) ?? undefined,
@@ -530,10 +532,13 @@ export async function testRevision(
   timeoutSec?: number,
 ): Promise<ScriptTestResult> {
   const path = `/api/apps/${appId}/endpoints/${endpointId}/revisions/${revisionId}/test`
-  const requestBody = {
+  const requestBody: Record<string, unknown> = {
     payload: body?.payload !== undefined && body.payload !== null && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : (body?.payload ?? {}),
     headers: body?.headers && typeof body.headers === 'object' && !Array.isArray(body.headers) ? body.headers : {},
     query: body?.query && typeof body.query === 'object' && !Array.isArray(body.query) ? body.query : {},
+  }
+  if (typeof body?.allowExternalCalls === 'boolean') {
+    requestBody.allowExternalCalls = body.allowExternalCalls
   }
   try {
     const data = await request<unknown>('POST', path, requestBody, executionWaitMs(timeoutSec))
@@ -913,7 +918,7 @@ export async function listCallLogs(params?: ListCallLogsParams): Promise<CallLog
   return normalizeCallLogsResult(data)
 }
 
-export function analyzeSql(sql: string, method: 'POST' | 'GET', params?: import('../types').ParamRow[]): Promise<SqlAnalysis> {
+export function analyzeSql(sql: string, method: import('../types').HttpMethod, params?: import('../types').ParamRow[]): Promise<SqlAnalysis> {
   return request('POST', '/api/sql/analyze', { sql, method, params })
 }
 

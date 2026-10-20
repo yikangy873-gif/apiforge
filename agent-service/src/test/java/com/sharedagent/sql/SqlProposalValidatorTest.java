@@ -108,6 +108,16 @@ class SqlProposalValidatorTest {
         assertRejected(p);
     }
 
+    @Test void putAndDeleteAllowTheSameDottedJsonParametersAsPost() {
+        for (String method : List.of("PUT", "DELETE")) {
+            var c = (ObjectNode)context(); c.put("requestMethod", method).put("requestPathStyle", "dotted");
+            assertDoesNotThrow(() -> validator.validateContext(c));
+            var p=proposal("SELECT id FROM public.orders WHERE id=:id", "id");parameter(p,"id","data.id");
+            ((ObjectNode)p.path("proposal").path("requestExample")).put("json", "{\"data\":{\"id\":1}}");
+            assertEquals(List.of(), validator.validate(c,p));
+        }
+    }
+
     @Test void honorsCallerMethodAndScalarParameterConstraints() {
         var c=(ObjectNode)context();c.put("requestMethod","GET").put("requestPathStyle","flat");
         c.putArray("requestParameterTypes").add("string").add("integer").add("number").add("boolean");

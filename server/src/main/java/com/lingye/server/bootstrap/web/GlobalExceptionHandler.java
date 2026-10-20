@@ -8,6 +8,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 
 /** 统一错误骨架：始终带 requestId，对齐 03-接口契约。 */
 @RestControllerAdvice
@@ -49,6 +51,26 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> badState(IllegalStateException ex, HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(ApiError.of("VERSION_CONFLICT", safeMessage(ex), RequestIdFilter.current(request)));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiError> fileTooLarge(MaxUploadSizeExceededException ex, HttpServletRequest request) {
+        if (!fileRequest(request)) return other(ex, request);
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(ApiError.of("FILE_TOO_LARGE", "文件超过大小限制", RequestIdFilter.current(request)));
+    }
+
+    // Multipart parsing precedes handler selection, so controller-scoped advice cannot handle it.
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ApiError> invalidFileUpload(MultipartException ex, HttpServletRequest request) {
+        if (!fileRequest(request)) return other(ex, request);
+        return ResponseEntity.badRequest().body(ApiError.of("INVALID_FILE_UPLOAD",
+                "请提交有效的 multipart/form-data 文件字段 file", RequestIdFilter.current(request)));
+    }
+
+    private static boolean fileRequest(HttpServletRequest request) {
+        String path = request.getServletPath();
+        return "/api/files".equals(path) || (path != null && path.startsWith("/api/files/"));
     }
 
     @ExceptionHandler(Exception.class)

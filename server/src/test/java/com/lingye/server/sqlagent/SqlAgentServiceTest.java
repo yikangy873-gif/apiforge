@@ -22,6 +22,18 @@ class SqlAgentServiceTest {
     static final String ORIGIN = "http://localhost:15173";
     static final String ACTOR = "local-developer";
 
+    @Test void putAndDeleteKeepTheirMethodsInAgentContext() throws Exception {
+        try (Fixture f = new Fixture()) {
+            for (String method : List.of("PUT", "DELETE")) {
+                ObjectNode body = draft().put("idempotencyKey", "method-" + method);
+                ((ObjectNode)body.path("draft")).put("method", method);
+                f.create(body);
+                assertEquals(method, f.requests.getLast().path("context").path("requestMethod").asString());
+                assertEquals("dotted", f.requests.getLast().path("context").path("requestPathStyle").asString());
+            }
+        }
+    }
+
     @Test void workbenchContextAlwaysSelectsTheServerOwnedQueryPlanMode() throws Exception {
         try (Fixture f = new Fixture()) {
             for (String mode : List.of("", "generate", "discuss")) {

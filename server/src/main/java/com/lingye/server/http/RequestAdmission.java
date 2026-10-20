@@ -101,6 +101,7 @@ public final class RequestAdmission {
 
     public static boolean management(String path) {
         return "/api/sql/agent/status".equals(path) || "/api/sql/analyze".equals(path) || "/api/sql/tables".equals(path)
+                || "/api/files".equals(path) || path.startsWith("/api/files/")
                 || "/api/apps".equals(path) || path.startsWith("/api/apps/")
                 || "/api/datasources".equals(path) || path.startsWith("/api/datasources/")
                 || "/api/cache/published/status".equals(path) || "/api/cache/published/refresh-all".equals(path)

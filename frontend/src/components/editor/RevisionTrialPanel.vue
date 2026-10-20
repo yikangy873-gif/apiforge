@@ -8,6 +8,7 @@ import * as api from '../../api/client'
 import CodeEditor from '../CodeEditor.vue'
 import { contractPayload } from '../../publishedContract'
 import { validRevisionNumber, revisionVersion } from '../../revisionNumber'
+import { scriptRequiresExternalCalls } from '../../scriptResponse'
 import {
   trialCandidates,
   defaultSelectedRevision,
@@ -51,6 +52,7 @@ const trialError = ref('')
 const trialOutcome = ref<'passed' | 'failed' | 'unknown' | null>(null)
 const trialDurationMs = ref<number | null>(null)
 const trialHttpStatus = ref<number | null>(null)
+const allowExternalCalls = ref(false)
 
 let sequence = 0
 
@@ -96,6 +98,7 @@ function clearTrial() {
   trialOutcome.value = null
   trialDurationMs.value = null
   trialHttpStatus.value = null
+  allowExternalCalls.value = false
   inputProblem.value = ''
 }
 
@@ -218,6 +221,9 @@ async function runTrial() {
       payload: parsed.payload,
       headers: parsed.headers,
       query: parsed.query,
+      allowExternalCalls: scriptRequiresExternalCalls(detail.value.responseScript)
+        ? allowExternalCalls.value
+        : undefined,
     }, detail.value.timeoutSec)
     if (token !== sequence) return
     trialResult.value = res
@@ -442,6 +448,10 @@ function panelDetailTitle(detail: { revisionNumber?: unknown; revisionId?: strin
                 </div>
               </div>
               <div class="subhead-right">
+                <label v-if="scriptRequiresExternalCalls(detail.responseScript)" class="external-call-consent">
+                  <input v-model="allowExternalCalls" type="checkbox" />
+                  允许本次外部 HTTP 调用
+                </label>
                 <button
                   type="button"
                   class="btn ghost btn-sm"

@@ -42,4 +42,21 @@ export const GROOVY_EXAMPLES: GroovyExample[] = [
     description: '包装包含业务状态码与数据体的 HTTP 响应对象',
     code: 'return [code: 200, data: rows]',
   },
+  {
+    id: 'http-request-pure',
+    title: '纯 HTTP 调用（请求组装）',
+    description: '请求前从 request/params 组装 body 后调用 http.request，无须绑定 SQL 数据源',
+    code: "def payload = [orderId: request.body?.orderId, source: 'lingye']\ndef res = http.request([method: 'POST', url: 'https://api.example.com/orders', body: payload])\nreturn [code: res.status, data: res.body]",
+  },
+  {
+    id: 'http-request-sql',
+    title: '外部 HTTP 与 SQL 结果拼接',
+    description: '先调用 http.request 再把外部响应与数据库查询结果（rows）拼接返回',
+    code: "def extRes = http.request([method: 'GET', url: 'https://api.example.com/extra'])\nreturn [code: 200, external: extRes.body, localData:rows]",
+  },
 ]
+
+export function scriptRequiresExternalCalls(script: string | null | undefined): boolean {
+  if (!script || typeof script !== 'string') return false
+  return /\bhttp\s*\.\s*request\b/.test(script)
+}

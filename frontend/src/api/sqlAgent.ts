@@ -1,5 +1,5 @@
 import { ApiError } from './client'
-import type { EndpointInput, Endpoint, ParamRow, ResponseShape } from '../types'
+import type { EndpointInput, Endpoint, ParamRow, ResponseShape, HttpMethod } from '../types'
 
 function apiBase(): string {
   const configured = import.meta.env.VITE_API_BASE
@@ -27,7 +27,7 @@ export interface SqlAgentStatus {
 
 export interface SqlAgentDraftSubset {
   mode: 'script'
-  method: 'GET' | 'POST'
+  method: HttpMethod
   datasourceId: string | null
   rowVersion: number
   sql: string

@@ -25,6 +25,7 @@ public final class ContractServer implements AutoCloseable {
     private final com.lingye.server.metadata.MetadataService metadata;
     private final com.lingye.server.sqlagent.SqlAgentService sqlAgent;
     private final com.lingye.server.sqlagent.SqlAgentHttp sqlAgentHttp;
+    private final com.lingye.server.files.FileResourceLegacyHttp fileHttp;
     private final RequestAdmission admission;
     private final java.util.concurrent.ExecutorService requests;
     private final ResponseIoGuard responseIo;
@@ -37,7 +38,14 @@ public final class ContractServer implements AutoCloseable {
     }
 
     public ContractServer(Platform platform, RequestAdmission.Limits limits, com.lingye.server.sqlagent.SqlAgentSettings settings) {
+        this(platform, limits, settings, com.lingye.server.files.FileResourceProperties.configured());
+    }
+
+    public ContractServer(Platform platform, RequestAdmission.Limits limits, com.lingye.server.sqlagent.SqlAgentSettings settings,
+                          com.lingye.server.files.FileResourceProperties fileProperties) {
+        var fileService = new com.lingye.server.files.FileResourceService(fileProperties, platform.dataDirectory());
         this.responseIo = new ResponseIoGuard(ResponseIoGuard.Settings.configured());
+        this.fileHttp = new com.lingye.server.files.FileResourceLegacyHttp(fileService, responseIo);
         this.platform = platform;
         this.metadata = new com.lingye.server.metadata.MetadataService(platform);
         this.sqlAgent = new com.lingye.server.sqlagent.SqlAgentService(settings,
@@ -92,6 +100,10 @@ public final class ContractServer implements AutoCloseable {
         if (path == null || path.isBlank()) path = exchange.getRequestURI().getPath();
         String query = exchange.getRequestURI().getRawQuery();
         String requestId = resolveRequestId(exchange);
+        if (fileHttp.matches(path)) {
+            fileHttp.handle(exchange, requestId);
+            return;
+        }
         try {
             if (com.lingye.server.sqlagent.SqlAgentHttp.matches(path)) {
                 var local = new com.lingye.server.sqlagent.LocalRequest(clientAddress(exchange), singleHeader(exchange, "Host"),
@@ -102,7 +114,7 @@ public final class ContractServer implements AutoCloseable {
                 else write(exchange, response.status(), response.body(), requestId, true);
                 return;
             }
-            if (!RequestAdmission.management(path) && ("GET".equals(method) || "POST".equals(method))) {
+            if (!RequestAdmission.management(path) && java.util.Set.of("GET", "POST", "PUT", "DELETE").contains(method)) {
                 Map<String, Object> headers = new LinkedHashMap<>();
                 exchange.getRequestHeaders().forEach((k, v) -> headers.put(k.toLowerCase(java.util.Locale.ROOT), v.isEmpty() ? "" : v.getFirst()));
                 Platform.InvocationResponse response = platform.openHttp(method, path, read(exchange, false), query, headers, clientAddress(exchange), requestId);

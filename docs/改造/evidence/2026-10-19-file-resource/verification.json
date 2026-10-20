@@ -1,0 +1,96 @@
+{
+  "date": "2026-10-19",
+  "baseCommit": "11a5c0b",
+  "fullRun": {
+    "command": "LC_ALL=C LINGYE_PG_BIN=/opt/homebrew/opt/postgresql@16/bin /Users/yangyikang/tools/apache-maven-3.9.9/bin/mvn -f server/pom.xml clean verify",
+    "exitCode": 1,
+    "totals": {
+      "tests": 578,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0
+    },
+    "failedSuites": [
+      {
+        "name": "com.lingye.server.store.AppEndpointDeletionPostgresTest",
+        "tests": 4,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "time": "12.29"
+      }
+    ]
+  },
+  "fileSuites": [
+    {
+      "name": "com.lingye.server.files.FileResourceBootTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "time": "0.276"
+    },
+    {
+      "name": "com.lingye.server.files.FileResourceContractTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "time": "0.09"
+    },
+    {
+      "name": "com.lingye.server.files.FileResourceControllerTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "time": "0.01"
+    },
+    {
+      "name": "com.lingye.server.files.FileResourceHttpTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "time": "0.038"
+    },
+    {
+      "name": "com.lingye.server.files.FileResourceLegacyHttpTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "time": "0.101"
+    },
+    {
+      "name": "com.lingye.server.files.FileResourceServiceTest",
+      "tests": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "time": "0.019"
+    }
+  ],
+  "postgresRerun": {
+    "command": "LC_ALL=C LINGYE_PG_BIN=/opt/homebrew/opt/postgresql@16/bin /Users/yangyikang/tools/apache-maven-3.9.9/bin/mvn -f server/pom.xml -Dtest=AppEndpointDeletionPostgresTest verify",
+    "exitCode": 0,
+    "totals": {
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "package": {
+    "path": "server/target/lingye-server-0.1.0-SNAPSHOT.jar",
+    "sha256": "b1874d596e511138963ea78a61133a45af5a51703dc0963a53d03d953ba74945",
+    "fileApiClassesPresent": true
+  },
+  "remainingTestProcesses": [],
+  "runtimeUpdated": false,
+  "runtimeBeforeAndAfter": {
+    "pid": 13990,
+    "classesDirectory": "scripts/run/backend-releases/20261019-route-cache-rollback/classes",
+    "port": 18080
+  }
+}

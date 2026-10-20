@@ -1,0 +1,118 @@
+{
+  "date": "2026-10-20T09:58:30.362641+08:00",
+  "reason": "用户取消在编辑页配置文件接口，要求撤回本轮改动",
+  "restoredScope": "独立 LOCAL /api/files MVP；取消可配置文件模式及 MinIO/SFTP 扩展",
+  "frontendMatchesHead": true,
+  "frontendTests": {
+    "files": 56,
+    "tests": 676,
+    "failures": 0,
+    "buildPassed": true
+  },
+  "backendTests": {
+    "scope": "com.lingye.server.files.*Test clean verify",
+    "tests": 24,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "buildPassed": true
+  },
+  "compiledFilesMatchOriginalMvp": 234,
+  "extraCompiledFiles": 0,
+  "runtime": {
+    "pid": 64822,
+    "release": "scripts/run/backend-releases/20261020-file-resource-mvp/classes",
+    "remoteDependenciesRemoved": true
+  },
+  "httpChecks": [
+    {
+      "case": "upload 文件验收-二进制.bin",
+      "status": 201
+    },
+    {
+      "case": "download 文件验收-二进制.bin",
+      "status": 200
+    },
+    {
+      "case": "missing token upload",
+      "status": 401,
+      "code": "UNAUTHORIZED"
+    },
+    {
+      "case": "missing token download",
+      "status": 401,
+      "code": "UNAUTHORIZED"
+    },
+    {
+      "case": "wrong token upload",
+      "status": 401,
+      "code": "UNAUTHORIZED"
+    },
+    {
+      "case": "wrong token download",
+      "status": 401,
+      "code": "UNAUTHORIZED"
+    },
+    {
+      "case": "upload exact-10MiB.bin",
+      "status": 201
+    },
+    {
+      "case": "download exact-10MiB.bin",
+      "status": 200
+    },
+    {
+      "case": "10MiB plus one byte",
+      "status": 413,
+      "code": "FILE_TOO_LARGE"
+    },
+    {
+      "case": "empty file",
+      "status": 400
+    },
+    {
+      "case": "missing file field",
+      "status": 400
+    },
+    {
+      "case": "unknown resource",
+      "status": 404,
+      "code": "NOT_FOUND"
+    }
+  ],
+  "temporaryResourcesCleaned": true,
+  "managementResponsesUnchanged": true,
+  "protectedConfigsUnchanged": true,
+  "priorBusinessCounts": {
+    "apps": 7,
+    "datasources": 4,
+    "endpoints": 2
+  },
+  "followupAudit": {
+    "date": "2026-10-20T10:02:28.104152+08:00",
+    "frontendTrackedMatchesHead": true,
+    "frontendUntrackedFiles": 0,
+    "compiledAndRuntimeManifestFiles": 234,
+    "cancelledClassesInJar": 0,
+    "cancelledFeaturesInFrontendBuild": 0,
+    "readOnlyBrowserChecks": [
+      {
+        "page": "existing",
+        "originalScriptMode": true,
+        "fileControlsAbsent": true
+      },
+      {
+        "page": "new",
+        "originalScriptMode": true,
+        "fileControlsAbsent": true
+      }
+    ],
+    "browserErrors": [],
+    "browserClosed": true,
+    "browserProcessesRemaining": 0,
+    "cancelledSourceBackupsRemoved": true,
+    "inactiveCancelledReleaseRemoved": true,
+    "managementResponsesUnchanged": true,
+    "protectedConfigsUnchanged": true
+  }
+}

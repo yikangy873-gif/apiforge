@@ -1,11 +1,11 @@
-import type { ParamRow, ScriptTestResult, FlowFields, PathMode } from './types'
+import type { ParamRow, ScriptTestResult, FlowFields, PathMode, HttpMethod } from './types'
 import { extractPlaceholderName, invokeRequestPath, readResultCodes, responseTemplateError } from './open/call'
 import { effectiveRequestPath } from './endpointRoute'
 
 export interface PublishedContract extends FlowFields {
   revisionId: string
   revisionNumber?: number | null
-  method: 'GET' | 'POST'
+  method: HttpMethod
   path: string
   pathMode?: PathMode
   successHttpStatus?: number
@@ -98,7 +98,8 @@ export function requestExample(contract: PublishedContract): string {
     const path = requestPath + (encoded ? (requestPath.includes('?') ? '&' : '?') + encoded : '')
     return `GET ${path}`
   }
-  return `POST ${requestPath}\nContent-Type: ${contract.contentType}\n\n${JSON.stringify(payload, null, 2)}`
+  const method = contract.method || 'POST'
+  return `${method} ${requestPath}\nContent-Type: ${contract.contentType}\n\n${JSON.stringify(payload, null, 2)}`
 }
 
 /** Copyable shell command for the selected snapshot; quote JSON and URLs literally. */

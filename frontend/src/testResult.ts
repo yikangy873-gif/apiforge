@@ -19,6 +19,7 @@ export function transactionStatusLabel(status: string | undefined): string {
   if (status === 'rolled_back') return '已回滚'
   if (status === 'committed') return '已提交'
   if (status === 'active') return '执行中'
+  if (status === 'not_applicable') return '不适用（无 SQL）'
   return status || '未知'
 }
 

@@ -1,3 +1,5 @@
+import type { HttpMethod } from '../types'
+
 export interface StatementView {
   index: number
   readWrite: '读' | '写' | '不支持'
@@ -480,7 +482,7 @@ export function scriptParams(sql: string): string[] {
 }
 
 export function analyzeScript(sql: string, opts: {
-  method: 'GET' | 'POST'
+  method: HttpMethod
   maxAffectedRows: number
 }): ScriptAnalysis {
   const pieces = splitSql(sql)

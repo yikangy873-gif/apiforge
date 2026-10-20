@@ -15,6 +15,7 @@ import type {
   EndpointUpdateInput,
   EndpointSummary,
   RealScriptTest,
+  HttpMethod,
 } from '../types'
 
 export interface Kv {
@@ -420,7 +421,7 @@ function normalizeInput(body: EndpointInput): EndpointInput {
   return {
     name: body.name.trim(),
     path: body.path.trim(),
-    method: body.method === 'GET' ? 'GET' : 'POST',
+    method: (['GET', 'POST', 'PUT', 'DELETE'].includes(body.method) ? body.method : 'POST') as HttpMethod,
     datasourceId: body.datasourceId,
     jsonExample: body.jsonExample,
     params: body.params.map((item) => ({

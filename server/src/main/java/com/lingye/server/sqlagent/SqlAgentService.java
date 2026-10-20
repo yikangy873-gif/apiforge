@@ -353,7 +353,7 @@ public final class SqlAgentService implements AutoCloseable {
         JsonNode draft = body.path("draft");
         fields(draft, "mode", "method", "datasourceId", "rowVersion", "sourceRevision", "sql", "params", "jsonExample", "responseShape", "responseTemplate", "responseEncoding", "responseScript");
         require("script".equals(draft.path("mode").asString()), "SQL Agent 仅支持 SQL 脚本接口");
-        require(Set.of("GET", "POST").contains(draft.path("method").asString()), "method 必须为 GET 或 POST");
+        require(Set.of("GET", "POST", "PUT", "DELETE").contains(draft.path("method").asString()), "method 必须为 GET、POST、PUT 或 DELETE");
         for (String name : List.of("sql", "jsonExample", "responseShape", "responseTemplate", "responseEncoding")) require(draft.path(name).isString(), "draft." + name + " 必须为字符串");
         if(draft.has("responseScript")) require(draft.path("responseScript").isString() && bytes(draft.path("responseScript"))<=20000,"draft.responseScript 必须是有界文本");
         require(draft.path("sql").asString().length() <= 100000 && draft.path("params").isArray() && draft.path("params").size() <= 100, "草稿 SQL 或参数超过限制");

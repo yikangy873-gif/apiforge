@@ -42,6 +42,12 @@ management:
 lingye:
   # 也可用环境变量 LINGYE_DATA；两者都空则启动失败
   data: ${LINGYE_DATA:}
+  files:
+    # 独立文件资源存储；为空时使用 ${LINGYE_DATA}/files
+    storage: ${LINGYE_FILE_STORAGE_DIR:}
+    max-bytes: ${LINGYE_FILE_MAX_BYTES:10485760}
+    # 文件接口独立使用 Bearer 令牌；为空时文件接口返回未配置
+    access-token: ${LINGYE_FILE_ACCESS_TOKEN:}
 
 logging:
   pattern:
