@@ -24,7 +24,7 @@ final class CatalogCodec {
     static Platform.App readApp(JsonNode node) {
         Platform.App app = new Platform.App(node.path("id").asString(), node.path("name").asString(), node.path("code").asString(),
                 node.path("createdAt").asString(), node.path("updatedAt").asString());
-        app.rowVersion = Platform.storedRowVersion(node, 1);
+        app.rowVersion = RowVersions.stored(node, 1);
         return app;
     }
 

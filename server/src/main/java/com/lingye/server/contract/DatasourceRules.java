@@ -102,7 +102,7 @@ final class DatasourceRules {
         source.passwordCipher = node.path("passwordCipher").asString();
         source.forceStale = node.path("forceStale").asBoolean(false);
         source.configVersion = node.path("configVersion").asLong(1);
-        source.rowVersion = Platform.storedRowVersion(node, source.configVersion);
+        source.rowVersion = RowVersions.stored(node, source.configVersion);
         source.invalidatedAt = node.path("invalidatedAt").isNull() || node.path("invalidatedAt").asString().isBlank() ? null : Instant.parse(node.path("invalidatedAt").asString());
         return source;
     }

@@ -855,8 +855,8 @@ public final class Platform implements AutoCloseable {
     private synchronized Map<String, Object> updateAppLocal(String id, JsonNode body) {
         App app = requireApp(id);
         List<String> oldPublishedPaths = endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).map(this::publishedRoutePath).filter(Objects::nonNull).toList();
-        requireCurrentRowVersion(body, app.rowVersion);
-        long updatedVersion = nextRowVersion(app.rowVersion);
+        RowVersions.requireCurrent(body, app.rowVersion);
+        long updatedVersion = RowVersions.next(app.rowVersion);
         String name = requiredName(body, "应用名称");
         String code = requiredCode(body, id);
         String oldName = app.name;
@@ -959,8 +959,8 @@ public final class Platform implements AutoCloseable {
     private synchronized Map<String, Object> updateSourceLocal(String id, JsonNode body) {
         Source previous = requireSource(id);
         Source source = sourceSnapshot(id);
-        requireCurrentRowVersion(body, source.rowVersion);
-        long updatedVersion = nextRowVersion(source.rowVersion);
+        RowVersions.requireCurrent(body, source.rowVersion);
+        long updatedVersion = RowVersions.next(source.rowVersion);
         DatasourceRules.Draft draft = DatasourceRules.draft(body, source, secrets);
         boolean materialChanged = DatasourceRules.changed(source, draft, secrets);
         if (materialChanged) source.configVersion++;
@@ -1012,9 +1012,9 @@ public final class Platform implements AutoCloseable {
         for (int index = 0; index < endpoints.size(); index++) {
             Endpoint previous = endpoints.get(index);
             if (!Objects.equals(sourceId, previous.datasourceId)
-                    || findRevisionSnapshot(previous, previous.revisionId) == null) continue;
+                    || RevisionHistory.find(previous, previous.revisionId) == null) continue;
             Endpoint endpoint = endpointNode(mapper.valueToTree(endpointRecord(previous)));
-            endpoint.rowVersion = nextRowVersion(previous.rowVersion);
+            endpoint.rowVersion = RowVersions.next(previous.rowVersion);
             endpoint.revisionId = id();
             endpoint.revisionNumber = null;
             endpoint.updatedAt = now();
@@ -1037,7 +1037,7 @@ public final class Platform implements AutoCloseable {
     private Map<String, Object> invalidateLocal(String id) {
         Source source = requireSource(id);
         long previousVersion = source.rowVersion;
-        source.rowVersion = nextRowVersion(source.rowVersion);
+        source.rowVersion = RowVersions.next(source.rowVersion);
         try { save(); } catch (RuntimeException error) { source.rowVersion = previousVersion; throw error; }
         note("datasource.invalidate", source.name, "ignored-active-preserved");
         Map<String, Object> view = sourceView(source);
@@ -1050,7 +1050,7 @@ public final class Platform implements AutoCloseable {
     private synchronized Map<String, Object> invalidateActiveLocal(String id) {
         Source previous = requireSource(id);
         Source source = sourceSnapshot(id);
-        source.rowVersion = nextRowVersion(source.rowVersion);
+        source.rowVersion = RowVersions.next(source.rowVersion);
         source.configVersion++;
         source.forceStale = true;
         source.status = "stale";
@@ -1090,7 +1090,7 @@ public final class Platform implements AutoCloseable {
                     endpoint.testedStamp = null;
                     endpoint.outputFields = List.of();
                     endpoint.lastTest = null;
-                    clearPublished(endpoint);
+                    RevisionHistory.clearPublished(endpoint);
                 }
             }
         }
@@ -1121,14 +1121,14 @@ public final class Platform implements AutoCloseable {
 
     private synchronized Map<String, Object> updateEndpointLocal(String appId, String id, JsonNode body) {
         Endpoint current = requireEndpoint(appId, id);
-        requireCurrentRowVersion(body, current.rowVersion);
-        long updatedVersion = nextRowVersion(current.rowVersion);
+        RowVersions.requireCurrent(body, current.rowVersion);
+        long updatedVersion = RowVersions.next(current.rowVersion);
         Endpoint next = endpointFrom(appId, id, body, current);
         boolean changed = !Objects.equals(ConfigFingerprint.of(current), ConfigFingerprint.of(next));
         next.createdAt = current.createdAt;
         // 发布快照独立保存：改草稿不影响线上（修 S04）
-        copyPublished(current, next);
-        next.revisionHistory = copyHistory(current.revisionHistory);
+        RevisionHistory.copyPublished(current, next);
+        next.revisionHistory = RevisionHistory.copyHistory(current.revisionHistory);
         next.revisionSeq = current.revisionSeq;
         if (changed) {
             // 保存只换当前草稿。不可变快照只在发布成功时写入。
@@ -1318,9 +1318,9 @@ public final class Platform implements AutoCloseable {
             try {
                 // Only a successful publication owns a public version number.
                 // Retrying an already published revision reuses its existing number.
-                if (endpoint.revisionNumber == null) endpoint.revisionNumber = allocateNext(endpoint);
+                if (endpoint.revisionNumber == null) endpoint.revisionNumber = RevisionHistory.allocateNext(endpoint);
                 endpoint.testedRevisionNumber = endpoint.revisionNumber;
-                rememberRevision(endpoint, endpoint); // 发布瞬间归档当前修订
+                RevisionHistory.remember(endpoint, endpoint.revisionId, () -> snapshotOf(endpoint)); // 发布瞬间归档当前修订
                 endpoint.published = true;
                 endpoint.publishedAt = now();
                 endpoint.publishedStamp = ConfigFingerprint.of(endpoint);
@@ -1365,7 +1365,7 @@ public final class Platform implements AutoCloseable {
         boolean was = endpoint.published;
         String publishedPath = publishedRoutePath(endpoint);
         PublishedMemory before = PublishedMemory.capture(endpoint);
-        clearPublished(endpoint);
+        RevisionHistory.clearPublished(endpoint);
         endpoint.updatedAt = now();
         try {
             save();
@@ -1389,8 +1389,8 @@ public final class Platform implements AutoCloseable {
      */
     private synchronized Map<String, Object> rollbackLocal(String appId, String id, JsonNode body) {
         Endpoint endpoint = requireEndpoint(appId, id);
-        requireCurrentRowVersion(body, endpoint.rowVersion);
-        long updatedVersion = nextRowVersion(endpoint.rowVersion);
+        RowVersions.requireCurrent(body, endpoint.rowVersion);
+        long updatedVersion = RowVersions.next(endpoint.rowVersion);
         String targetRev = body == null ? "" : body.path("revisionId").asString("").trim();
         if (targetRev.isEmpty() && body != null && body.has("releaseId")) {
             targetRev = body.path("releaseId").asString("").trim();
@@ -1398,7 +1398,7 @@ public final class Platform implements AutoCloseable {
         if (targetRev.isEmpty()) {
             throw RuleException.bad("请选择要恢复的历史修订；发布请使用 publish 并提供 expectedRevisionId", "revisionId");
         }
-        PublishedSnapshot snap = findRevisionSnapshot(endpoint, targetRev);
+        PublishedSnapshot snap = RevisionHistory.find(endpoint, targetRev);
         if (snap == null) {
             throw RuleException.notFound("找不到修订 " + targetRev);
         }
@@ -1431,8 +1431,8 @@ public final class Platform implements AutoCloseable {
      */
     private synchronized Map<String, Object> rollbackAndPublishLocal(String appId, String id, JsonNode body) {
         Endpoint current = requireEndpoint(appId, id);
-        requireCurrentRowVersion(body, current.rowVersion);
-        long updatedVersion = nextRowVersion(current.rowVersion);
+        RowVersions.requireCurrent(body, current.rowVersion);
+        long updatedVersion = RowVersions.next(current.rowVersion);
         String targetRev = body == null ? "" : body.path("revisionId").asString("").trim();
         if (targetRev.isEmpty() && body != null && body.has("releaseId")) {
             targetRev = body.path("releaseId").asString("").trim();
@@ -1443,13 +1443,13 @@ public final class Platform implements AutoCloseable {
         if (targetRev.equals(current.revisionId)) {
             throw RuleException.bad("当前草稿不能作为历史版本直接回退", "revisionId");
         }
-        PublishedSnapshot target = findRevisionSnapshot(current, targetRev);
+        PublishedSnapshot target = RevisionHistory.find(current, targetRev);
         if (target == null) throw RuleException.notFound("找不到修订 " + targetRev);
 
         Endpoint previous = current;
         Endpoint next = endpointNode(mapper.valueToTree(endpointRecord(previous)));
         applySnapshotAsNewDraft(next, target);
-        next.revisionNumber = allocateNext(next);
+        next.revisionNumber = RevisionHistory.allocateNext(next);
         next.testStatus = "passed";
         next.testedRevisionId = next.revisionId;
         next.testedRevisionNumber = next.revisionNumber;
@@ -1465,7 +1465,7 @@ public final class Platform implements AutoCloseable {
         next.publishedSnapshot = snapshotOf(next);
         next.updatedAt = next.publishedAt;
         next.rowVersion = updatedVersion;
-        rememberRevision(next, next);
+        RevisionHistory.remember(next, next.revisionId, () -> snapshotOf(next));
         ensureRoutesUnique();
         String callUrl = buildCallUrl(next);
         String requestPath = publishedRoutePath(next);
@@ -1498,14 +1498,14 @@ public final class Platform implements AutoCloseable {
         String appCode = requireApp(endpoint.appId).code;
         for (PublishedSnapshot snap : endpoint.revisionHistory) {
             if (snap == null || snap.revisionId == null || !seen.add(snap.revisionId)) continue;
-            rows.add(revisionSummary(snap, snap.revisionId.equals(endpoint.publishedRevisionId), false, appCode));
+            rows.add(RevisionHistory.summary(snap, snap.revisionId.equals(endpoint.publishedRevisionId), false, appCode));
         }
         if (endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.revisionId != null
                 && seen.add(endpoint.publishedSnapshot.revisionId)) {
-            rows.add(revisionSummary(endpoint.publishedSnapshot, true, false, appCode));
+            rows.add(RevisionHistory.summary(endpoint.publishedSnapshot, true, false, appCode));
         }
         if (endpoint.revisionId != null && seen.add(endpoint.revisionId)) {
-            rows.add(revisionSummary(snapshotOf(endpoint), endpoint.revisionId.equals(endpoint.publishedRevisionId), true, appCode));
+            rows.add(RevisionHistory.summary(snapshotOf(endpoint), endpoint.revisionId.equals(endpoint.publishedRevisionId), true, appCode));
         }
         return rows;
     }
@@ -1532,7 +1532,7 @@ public final class Platform implements AutoCloseable {
     private RevisionTrial captureRevision(String appId, String endpointId, String revisionId, boolean prepareWorkflow) {
         Endpoint endpoint = requireEndpoint(appId, endpointId);
         if (revisionId == null || revisionId.isBlank()) throw RuleException.notFound("找不到修订");
-        PublishedSnapshot snap = findRevisionSnapshot(endpoint, revisionId);
+        PublishedSnapshot snap = RevisionHistory.find(endpoint, revisionId);
         if (snap == null) throw RuleException.notFound("找不到修订 " + revisionId);
         String mode = snap.mode == null || snap.mode.isBlank() ? "script" : snap.mode;
         String pathMode = snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode;
@@ -2035,61 +2035,6 @@ public final class Platform implements AutoCloseable {
                 resultText(body, "failureMessage", endpoint.failureMessage, "失败", 80, "失败说明"), responseEncoding(body, endpoint), responseScript(body, endpoint));
     }
 
-    private static void clearPublished(Endpoint endpoint) {
-        endpoint.published = false;
-        endpoint.publishedAt = null;
-        endpoint.publishedStamp = null;
-        endpoint.publishedRevisionId = null;
-        endpoint.publishedRevisionNumber = null;
-        endpoint.publishedSnapshot = null;
-    }
-
-    private static void copyPublished(Endpoint from, Endpoint to) {
-        to.extensions = from.extensions;
-        to.published = from.published;
-        to.publishedAt = from.publishedAt;
-        to.publishedStamp = from.publishedStamp;
-        to.publishedRevisionId = from.publishedRevisionId;
-        to.publishedRevisionNumber = from.publishedRevisionNumber;
-        to.publishedSnapshot = from.publishedSnapshot;
-        to.rowVersion = from.rowVersion;
-        to.revisionSeq = from.revisionSeq;
-        to.revisionHistory = copyHistory(from.revisionHistory);
-    }
-
-    private static List<PublishedSnapshot> copyHistory(List<PublishedSnapshot> history) {
-        if (history == null || history.isEmpty()) return new ArrayList<>();
-        return new ArrayList<>(history);
-    }
-
-    private static final int REVISION_HISTORY_CAP = 50;
-
-    /** 仅发布成功时归档。同 revisionId 不重复，也不改写已有快照。保存和回退不能调用。 */
-    private void rememberRevision(Endpoint owner, Endpoint source) {
-        if (owner.revisionHistory == null) owner.revisionHistory = new ArrayList<>();
-        if (source == null || source.revisionId == null || source.revisionId.isBlank()) return;
-        for (PublishedSnapshot existing : owner.revisionHistory) {
-            if (source.revisionId.equals(existing.revisionId)) return;
-        }
-        owner.revisionHistory.add(snapshotOf(source));
-        while (owner.revisionHistory.size() > REVISION_HISTORY_CAP) {
-            owner.revisionHistory.remove(0);
-        }
-    }
-
-    private PublishedSnapshot findRevisionSnapshot(Endpoint endpoint, String revisionId) {
-        if (revisionId == null || revisionId.isBlank()) return null;
-        if (endpoint.revisionHistory != null) {
-            for (PublishedSnapshot snap : endpoint.revisionHistory) {
-                if (revisionId.equals(snap.revisionId)) return snap;
-            }
-        }
-        if (endpoint.publishedSnapshot != null && revisionId.equals(endpoint.publishedSnapshot.revisionId)) {
-            return endpoint.publishedSnapshot;
-        }
-        return null;
-    }
-
     /** 历史快照 → 新草稿；不改 published*；测试状态重置。 */
     private void applySnapshotAsNewDraft(Endpoint endpoint, PublishedSnapshot snap) {
         if (!Objects.equals(endpoint.datasourceId, snap.datasourceId)) {
@@ -2126,136 +2071,6 @@ public final class Platform implements AutoCloseable {
         endpoint.testedRevisionId = null;
         endpoint.outputFields = List.of();
         endpoint.lastTest = null;
-    }
-
-    private Map<String, Object> revisionSummary(PublishedSnapshot snap, boolean published, boolean currentDraft, String appCode) {
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("revisionId", snap.revisionId);
-        row.put("revisionNumber", snap.revisionNumber);
-        row.put("mode",snap.mode); row.put("workflow",snap.workflow); row.put("responseMapping",snap.responseMapping); row.put("frozenWorkflow",snap.frozenWorkflow);
-        row.put("stamp", snap.stamp);
-        row.put("method", snap.method);
-        row.put("path", snap.path);
-        row.put("pathMode", snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode);
-        row.put("successHttpStatus", snap.successHttpStatus == 0 ? 200 : snap.successHttpStatus);
-        row.put("transport", com.lingye.server.http.EndpointTransport.stored(snap.transport));
-        row.put("requestPath", EndpointRoutePolicy.requestPath(appCode, snap.pathMode, snap.path));
-        row.put("sqlPreview", snap.sql == null ? "" : (snap.sql.length() > 120 ? snap.sql.substring(0, 120) + "…" : snap.sql));
-        row.put("published", published);
-        row.put("currentDraft", currentDraft);
-        return row;
-    }
-
-    /** All configuration writers must use the editing version they originally loaded. */
-    private static void requireCurrentRowVersion(JsonNode body, long currentVersion) {
-        JsonNode primary = body == null ? null : body.get("rowVersion");
-        JsonNode alias = body == null ? null : body.get("row_version");
-        long expected = validRowVersion(primary == null ? alias : primary);
-        if (primary != null && alias != null && validRowVersion(alias) != expected)
-            throw RuleException.bad("rowVersion 与 row_version 不一致", "rowVersion");
-        if (expected != currentVersion)
-            throw RuleException.versionConflict("配置已被他人更新，请刷新后重试（rowVersion=" + currentVersion + "）", currentVersion);
-    }
-
-    private static long validRowVersion(JsonNode node) {
-        if (node == null || !node.isIntegralNumber() || node.bigIntegerValue().signum() <= 0
-                || node.bigIntegerValue().compareTo(java.math.BigInteger.valueOf(CatalogCodec.MAX_SAFE_REVISION)) > 0)
-            throw RuleException.bad("rowVersion 必须是 1 到 9007199254740991 的整数", "rowVersion");
-        return node.asLong();
-    }
-
-    private static long nextRowVersion(long current) {
-        if (current >= CatalogCodec.MAX_SAFE_REVISION) throw RuleException.bad("rowVersion 已达到最大值", "rowVersion");
-        return current + 1;
-    }
-
-    /** JSON catalogs written before editing versions existed inherit their previous stable version. */
-    static long storedRowVersion(JsonNode node, long fallback) {
-        JsonNode value = node.get("rowVersion");
-        return value == null || value.isNull() ? Math.max(1L, fallback) : validRowVersion(value);
-    }
-
-
-    private static void rememberExistingNumber(Map<String, Long> byId, Set<Long> used, String revisionId, Long number) {
-        if (revisionId == null || revisionId.isBlank() || byId.containsKey(revisionId)) return;
-        Long n = CatalogCodec.validRevisionNumber(number);
-        if (n == null || used.contains(n)) return;
-        byId.put(revisionId, n);
-        used.add(n);
-    }
-
-    private static void addRevisionOrder(List<String> order, String revisionId) {
-        if (revisionId == null || revisionId.isBlank() || order.contains(revisionId)) return;
-        order.add(revisionId);
-    }
-
-    private void assignRevisionNumbers(Endpoint endpoint) {
-        Map<String, Long> byId = new LinkedHashMap<>();
-        Set<Long> used = new HashSet<>();
-        List<String> order = new ArrayList<>();
-        if (endpoint.revisionHistory != null) {
-            for (PublishedSnapshot snap : endpoint.revisionHistory) {
-                if (snap == null) continue;
-                rememberExistingNumber(byId, used, snap.revisionId, snap.revisionNumber);
-                addRevisionOrder(order, snap.revisionId);
-            }
-        }
-        if (endpoint.publishedSnapshot != null) {
-            rememberExistingNumber(byId, used, endpoint.publishedSnapshot.revisionId, endpoint.publishedSnapshot.revisionNumber);
-            rememberExistingNumber(byId, used, endpoint.publishedSnapshot.revisionId, endpoint.publishedRevisionNumber);
-            addRevisionOrder(order, endpoint.publishedSnapshot.revisionId);
-        } else {
-            rememberExistingNumber(byId, used, endpoint.publishedRevisionId, endpoint.publishedRevisionNumber);
-            addRevisionOrder(order, endpoint.publishedRevisionId);
-        }
-        // Legacy revisionSeq included draft saves. Recover the publication sequence only
-        // from retained published snapshots; draft/test identities never allocate numbers.
-        long maxKnown = 0L;
-        for (Long n : used) maxKnown = Math.max(maxKnown, n);
-        for (String id : order) {
-            if (byId.containsKey(id)) continue;
-            long n = 1;
-            while (used.contains(n)) n++;
-            byId.put(id, n);
-            used.add(n);
-            maxKnown = Math.max(maxKnown, n);
-        }
-        if (endpoint.revisionHistory != null) {
-            for (PublishedSnapshot snap : endpoint.revisionHistory) {
-                if (snap != null && snap.revisionId != null) snap.revisionNumber = byId.get(snap.revisionId);
-            }
-        }
-        if (endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.revisionId != null) {
-            endpoint.publishedSnapshot.revisionNumber = byId.get(endpoint.publishedSnapshot.revisionId);
-        }
-        endpoint.revisionNumber = endpoint.revisionId == null ? null : byId.get(endpoint.revisionId);
-        endpoint.testedRevisionNumber = endpoint.testedRevisionId == null || endpoint.testedRevisionId.isBlank() ? null : byId.get(endpoint.testedRevisionId);
-        endpoint.publishedRevisionNumber = endpoint.publishedRevisionId == null || endpoint.publishedRevisionId.isBlank() ? null : byId.get(endpoint.publishedRevisionId);
-        endpoint.revisionSeq = maxKnown;
-        if (endpoint.lastTest != null && mapper.readTree(endpoint.lastTest) instanceof ObjectNode summary) {
-            summary.set("revisionNumber", mapper.valueToTree(byId.get(summary.path("revisionId").asString(""))));
-            summary.set("testedRevisionNumber", mapper.valueToTree(byId.get(summary.path("testedRevisionId").asString(""))));
-            endpoint.lastTest = mapper.writeValueAsString(summary);
-        }
-    }
-
-    private static long allocateNext(Endpoint endpoint) {
-        long max = Math.max(0L, endpoint.revisionSeq);
-        if (endpoint.revisionNumber != null) max = Math.max(max, endpoint.revisionNumber);
-        if (endpoint.testedRevisionNumber != null) max = Math.max(max, endpoint.testedRevisionNumber);
-        if (endpoint.publishedRevisionNumber != null) max = Math.max(max, endpoint.publishedRevisionNumber);
-        if (endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.revisionNumber != null) {
-            max = Math.max(max, endpoint.publishedSnapshot.revisionNumber);
-        }
-        if (endpoint.revisionHistory != null) {
-            for (PublishedSnapshot snap : endpoint.revisionHistory) {
-                if (snap != null && snap.revisionNumber != null) max = Math.max(max, snap.revisionNumber);
-            }
-        }
-        long next = max + 1;
-        if (next > CatalogCodec.MAX_SAFE_REVISION) throw RuleException.bad("发布版本号已达上限");
-        endpoint.revisionSeq = next;
-        return next;
     }
 
     private PublishedSnapshot snapshotOf(Endpoint endpoint) { return snapshotOf(endpoint, ConfigFingerprint.of(endpoint)); }
@@ -3066,7 +2881,7 @@ public final class Platform implements AutoCloseable {
                 // Legacy live codes overrode the old snapshot. Freeze that effective behavior once; history is untouched.
                 endpoint.publishedSnapshot = CatalogCodec.freezeLegacyResultCodes(endpoint, endpoint.publishedSnapshot);
             }
-            assignRevisionNumbers(endpoint);
+            RevisionHistory.assignNumbers(endpoint);
             endpoints.add(endpoint);
         }
     }
@@ -3120,7 +2935,7 @@ public final class Platform implements AutoCloseable {
             // 旧目录无 snapshot：用当前字段重建，保证演示已发布接口仍可调
             endpoint.publishedSnapshot = snapshotOf(endpoint, endpoint.publishedStamp);
         }
-        endpoint.rowVersion = storedRowVersion(node, 1);
+        endpoint.rowVersion = RowVersions.stored(node, 1);
         endpoint.revisionHistory = new ArrayList<>();
         if (node.path("revisionHistory").isArray()) {
             for (JsonNode item : node.path("revisionHistory")) {
@@ -3576,7 +3391,7 @@ public final class Platform implements AutoCloseable {
             revisionSeq = endpoint.revisionSeq;
             publishedSnapshot = endpoint.publishedSnapshot;
             updatedAt = endpoint.updatedAt;
-            revisionHistory = copyHistory(endpoint.revisionHistory);
+            revisionHistory = RevisionHistory.copyHistory(endpoint.revisionHistory);
         }
         static PublishedMemory capture(Endpoint endpoint) { return new PublishedMemory(endpoint); }
         void restore(Endpoint endpoint) {
@@ -3590,7 +3405,7 @@ public final class Platform implements AutoCloseable {
             endpoint.revisionSeq = revisionSeq;
             endpoint.publishedSnapshot = publishedSnapshot;
             endpoint.updatedAt = updatedAt;
-            endpoint.revisionHistory = copyHistory(revisionHistory);
+            endpoint.revisionHistory = RevisionHistory.copyHistory(revisionHistory);
         }
     }
 
