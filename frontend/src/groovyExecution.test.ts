@@ -40,10 +40,44 @@ describe('explicit Groovy execution choice', () => {
   it('upgrades only known starter scripts when loading a saved Groovy endpoint', () => {
     const state = new GroovyExecutionChoice(), input = { ...form(), sql: '', responseScript: 'return [code: 200, data: rows]' }
     state.load(input)
-    expect(input.responseScript).toContain('class Handler')
+    expect(input.responseScript).toBe('return [code: 200, data: rows]')
     input.responseScript = 'return [code: 200, data: rows, custom: true]'
     state.load(input)
-    expect(input.responseScript).toContain('custom: true')
+    expect(input.responseScript).toBe('return [code: 200, data: rows, custom: true]')
+  })
+  it('replaces DEFAULT_GROOVY_RESPONSE_SCRIPT with template when switching unsaved endpoint, and restores on switch back', () => {
+    const state = new GroovyExecutionChoice(), input = form()
+    input.responseScript = DEFAULT_GROOVY_RESPONSE_SCRIPT
+    state.switch(input, true)
+    expect(input.responseScript).toBe(groovyEntryTemplate)
+    state.switch(input, false)
+    expect(input.responseScript).toBe(DEFAULT_GROOVY_RESPONSE_SCRIPT)
+  })
+  it('preserves script when switching saved endpoint if current script equals saved script', () => {
+    const state = new GroovyExecutionChoice(), input = form()
+    const saved = 'return rows.singleOrNull()'
+    input.responseScript = saved
+    state.switch(input, true, saved)
+    expect(input.responseScript).toBe(saved)
+  })
+  it('fills default template when switching saved endpoint with empty current script', () => {
+    const state = new GroovyExecutionChoice(), input = form()
+    input.responseScript = ''
+    state.switch(input, true, 'return rows.singleOrNull()')
+    expect(input.responseScript).toBe(groovyEntryTemplate)
+  })
+  it('fills default template when current script is modified to starter script different from saved script', () => {
+    const state = new GroovyExecutionChoice(), input = form()
+    input.responseScript = 'return rows'
+    state.switch(input, true, 'return [code: 200, data: custom]')
+    expect(input.responseScript).toBe(groovyEntryTemplate)
+  })
+  it('preserves user custom script on unsaved endpoint when switching to only Groovy', () => {
+    const state = new GroovyExecutionChoice(), input = form()
+    const custom = 'return [custom: true, value: 42]'
+    input.responseScript = custom
+    state.switch(input, true)
+    expect(input.responseScript).toBe(custom)
   })
   it('defaults new endpoints to SQL but recognizes saved pure scripts', () => {
     const state = new GroovyExecutionChoice()

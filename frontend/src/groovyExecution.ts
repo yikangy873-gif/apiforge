@@ -77,15 +77,15 @@ export class GroovyExecutionChoice {
     this.previous = null
     this.replacedScript = null
     this.onlyGroovy = !!input && input.mode !== 'workflow' && !input.sql.trim() && !!input.responseScript?.trim()
-    if (this.onlyGroovy && input && isStarterScript(input.responseScript)) input.responseScript = groovyEntryTemplate
   }
-  switch(input: EndpointInput, onlyGroovy: boolean) {
+  switch(input: EndpointInput, onlyGroovy: boolean, savedScript?: string | null) {
     if (onlyGroovy === this.onlyGroovy) return
     if (onlyGroovy) {
       this.previous = { sql: input.sql, datasourceId: input.datasourceId, selectedTables: input.selectedTables }
       input.sql = ''
       input.selectedTables = []
-      if (isStarterScript(input.responseScript)) {
+      const isSavedUnchanged = savedScript !== undefined && !!input.responseScript?.trim() && input.responseScript === (savedScript ?? '')
+      if (isStarterScript(input.responseScript) && !isSavedUnchanged) {
         this.replacedScript = { original: input.responseScript, generated: requestScript(input.method) }
         input.responseScript = this.replacedScript.generated
       }

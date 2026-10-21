@@ -79,7 +79,7 @@ function chooseExecution(groovy: boolean) {
   analysisError.value = ''
   closeSqlAgent()
   tablesOpen.value = false
-  executionChoice.switch(form.value, groovy)
+  executionChoice.switch(form.value, groovy, endpoint.value ? (configOf(endpoint.value).responseScript ?? '') : undefined)
   rightCardTab.value = 'params'
   allowExternalCalls.value = false
   result.value = null
