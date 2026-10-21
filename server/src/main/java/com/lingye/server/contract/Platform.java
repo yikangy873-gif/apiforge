@@ -344,7 +344,7 @@ public final class Platform implements AutoCloseable {
         return sourceAdmission.open(source.id, kind, deadline, () -> {
             int remaining;
             try { remaining = ExecutionDeadline.remainingSeconds(deadline); }
-            catch (com.lingye.server.sql.SqlFault error) { throw executionTimeout(); }
+            catch (com.lingye.server.sql.SqlFault error) { throw ExecutionFaults.timeout(); }
             if (!pooledSessions) return sessions.open(source, secrets, remaining);
             Platform owner = callOwner == null ? this : callOwner;
             return owner.openPooled(source, deadline, !livePoolKeys().contains(source.id + "@" + source.configVersion), kind);
@@ -353,10 +353,6 @@ public final class Platform implements AutoCloseable {
 
     public void configurePublishedCapacity(int capacity) {
         sourceAdmission.setPublishedHttpCapacity(capacity);
-    }
-
-    private static RuleException executionTimeout() {
-        return new RuleException(504, "超过总执行超时", null, "超时", null, RuleException.newErrorId(), "TIMEOUT");
     }
 
     private SqlSession openPooled(Source source, long deadline, boolean temporary, SourceAdmission.Kind kind) {
@@ -390,7 +386,7 @@ public final class Platform implements AutoCloseable {
         } catch (RuleException error) {
             throw error;
         } catch (java.sql.SQLTimeoutException e) {
-            throw executionTimeout();
+            throw ExecutionFaults.timeout();
         } catch (Exception e) {
             throw RuleException.coded(503, "数据库连接失败：" + PgConnections.redact(e.getMessage(), password));
         }
@@ -444,34 +440,7 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> openCallRow(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId, Object responseBody) {
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("id", id());
-        row.put("at", now());
-        row.put("appId", hit.appId);
-        row.put("appCode", hit.appCode);
-        row.put("appName", hit.appName);
-        row.put("endpointId", hit.endpointId);
-        row.put("endpointName", hit.endpointName);
-        row.put("method", hit.method);
-        row.put("path", hit.path);
-        row.put("revisionId", hit.revisionId);
-        row.put("revisionNumber", hit.revisionNumber);
-        row.put("clientAddress", clientAddress == null ? "" : clientAddress);
-        row.put("requestParams", maskParams(requestParams));
-        row.put("outcome", outcome);
-        row.put("resultCode", resultCode);
-        row.put("httpStatus", httpStatus);
-        row.put("durationMs", durationMs);
-        row.put("rowCount", rowCount);
-        row.put("errorMessage", errorMessage);
-        row.put("errorId", errorId);
-        row.put("requestId", com.lingye.server.support.RequestIds.resolve(requestId));
-        row.put("test", false);
-        row.put("source", "published");
-        // JSON nodes and ordinary maps must pass through the same recursive masking before disk.
-        // A captured JSON null is distinct from an older record without a responseBody field.
-        row.put("responseBody", maskValue(mapper.convertValue(responseBody, Object.class)));
-        return row;
+        return hit.logRow(clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody, mapper);
     }
 
     private com.lingye.server.store.DurableCallLogStore.Reservation reserveOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String requestId) {
@@ -787,7 +756,7 @@ public final class Platform implements AutoCloseable {
         return out;
     }
 
-    private static Object maskValue(Object value) {
+    static Object maskValue(Object value) {
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> out = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
@@ -1231,7 +1200,7 @@ public final class Platform implements AutoCloseable {
             }
         } catch (RuleException e) {
             if (sourceBusy(e)) throw e;
-            result = failedBody(sql, method, e.getMessage());
+            result = ExecutionResults.failedBody(sql, method, e.getMessage());
             result.put("responsePreview", failurePreview(response, e));
             result.put("code", e.resolvedCode()); result.put("limitExceeded", "超时".equals(e.limit) ? "timeout" : e.limit);
             if (e.field != null) result.put("field", e.field);
@@ -1588,7 +1557,7 @@ public final class Platform implements AutoCloseable {
             Map<String, Object> bound = "GET".equalsIgnoreCase(trial.method) ? input.query() : input.payload();
             return execute(null, trial.sql, trial.method, trial.params, bound, trial.timeoutSec, trial.maxReturnRows,
                     trial.maxAffectedRows, trial.response, trial.successHttpStatus, null,
-                    requestContext(input.payload(), input.query(), input.headers()), input.allowExternalCalls());
+                    ExecutionResults.requestContext(input.payload(), input.query(), input.headers()), input.allowExternalCalls());
         }
         if (trial.sourceProblem != null) return failedTrial(trial, trial.sourceProblem);
         if (trial.planProblem != null) return failedTrial(trial, trial.planProblem);
@@ -1597,8 +1566,8 @@ public final class Platform implements AutoCloseable {
         Map<String, Object> bound = "GET".equalsIgnoreCase(trial.method) ? input.query() : input.payload();
         RollbackProbe[] holder = new RollbackProbe[1];
         Map<String, Object> result = execute(trial.source, trial.sql, trial.method, trial.params, bound, trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows, trial.response, trial.successHttpStatus, holder,
-                requestContext(input.payload(), input.query(), input.headers()), input.allowExternalCalls());
-        honorRollback(result, holder[0]);
+                ExecutionResults.requestContext(input.payload(), input.query(), input.headers()), input.allowExternalCalls());
+        RollbackProbe.honor(result, holder[0]);
         return result;
     }
 
@@ -1614,41 +1583,15 @@ public final class Platform implements AutoCloseable {
             result.put("responsePreview", failurePreview(trial.response, error));
             return result;
         }
-        Map<String, Object> result = workflowTestResult(WorkflowEngine.execute(trial.plan, new WorkflowEngine.Request(input.payload(), input.query(), input.headers(), workflowContext(requestId, trial.method, trial.requestPath)), new ScriptExecutor.Limits(trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows), probe, false, trial.responseEncoding, deadline), trial.successHttpStatus);
-        honorRollback(result, probe);
+        Map<String, Object> result = workflowTestResult(WorkflowEngine.execute(trial.plan, new WorkflowEngine.Request(input.payload(), input.query(), input.headers(), ExecutionResults.workflowContext(requestId, trial.method, trial.requestPath)), new ScriptExecutor.Limits(trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows), probe, false, trial.responseEncoding, deadline), trial.successHttpStatus);
+        RollbackProbe.honor(result, probe);
         return result;
     }
 
     private Map<String, Object> failedTrial(RevisionTrial trial, String message) {
-        Map<String, Object> result = failedBody(trial.sql, trial.method, message);
+        Map<String, Object> result = ExecutionResults.failedBody(trial.sql, trial.method, message);
         result.put("responsePreview", failurePreview(trial.response, RuleException.bad(message)));
         return result;
-    }
-
-    private static SqlSession trackRollback(SqlSession session, RollbackProbe[] rollbackProbe) {
-        if (rollbackProbe == null) return session;
-        RollbackProbe probe = new RollbackProbe(session);
-        rollbackProbe[0] = probe;
-        return probe;
-    }
-
-    private void honorRollback(Map<String, Object> result, RollbackProbe probe) {
-        if (probe == null || !probe.attempted || probe.ok) return;
-        result.put("outcome", "unknown");
-        result.put("committed", false);
-        result.put("rolledBack", false);
-        result.put("transactionStatus", TransactionStatus.UNKNOWN);
-        result.put("message", "结果未知，没有自动重试。");
-        if (!(result.get("responsePreview") instanceof Map<?, ?> preview)) return;
-        Object status = preview.get("status");
-        int code = status instanceof Number number ? number.intValue() : 500;
-        if (code >= 400) return;
-        Map<String, Object> copy = new LinkedHashMap<>();
-        preview.forEach((key, value) -> copy.put(String.valueOf(key), value));
-        copy.put("status", 500);
-        copy.put("body", Map.of("message", "结果未知，没有自动重试。"));
-        copy.put("omitted", false);
-        result.put("responsePreview", copy);
     }
 
     /** 已发布接口的正式调用。请求体就是业务 JSON，不是测试用的 payload 包裹。成功才提交。外形只影响成功时的正文。 */
@@ -1722,7 +1665,7 @@ public final class Platform implements AutoCloseable {
             if ("workflow".equals(snap.mode)) {
                 logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
                 long deadline = operationDeadline(snap.timeoutSec);
-                var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), publishedSession(source, snap.timeoutSec, deadline, attempt), true, snap.responseEncoding, deadline);
+                var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, ExecutionResults.workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), publishedSession(source, snap.timeoutSec, deadline, attempt), true, snap.responseEncoding, deadline);
                 if (!result.ok()) throw new RuleException("TIMEOUT".equals(result.code()) ? 504 : "unknown".equals(result.transactionStatus()) ? 500 : 400, result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
                 recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, result.body(), logReservation);
                 return new InvocationResponse(snap.successHttpStatus, result.body());
@@ -1734,7 +1677,7 @@ public final class Platform implements AutoCloseable {
             Map<String, Object> values = ParamBinder.bind(snap.params, payload);
             logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
             long deadline = operationDeadline(snap.timeoutSec);
-            var runtime = effects.observe(scriptRuntime(requestContext("GET".equalsIgnoreCase(httpMethod) ? Map.of() : payload(node), rawQuery(queryString), safeHeaders), values, deadline, true, httpMethod));
+            var runtime = effects.observe(scriptRuntime(ExecutionResults.requestContext("GET".equalsIgnoreCase(httpMethod) ? Map.of() : payload(node), rawQuery(queryString), safeHeaders), values, deadline, true, httpMethod));
             if (com.lingye.server.transform.BusinessGroovy.supports(snap.responseScript)) {
                 var business = businessExecution(source, snap.method, snap.timeoutSec, snap.maxReturnRows,
                         snap.maxAffectedRows, deadline, true, attempt);
@@ -1759,7 +1702,7 @@ public final class Platform implements AutoCloseable {
                     session.setResponseEncoding(snap.responseEncoding);
                     Object[] rendered = new Object[1];
                     ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> rendered[0] = renderer.render(snap.responseConfig(), ResultSelector.select(r).rows(), runtime), deadline);
-                    if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw openFault(report);
+                    if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw ExecutionFaults.forReport(report);
                     List<Map<String, Object>> rows = ResultSelector.select(report).rows();
                     Object presented = rendered[0];
                     recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null, requestId, presented, logReservation);
@@ -1923,58 +1866,17 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private static RuleException openFault(ExecutionReport report) {
-        if ("未知".equals(report.outcome())) return RuleException.coded(500, "结果未知，没有自动重试。");
-        if (resultBudgetLimit(report.limit()))
-            return RuleException.limit(report.limit(), sanitizeClientMessage(report.error())).withErrorId();
-        if (report.limit() != null) {
-            return switch (report.limit()) {
-                case "超时" -> executionTimeout();
-                case "返回条数" -> RuleException.coded(400, report.error());
-                case "影响行数" -> RuleException.coded(400, "超过的是写入影响行数");
-                default -> RuleException.coded(500, report.error() == null || report.error().isBlank() ? "调用失败，已回滚" : sanitizeClientMessage(report.error()));
-            };
-        }
-        String err = report.error() == null ? "" : report.error();
-        if (err.contains("连接中断") || err.contains("连接失败") || err.contains("数据库连接")) {
-            return RuleException.coded(503, "数据库连接失败");
-        }
-        if (looksLikeSyntax(err)) return RuleException.coded(500, "SQL 语法错误");
-        if (err.isBlank()) return RuleException.coded(500, "SQL 执行失败");
-        return RuleException.coded(500, sanitizeClientMessage(err));
-    }
-
-    private static boolean resultBudgetLimit(String limit) {
-        return switch (limit == null ? "" : limit) {
-            case "maxFieldBytes", "maxResultBytes", "maxRequestBytes", "maxResultNodes",
-                    "maxRequestNodes", "maxDepth", "maxResponseBytes" -> true;
-            default -> false;
-        };
-    }
-
-    private static boolean looksLikeSyntax(String err) {
-        String lower = err.toLowerCase();
-        return lower.contains("syntax") || err.contains("语法") || lower.contains("42601");
-    }
-
-    private static String sanitizeClientMessage(String message) {
-        if (message == null) return "调用失败";
-        String cleaned = message.replace('\r', ' ').replace('\n', ' ').replaceAll(" +", " ").trim();
-        if (cleaned.length() > 180) cleaned = cleaned.substring(0, 180).trim();
-        return cleaned.isBlank() ? "调用失败" : cleaned;
-    }
-
     public RuleException classifyUnexpected(Throwable error) {
         Throwable cur = error;
         while (cur != null) {
             String name = cur.getClass().getName();
             String msg = cur.getMessage() == null ? "" : cur.getMessage().toLowerCase();
-            if (cur instanceof java.sql.SQLTimeoutException || cur instanceof com.lingye.server.sql.SqlFault fault && fault.kind == com.lingye.server.sql.SqlFault.Kind.TIMEOUT) return executionTimeout();
+            if (cur instanceof java.sql.SQLTimeoutException || cur instanceof com.lingye.server.sql.SqlFault fault && fault.kind == com.lingye.server.sql.SqlFault.Kind.TIMEOUT) return ExecutionFaults.timeout();
             if (cur instanceof java.sql.SQLException || name.contains("SQLException") || msg.contains("connection") || msg.contains("连接")) {
                 return RuleException.coded(503, "数据库连接失败");
             }
             if (msg.contains("timeout") || msg.contains("timed out") || msg.contains("超时")) {
-                return executionTimeout();
+                return ExecutionFaults.timeout();
             }
             if (name.contains("Json") || msg.contains("json") || msg.contains("转换")) {
                 return RuleException.coded(500, "返回结果无法转换");
@@ -2125,7 +2027,7 @@ public final class Platform implements AutoCloseable {
 
     private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload, int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response, int successStatus, RollbackProbe[] rollbackProbe) {
         return execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, successStatus,
-                rollbackProbe, requestContext("GET".equals(method) ? Map.of() : payload, "GET".equals(method) ? payload : Map.of(), Map.of()), false);
+                rollbackProbe, ExecutionResults.requestContext("GET".equals(method) ? Map.of() : payload, "GET".equals(method) ? payload : Map.of(), Map.of()), false);
     }
 
     private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload,
@@ -2146,7 +2048,7 @@ public final class Platform implements AutoCloseable {
             if (com.lingye.server.transform.BusinessGroovy.supports(response.responseScript())) {
                 business = businessExecution(source, method, timeout, maxReturn, maxAffected, deadline, false);
                 Object rendered = renderBusiness(response.responseScript(), runtime, business, method);
-                Map<String, Object> result = failedBody(sql, method, "");
+                Map<String, Object> result = ExecutionResults.failedBody(sql, method, "");
                 result.put("outcome", "passed");
                 result.put("statements", List.of());
                 businessTransactionState(result, business);
@@ -2156,7 +2058,7 @@ public final class Platform implements AutoCloseable {
             }
             if (pure) {
                 Object rendered = renderer.render(response, List.of(), runtime);
-                Map<String, Object> result = failedBody(sql, method, "");
+                Map<String, Object> result = ExecutionResults.failedBody(sql, method, "");
                 result.put("outcome", "passed"); result.put("statements", List.of());
                 result.put("transactionStatus", "not_applicable"); result.put("externalCallsPossible", usesHttp(response));
                 result.put("responsePreview", renderer.preview(successStatus, rendered));
@@ -2164,7 +2066,7 @@ public final class Platform implements AutoCloseable {
             }
             ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(sql, method, secrets.decrypt(source.passwordCipher));
             requireReliableAffectedCount(prepared);
-            try (SqlSession session = trackRollback(openSession(source, timeout, deadline), rollbackProbe)) {
+            try (SqlSession session = RollbackProbe.track(openSession(source, timeout, deadline), rollbackProbe)) {
                 session.setResponseEncoding(response.responseEncoding());
                 Object[] rendered = new Object[1];
                 ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> rendered[0] = renderer.render(response,ResultSelector.select(r).rows(), runtime), deadline);
@@ -2176,7 +2078,7 @@ public final class Platform implements AutoCloseable {
                     status = successStatus;
                     previewBody = rendered[0];
                 } else {
-                    RuleException error = openFault(report);
+                    RuleException error = ExecutionFaults.forReport(report);
                     status = error.status;
                     previewBody = renderer.failure(response, error.getMessage(), null);
                     if (previewBody == null) previewBody = Map.of("code", error.resolvedCode(), "message", error.getMessage());
@@ -2186,7 +2088,7 @@ public final class Platform implements AutoCloseable {
             }
         } catch (RuleException e) {
             if (sourceBusy(e)) throw e;
-            Map<String, Object> result = failedBody(sql, method, e.getMessage());
+            Map<String, Object> result = ExecutionResults.failedBody(sql, method, e.getMessage());
             result.put("externalCallsPossible", usesHttp(response));
             if (business != null) { result.put("statements", List.of()); businessTransactionState(result, business); }
             else if (pure) { result.put("transactionStatus", "not_applicable"); result.put("statements", List.of()); }
@@ -2277,14 +2179,10 @@ public final class Platform implements AutoCloseable {
         catch (RuntimeException error) { return false; }
     }
 
-    private static Map<String, Object> requestContext(Map<String, Object> body, Map<String, Object> query, Map<String, Object> headers) {
-        return Map.of("body", body, "query", query, "headers", headers == null ? Map.of() : headers);
-    }
-
     private Map<String, Object> testRequest(String method, Map<String, Object> payload, JsonNode input) {
         if (input.has("allowExternalCalls") && !input.path("allowExternalCalls").isBoolean())
             throw RuleException.bad("allowExternalCalls 必须是布尔值", "allowExternalCalls");
-        return requestContext("GET".equals(method) ? Map.of() : payload,
+        return ExecutionResults.requestContext("GET".equals(method) ? Map.of() : payload,
                 "GET".equals(method) ? payload : RevisionTrial.objectField(input, "query"), RevisionTrial.headerField(input));
     }
 
@@ -2344,12 +2242,12 @@ public final class Platform implements AutoCloseable {
             case "超时" -> "timeout";
             case "返回条数" -> "maxReturnRows";
             case "影响行数" -> "maxAffectedRows";
-            default -> resultBudgetLimit(report.limit()) ? report.limit() : null;
+            default -> ExecutionFaults.resultBudgetLimit(report.limit()) ? report.limit() : null;
         };
         String message = switch (outcome) {
             case "passed" -> "";
             case "unknown" -> "结果未知，没有自动重试。";
-            default -> (limit == null || "maxReturnRows".equals(limit) || resultBudgetLimit(limit)) ? (report.error() == null ? "语句执行失败，已回滚" : report.error()) : "超过的是" + switch (limit) {
+            default -> (limit == null || "maxReturnRows".equals(limit) || ExecutionFaults.resultBudgetLimit(limit)) ? (report.error() == null ? "语句执行失败，已回滚" : report.error()) : "超过的是" + switch (limit) {
                 case "timeout" -> "执行超时";
                 case "maxReturnRows" -> "返回条数";
                 default -> "写入影响行数";
@@ -2366,45 +2264,6 @@ public final class Platform implements AutoCloseable {
         body.put("outputFields", selected.names());
         body.put("result", selected.preview());
         body.put("testedAt", now());
-        return body;
-    }
-
-    private static Map<String, Object> failedBody(String sql, String method, String message) {
-        List<String> statements;
-        try { statements = SqlText.split(sql); }
-        catch (RuleException e) { statements = List.of(); }
-        List<Map<String, Object>> rows = new ArrayList<>();
-        if (statements.isEmpty()) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("index", 1); row.put("kind", "read"); row.put("status", "failed"); row.put("affectedRows", null); row.put("returnedFields", List.of()); row.put("message", message);
-            rows.add(row);
-        } else {
-            for (int i = 0; i < statements.size(); i++) {
-                String keyword = SqlText.firstKeyword(statements.get(i));
-                boolean write = keyword.equals("INSERT") || keyword.equals("UPDATE") || keyword.equals("DELETE");
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("index", i + 1);
-                row.put("kind", write ? "write" : "read");
-                row.put("status", i == 0 ? "failed" : "skipped");
-                row.put("affectedRows", null);
-                row.put("returnedFields", List.of());
-                row.put("message", i == 0 ? message : "前面的语句失败，本句未执行");
-                rows.add(row);
-            }
-        }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("outcome", "failed");
-        body.put("committed", false);
-        body.put("rolledBack", false);
-        body.put("transactionStatus", TransactionStatus.notStarted());
-        body.put("limitExceeded", null);
-        body.put("message", message);
-        body.put("statements", rows);
-        body.put("outputFields", List.of());
-        body.put("result", ResultSelector.empty().preview());
-        body.put("responsePreview", Map.of("status", 400, "body", Map.of("message", message), "omitted", false));
-        body.put("testedAt", now());
-        body.put("method", method);
         return body;
     }
 
@@ -2857,8 +2716,8 @@ public final class Platform implements AutoCloseable {
 
     static String requiredName(JsonNode body, String label) { String name = body.path("name").asString("").trim(); if (!NAME.matcher(name).matches()) throw RuleException.bad(label + "只接受 1 到 40 个字母、数字、_、-", "name"); return name; }
     private static List<String> strings(Object value) { if (!(value instanceof List<?> list)) return List.of(); return list.stream().map(String::valueOf).toList(); }
-    private static String now() { return STAMP.format(Instant.now().atZone(TAIPEI)); }
-    private static String id() { return java.util.UUID.randomUUID().toString(); }
+    static String now() { return STAMP.format(Instant.now().atZone(TAIPEI)); }
+    static String id() { return java.util.UUID.randomUUID().toString(); }
 
     private void load() throws Exception {
         if (!Files.exists(file)) return;
@@ -3172,9 +3031,6 @@ public final class Platform implements AutoCloseable {
     private Map<String,Object> workflowTestResult(WorkflowEngine.Result r, int successStatus) {
         Map<String,Object> out=new LinkedHashMap<>();out.put("committed",r.committed());out.put("rolledBack",r.rolledBack());out.put("transactionStatus",r.transactionStatus());out.put("outcome",r.ok()?"passed":"unknown".equals(r.transactionStatus())?"unknown":"failed");out.put("testedAt",now());out.put("limitExceeded","TIMEOUT".equals(r.code())?"timeout":null);out.put("statements",List.of());out.put("outputFields",List.of());out.put("workflowSteps",r.steps());out.put("failedStep",r.failedStep());out.put("code",r.code());out.put("message",r.error());out.put("responsePreview",renderer.preview(r.ok()?successStatus:"TIMEOUT".equals(r.code())?504:"unknown".equals(r.transactionStatus())?500:400,r.ok()?r.body():Map.of("message",r.error()==null?"执行失败":r.error())));return out;
     }
-    private static Map<String,Object> workflowContext(String requestId,String method,String path) {
-        return Map.of("requestId",com.lingye.server.support.RequestIds.resolve(requestId),"method",method,"path",path,"serverTime",Instant.now().toString());
-    }
     private WorkflowEngine.Result executeWorkflowTest(JsonNode plan, WorkflowEngine.Request request, ScriptExecutor.Limits limits, Source source, String encoding, long deadline) {
         SqlSession session;
         try { session = openSession(source, limits.timeoutSeconds(), deadline); }
@@ -3187,7 +3043,7 @@ public final class Platform implements AutoCloseable {
         Map<String,Object> requestBody=payload(body.path("payload"));Map<String,Object> query=body.path("query").isObject()?payload(body.path("query")):"GET".equals(temporary.method)?requestBody:Map.of();
         long deadline=operationDeadline(temporary.timeoutSec);
         String requestPath=EndpointRoutePolicy.requestPath(requireApp(appId).code,temporary.pathMode,temporary.path);
-        var result=workflowTestResult(executeWorkflowTest(temporary.frozenWorkflow,new WorkflowEngine.Request(requestBody,query,payload(body.path("headers")),workflowContext(requestId,temporary.method,requestPath)),new ScriptExecutor.Limits(temporary.timeoutSec,temporary.maxReturnRows,temporary.maxAffectedRows),source,temporary.responseEncoding,deadline),temporary.successHttpStatus);
+        var result=workflowTestResult(executeWorkflowTest(temporary.frozenWorkflow,new WorkflowEngine.Request(requestBody,query,payload(body.path("headers")),ExecutionResults.workflowContext(requestId,temporary.method,requestPath)),new ScriptExecutor.Limits(temporary.timeoutSec,temporary.maxReturnRows,temporary.maxAffectedRows),source,temporary.responseEncoding,deadline),temporary.successHttpStatus);
         return catalogOperation(()->{synchronized(this){Endpoint current=requireEndpoint(appId,id);
             boolean matches=Objects.equals(current.revisionId,saved.revisionId)&&ConfigFingerprint.of(temporary).equals(ConfigFingerprint.of(current))&&!body.path("draft").asBoolean(false)&&(!body.has("revisionId")||saved.revisionId.equals(body.path("revisionId").asString()))&&sources.stream().anyMatch(s->s.id.equals(temporary.datasourceId)&&s.configVersion==version&&"connected".equals(s.status));
             result.put("draft",!matches);result.put("revisionId",saved.revisionId);result.put("revisionNumber",saved.revisionNumber);result.put("testedRevisionId",matches?current.revisionId:null);result.put("testedRevisionNumber",matches?current.revisionNumber:null);
@@ -3360,19 +3216,7 @@ public final class Platform implements AutoCloseable {
     }
     /** 只在 Java 传输层使用，禁止写进业务响应。 */
     public record InvocationResponse(int status, Object body) {}
-    private static final class CallHit {
-        boolean recordable;
-        String appId;
-        String appCode;
-        String appName;
-        String endpointId;
-        String endpointName;
-        String method;
-        String path;
-        String revisionId;
-        Long revisionNumber;
-        App app; Endpoint endpoint; PublishedSnapshot snap; String requestPath;
-    }
+
     private static final class PublishedMemory {
         final boolean published;
         final String publishedAt, publishedStamp, publishedRevisionId, updatedAt;
@@ -3437,43 +3281,6 @@ public final class Platform implements AutoCloseable {
         public String responseScript = ""; public final String revisionId; public final String stamp; public final String method; public final String path; public final String contentType; public final String datasourceId; public final String sql; public final List<Param> params; public final int timeoutSec; public final int maxReturnRows; public final int maxAffectedRows; public final String responseEncoding; public final String responseShape; public final String responseTemplate; public final String successCode; public final String successMessage; public final String failureCode; public final String failureMessage; public final String jsonExample;
         public PublishedSnapshot(String revisionId, String stamp, String method, String path, String contentType, String datasourceId, String sql, List<Param> params, int timeoutSec, int maxReturnRows, int maxAffectedRows, String responseShape, String responseTemplate, String successCode, String successMessage, String failureCode, String failureMessage, String jsonExample, String responseEncoding) {
             this.revisionId = revisionId; this.stamp = stamp; this.method = method; this.path = path; this.contentType = contentType; this.datasourceId = datasourceId; this.sql = sql; this.params = params; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.responseShape = responseShape; this.responseTemplate = responseTemplate; this.successCode = successCode; this.successMessage = successMessage; this.failureCode = failureCode; this.failureMessage = failureMessage; this.jsonExample = jsonExample; this.responseEncoding = responseEncoding;
-        }
-    }
-
-
-    /** 观察试运行事务有没有真正回滚。commit 被拒绝，避免内部测试留下业务写入。 */
-    private static final class RollbackProbe implements SqlSession {
-        private final SqlSession delegate;
-        private boolean closed;
-        boolean attempted;
-        boolean ok = true;
-
-        RollbackProbe(SqlSession delegate) { this.delegate = delegate; }
-
-        public void setResponseEncoding(String encoding) { delegate.setResponseEncoding(encoding); }
-        public void setDeadlineNanos(long deadline) { delegate.setDeadlineNanos(deadline); }
-        public void begin(int timeoutSeconds) { delegate.begin(timeoutSeconds); }
-        public SqlSession.QueryResult execute(String sql, List<Object> params, int timeoutSeconds, int maxRows) { return delegate.execute(sql, params, timeoutSeconds, maxRows); }
-        public void commit() {
-            attempted = true;
-            ok = false;
-            try { delegate.rollback(); } catch (RuntimeException ignored) {}
-            throw new com.lingye.server.sql.SqlFault(com.lingye.server.sql.SqlFault.Kind.COMMIT_UNCONFIRMED, "版本试运行不能提交");
-        }
-        public boolean rollback() {
-            attempted = true;
-            try {
-                ok = delegate.rollback();
-            } catch (RuntimeException error) {
-                ok = false;
-                throw error;
-            }
-            return ok;
-        }
-        public void close() {
-            if (closed) return;
-            closed = true;
-            delegate.close();
         }
     }
 }
