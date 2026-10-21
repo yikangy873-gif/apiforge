@@ -60,6 +60,18 @@ const mdCopyStatus = ref<'idle' | 'success' | 'error'>('idle')
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 let mdCopyTimer: ReturnType<typeof setTimeout> | null = null
 
+const RESTRICTED_IMPORTS_CODE = `import com.iwhalecloud.bassc.lcdp.orchestration.engine.util.OrchestrationContextUtil
+import groovy.json.JsonGenerator
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
+import javax.sql.DataSource
+import java.sql.Timestamp
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle`
+
 const markdownSpecText = computed(() => getGroovySpecMarkdown(props.executionOnly))
 
 async function copyFullMarkdown(event?: MouseEvent | Event) {
@@ -184,9 +196,11 @@ defineExpose({
   specModalOpen,
   specViewMode,
   markdownSpecText,
+  copyStatusMap,
   mdCopyStatus,
   copyFullMarkdown,
   copyExampleCode,
+  RESTRICTED_IMPORTS_CODE,
 })
 </script>
 
@@ -423,20 +437,53 @@ defineExpose({
           </section>
 
           <section class="spec-section">
-            <h4 class="spec-section-title">业务脚本 import 与入口</h4>
-            <p>在「仅 Groovy」中编写一个类与 invoke(Map params, String currentEnv)，支持辅助方法、字段、循环与 try/catch/finally。类入口 params 为完整请求数据。支持以下导入的受限 API，不等同于完整第三方库：</p>
-            <pre class="example-code-block"><code>import com.iwhalecloud.bassc.lcdp.orchestration.engine.util.OrchestrationContextUtil
-import groovy.json.JsonGenerator
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
-import org.springframework.jdbc.datasource.DataSourceTransactionManager
-import org.springframework.transaction.TransactionDefinition
-import org.springframework.transaction.support.TransactionTemplate
-import javax.sql.DataSource
-import java.sql.Timestamp
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.time.format.ResolverStyle</code></pre>
-            <p>default 映射当前接口数据源；currentEnv 默认为 local。JDBC 支持 queryForList/update/batchUpdate，事务支持 REQUIRED、顺序 REQUIRES_NEW 和 READ_COMMITTED。测试及历史试跑回滚数据库写入，序列和外部调用不可回滚；正式调用按脚本事务提交，多个独立事务不具有整体原子性。</p>
+            <div class="section-title-row">
+              <h4 class="spec-section-title">业务脚本 import 与入口</h4>
+              <span class="spec-subtitle-hint">「仅 Groovy」模式支持类入口、辅助方法与受限 API 引用</span>
+            </div>
+            <p class="spec-lead-text">
+              在「仅 Groovy」中编写一个类与 <code>invoke(Map params, String currentEnv)</code>，支持辅助方法、字段、循环与 <code>try/catch/finally</code>。类入口 <code>params</code> 为完整请求数据。支持以下导入的受限 API，不等同于完整第三方库：
+            </p>
+            <div class="example-card">
+              <div class="example-header">
+                <div class="example-meta">
+                  <span class="example-title">受限 API Import 清单</span>
+                  <span class="example-desc">共 11 项受限类（OrchestrationContextUtil、JdbcTemplate、事务与时间类）</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-xs copy-btn"
+                  :class="{
+                    'copied': copyStatusMap['restricted-imports'] === 'success',
+                    'copy-failed': copyStatusMap['restricted-imports'] === 'error'
+                  }"
+                  @click="copyExampleCode(RESTRICTED_IMPORTS_CODE, 'restricted-imports', $event)"
+                  title="复制受限 API Import 代码"
+                  aria-label="复制受限 API Import 代码"
+                >
+                  <Check v-if="copyStatusMap['restricted-imports'] === 'success'" :size="12" class="text-success" />
+                  <AlertCircle v-else-if="copyStatusMap['restricted-imports'] === 'error'" :size="12" class="text-danger" />
+                  <Copy v-else :size="12" />
+                  <span role="status" aria-live="polite">
+                    {{ copyStatusMap['restricted-imports'] === 'success' ? '已复制' : (copyStatusMap['restricted-imports'] === 'error' ? '复制失败，请手动复制' : '复制') }}
+                  </span>
+                </button>
+              </div>
+              <pre class="example-code-block"><code>{{ RESTRICTED_IMPORTS_CODE }}</code></pre>
+            </div>
+            <div class="spec-info-card neutral">
+              <ul class="spec-bullet-list">
+                <li>
+                  <strong>数据源映射：</strong><code>default</code> 映射当前接口数据源；<code>currentEnv</code> 默认为 <code>local</code>。
+                </li>
+                <li>
+                  <strong>JDBC 与事务：</strong>支持 <code>queryForList</code> / <code>update</code> / <code>batchUpdate</code>，事务支持 <code>REQUIRED</code>、顺序 <code>REQUIRES_NEW</code> 和 <code>READ_COMMITTED</code>。
+                </li>
+                <li>
+                  <strong>回滚与提交：</strong>测试及历史试跑回滚数据库写入，序列和外部调用不可回滚；正式调用按脚本事务提交，多个独立事务不具有整体原子性。
+                </li>
+              </ul>
+            </div>
           </section>
 
           <!-- 支持语法与安全限制 -->
@@ -471,7 +518,7 @@ import java.time.format.ResolverStyle</code></pre>
             <!-- 执行限制与配额 -->
             <div class="limits-card">
               <div class="limits-title">配额与运行预算（以下为轻量响应脚本）</div>
-              <p>class/import 业务脚本：最多 65,536 字符、200,000 次操作、10,000 项集合、1 MiB 数据；遵守接口总超时，数据库行数按调用累计。</p>
+              <p class="limits-desc"><strong>class/import 业务脚本：</strong>最多 65,536 字符、200,000 次操作、10,000 项集合、1 MiB 数据；遵守接口总超时，数据库行数按调用累计。</p>
               <div class="limits-items">
                 <span class="limit-chip">脚本大小 ≤ 16 KiB</span>
                 <span class="limit-chip">静态节点 ≤ 4000</span>
@@ -732,6 +779,24 @@ import java.time.format.ResolverStyle</code></pre>
   outline: none;
   border: 1px solid #cbd5e1;
   box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color: #1e293b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.groovy-spec-modal * {
+  box-sizing: border-box;
+}
+
+.groovy-spec-modal p {
+  margin: 0;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #334155;
 }
 
 .modal-header {
@@ -770,6 +835,7 @@ import java.time.format.ResolverStyle</code></pre>
   border-radius: 4px;
   cursor: pointer;
   transition: all 0.15s ease;
+  font-family: inherit;
 }
 
 .spec-tab-btn:hover {
@@ -796,6 +862,7 @@ import java.time.format.ResolverStyle</code></pre>
   font-weight: 500;
   cursor: pointer;
   transition: all 0.15s ease;
+  font-family: inherit;
 }
 
 .btn-copy-md:hover {
@@ -827,9 +894,11 @@ import java.time.format.ResolverStyle</code></pre>
 
 .modal-title {
   margin: 0;
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 13.5px;
+  font-weight: 650;
   color: #0f172a;
+  letter-spacing: -0.01em;
+  font-family: inherit;
 }
 
 .modal-close-btn {
@@ -856,12 +925,21 @@ import java.time.format.ResolverStyle</code></pre>
   display: flex;
   flex-direction: column;
   gap: 16px;
+  font-family: inherit;
+}
+
+.spec-rich-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-family: inherit;
 }
 
 .spec-section {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  font-family: inherit;
 }
 
 .section-title-row {
@@ -874,14 +952,24 @@ import java.time.format.ResolverStyle</code></pre>
 
 .spec-section-title {
   margin: 0;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 650;
   color: #1e293b;
+  font-family: inherit;
 }
 
 .spec-subtitle-hint {
   font-size: 11px;
   color: #64748b;
+  font-family: inherit;
+}
+
+.spec-lead-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #334155;
+  font-family: inherit;
 }
 
 .spec-info-card {
@@ -889,6 +977,11 @@ import java.time.format.ResolverStyle</code></pre>
   border: 1px solid #bbf7d0;
   border-radius: 6px;
   padding: 10px 14px;
+}
+
+.spec-info-card.neutral {
+  background: #f8fafc;
+  border-color: #cbd5e1;
 }
 
 .spec-bullet-list {
@@ -899,15 +992,18 @@ import java.time.format.ResolverStyle</code></pre>
   gap: 6px;
   font-size: 12px;
   color: #334155;
-  line-height: 1.5;
+  line-height: 1.55;
+  font-family: inherit;
 }
 
-.spec-bullet-list code {
-  font-family: ui-monospace, 'SF Mono', Monaco, monospace;
-  background: #e2e8f0;
+.spec-rich-wrap code {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Monaco, Menlo, Consolas, monospace;
+  font-size: 11px;
+  background: rgba(15, 23, 42, 0.06);
   color: #0f172a;
-  padding: 1px 4px;
+  padding: 1.5px 4.5px;
   border-radius: 3px;
+  font-weight: 500;
 }
 
 .examples-list {
@@ -944,11 +1040,13 @@ import java.time.format.ResolverStyle</code></pre>
   font-size: 12px;
   font-weight: 600;
   color: #1e293b;
+  font-family: inherit;
 }
 
 .example-desc {
   font-size: 11px;
   color: #64748b;
+  font-family: inherit;
 }
 
 .copy-btn {
@@ -958,6 +1056,7 @@ import java.time.format.ResolverStyle</code></pre>
   cursor: pointer;
   border-radius: 4px;
   transition: all 0.15s ease;
+  font-family: inherit;
 }
 
 .copy-btn:hover {
@@ -982,12 +1081,23 @@ import java.time.format.ResolverStyle</code></pre>
   padding: 8px 10px;
   background: #0f172a;
   color: #f1f5f9;
-  font-family: ui-monospace, 'SF Mono', Monaco, monospace;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Monaco, Menlo, Consolas, monospace;
   font-size: 11.5px;
   line-height: 1.45;
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.example-code-block code {
+  font-family: inherit !important;
+  font-size: inherit !important;
+  background: transparent !important;
+  color: inherit !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  border: none !important;
+  font-weight: normal !important;
 }
 
 .syntax-grid {
@@ -1022,8 +1132,9 @@ import java.time.format.ResolverStyle</code></pre>
 
 .syntax-card-title {
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 650;
   margin: 0;
+  font-family: inherit;
 }
 
 .syntax-list {
@@ -1035,10 +1146,11 @@ import java.time.format.ResolverStyle</code></pre>
   font-size: 11.5px;
   color: #334155;
   line-height: 1.45;
+  font-family: inherit;
 }
 
 .syntax-list code {
-  font-family: ui-monospace, 'SF Mono', Monaco, monospace;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Monaco, Menlo, Consolas, monospace;
   background: rgba(0, 0, 0, 0.06);
   padding: 1px 3px;
   border-radius: 3px;
@@ -1058,6 +1170,15 @@ import java.time.format.ResolverStyle</code></pre>
   font-size: 11.5px;
   font-weight: 600;
   color: #475569;
+  font-family: inherit;
+}
+
+.limits-desc {
+  margin: 0;
+  font-size: 11.5px;
+  color: #475569;
+  line-height: 1.5;
+  font-family: inherit;
 }
 
 .limits-items {
@@ -1073,6 +1194,7 @@ import java.time.format.ResolverStyle</code></pre>
   color: #334155;
   padding: 2px 6px;
   border-radius: 4px;
+  font-family: inherit;
 }
 
 .modal-footer {

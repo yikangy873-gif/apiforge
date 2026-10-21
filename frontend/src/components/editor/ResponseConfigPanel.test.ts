@@ -367,6 +367,10 @@ describe('ResponseConfigPanel GROOVY Specification Dialog Interaction & Immutabi
     await methods.copyFullMarkdown()
     expect(methods.mdCopyStatus.value).toBe('success')
 
+    // Copy restricted imports code in rich view
+    await methods.copyExampleCode(methods.RESTRICTED_IMPORTS_CODE, 'restricted-imports')
+    expect(methods.copyStatusMap.value['restricted-imports']).toBe('success')
+
     // Switch to markdown view mode
     methods.specViewMode.value = 'markdown'
     expect(methods.specViewMode.value).toBe('markdown')
