@@ -39,7 +39,13 @@ async function focusParam(name: string) {
 defineExpose({ focusParam })
 
 const search = ref('')
-const matches = (name: string) => name.toLowerCase().includes(search.value.trim().toLowerCase())
+const matches = (name: string, requestPath?: string | null) => {
+  const kw = search.value.trim().toLowerCase()
+  if (!kw) return true
+  const nameMatch = (name || '').toLowerCase().includes(kw)
+  const pathMatch = (requestPath || '').toLowerCase().includes(kw)
+  return nameMatch || pathMatch
+}
 const advanced = ref<Record<number, boolean>>({})
 const advancedDrafts = ref<Record<string, string>>({})
 const advancedErrors = ref<Record<string, string>>({})
@@ -233,7 +239,23 @@ function applyImport() {
     <div class="panel-toolbar">
       <div class="search-wrap">
         <Search :size="13" class="search-ico" />
-        <input v-model="search" class="search-input" placeholder="搜索请求参数..." />
+        <input
+          v-model="search"
+          type="text"
+          class="search-input"
+          placeholder="搜索请求参数..."
+          aria-label="搜索请求参数"
+        />
+        <button
+          v-if="search"
+          type="button"
+          class="search-clear-btn"
+          title="清空搜索"
+          aria-label="清空搜索"
+          @click="search = ''"
+        >
+          <X :size="11" />
+        </button>
       </div>
       <div class="toolbar-actions">
         <button
@@ -270,7 +292,7 @@ function applyImport() {
         <tbody>
           <template v-for="(p, i) in params" :key="p.name">
             <tr
-              v-show="matches(p.name)"
+              v-show="matches(p.name, p.requestPath)"
               :class="{ 'is-focused': focusedParam === p.name, 'is-unconfirmed': p.typeConfirmed === false }"
               :data-param-row="p.name"
             >
@@ -370,7 +392,7 @@ function applyImport() {
             </tr>
 
             <!-- Validation Issues Row -->
-            <tr v-if="rowIssues[i]?.length && matches(p.name)" class="parameter-errors">
+            <tr v-if="rowIssues[i]?.length && matches(p.name, p.requestPath)" class="parameter-errors">
               <td colspan="5">
                 <button v-for="issue in rowIssues[i]" :key="issue" @click="focusParam(p.name)">
                   <AlertCircle :size="11" /> {{ issue }}
@@ -379,7 +401,7 @@ function applyImport() {
             </tr>
 
             <!-- Advanced Config Row -->
-            <tr v-if="advanced[i] && matches(p.name)" class="advanced-row">
+            <tr v-if="advanced[i] && matches(p.name, p.requestPath)" class="advanced-row">
               <td colspan="5">
                 <div class="advanced-grid">
                   <label class="check-field">
@@ -450,7 +472,7 @@ function applyImport() {
       </table>
     </div>
 
-    <p v-if="params.length && !params.some(p => matches(p.name))" class="empty-inline">没有匹配的参数</p>
+    <p v-if="params.length && !params.some(p => matches(p.name, p.requestPath))" class="empty-inline">没有匹配的参数</p>
     <p v-if="!params.length" class="empty-inline">{{ scriptOnly ? '可添加参数定义或导入 JSON；完整请求也可直接由脚本读取。' : '在 SQL 中输入 :参数名 即可自动提取绑定，也可点击上方“导入 JSON”。' }}</p>
 
     <div class="parameter-summary">
@@ -700,33 +722,75 @@ function applyImport() {
 
 .search-wrap {
   position: relative;
+  display: flex;
+  align-items: center;
   flex: 1;
   max-width: 240px;
 }
 
 .search-ico {
   position: absolute;
-  left: 8px;
+  left: 9px;
   top: 50%;
   transform: translateY(-50%);
   color: #94a3b8;
   pointer-events: none;
+  z-index: 2;
 }
 
 .search-input {
-  width: 100%;
-  padding: 4px 8px 4px 26px;
-  font-size: 11.5px;
-  border: 1px solid #cbd5e1;
-  border-radius: 5px;
-  background: #ffffff;
-  color: #1e293b;
-  box-sizing: border-box;
+  width: 100% !important;
+  height: 28px !important;
+  padding: 4px 26px 4px 28px !important;
+  font-size: 12px !important;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 6px !important;
+  background: #ffffff !important;
+  color: #1e293b !important;
+  box-sizing: border-box !important;
+  transition: all 0.15s ease;
+  line-height: normal;
+}
+
+.search-input::placeholder {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.search-input:hover {
+  border-color: #94a3b8 !important;
 }
 
 .search-input:focus {
-  border-color: #0052d9;
-  outline: none;
+  border-color: #0052d9 !important;
+  box-shadow: 0 0 0 2px rgba(0, 82, 217, 0.12) !important;
+  outline: none !important;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: none;
+  background: #f1f5f9;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.15s ease;
+  z-index: 2;
+}
+
+.search-clear-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
 }
 
 .toolbar-actions {

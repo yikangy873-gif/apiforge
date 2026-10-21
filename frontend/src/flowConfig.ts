@@ -1,5 +1,4 @@
-import type { EndpointInput, WorkflowConfig, WorkflowStep } from './types'
-import { extractPlaceholderName } from './open/call'
+import type { WorkflowConfig, WorkflowStep } from './types'
 export function moveStep(steps: WorkflowStep[], index: number, delta: number): WorkflowStep[] {
   const next = steps.slice(), target = index + delta
   if (target < 0 || target >= next.length) return next
@@ -19,29 +18,6 @@ export function flowErrors(flow?: WorkflowConfig): string[] {
   }
   return errors
 }
-/** Keeps the original multi-statement script intact. Explicit user action makes a new workflow draft. */
-export function convertScript(input: EndpointInput): EndpointInput {
-  const result = JSON.parse(JSON.stringify(input)) as EndpointInput
-  const data = { ref: '/steps/main/data' }
-  let mapping: unknown = input.responseShape === 'rows' || !input.responseShape ? { rows: data } : data
-  const template = input.responseTemplate?.trim()
-  if (template) {
-    const placeholder = extractPlaceholderName(template)
-    if (!placeholder) throw new Error('请先修正响应外壳')
-    const object = JSON.parse(template.replace(`{{${placeholder}}}`, () => JSON.stringify(mapping))) as Record<string, unknown>
-    if (object && !Array.isArray(object)) {
-      if (Object.hasOwn(object,'code')) object.code = { literal: input.successCode ?? '0000' }
-      if (Object.hasOwn(object,'message')) object.message = { literal: input.successMessage ?? '成功' }
-    }
-    mapping = object
-  }
-  result.mode = 'workflow'
-  result.workflow = { schemaVersion: 1, steps: [{ name: 'main', type: 'sql', sql: input.sql || 'SELECT 1 AS value', params: result.params,
-    output: input.responseShape === 'object' ? 'one' : 'many', bindings: Object.fromEntries(result.params.map(p => [p.name, {ref:`/request/${input.method === 'GET' ? 'query' : 'body'}/${p.name.replace(/~/g,'~0').replace(/\//g,'~1')}`}])) }] }
-  result.responseMapping = mapping
-  return result
-}
-
 /** Includes all invocation inputs, so changing headers expires the visible test result. */
 export function requestInputStamp(body: unknown, headers?: Record<string, unknown>, query?: Record<string, unknown>): string {
   let parsed = body

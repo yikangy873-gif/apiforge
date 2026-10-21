@@ -20,7 +20,7 @@ import ResponseMappingPanel from '../components/editor/ResponseMappingPanel.vue'
 import JsonConfigEditor from '../components/editor/JsonConfigEditor.vue'
 import SqlAgentDrawer from '../components/editor/SqlAgentDrawer.vue'
 import { getSqlAgentStatus, type SqlAgentStatus, type SqlAgentValidateResult } from '../api/sqlAgent'
-import { convertScript, flowErrors, requestInputStamp } from '../flowConfig'
+import { flowErrors, requestInputStamp } from '../flowConfig'
 import ResultPanel from '../components/editor/ResultPanel.vue'
 import { GroovyExecutionChoice } from '../groovyExecution'
 import { DEFAULT_GROOVY_RESPONSE_SCRIPT, scriptRequiresExternalCalls } from '../scriptResponse'
@@ -145,18 +145,6 @@ async function refreshAssets() {
     if (token === session) { assets.value = list; assetError.value = '' }
   } catch (e) {
     if (token === session) assetError.value = capture(e)
-  }
-}
-
-async function enableWorkflow() {
-  if (form.value.mode === 'workflow') return
-  if (form.value.responseShape === 'object' && !await confirmAction('流程单对象输出要求最多一行；超过一行将回滚。转换后请检查映射并重新测试。继续转换？')) return
-  try {
-    form.value = convertScript(form.value)
-    paramDraftErrors.value = []
-    await refreshAssets()
-  } catch (e) {
-    errors.value = [capture(e)]
   }
 }
 
@@ -1716,9 +1704,6 @@ defineExpose({
                 {{ form.mode === 'workflow' ? '流程模式' : '脚本模式' }}
               </span>
             </div>
-            <button v-if="form.mode !== 'workflow' && !onlyGroovy" type="button" class="btn line btn-xs btn-convert" @click="enableWorkflow">
-              转换为流程草稿
-            </button>
           </div>
 
           <div class="sub-right">
@@ -1742,9 +1727,12 @@ defineExpose({
 
     <!-- Section 1: Main Editing Workbench -->
     <div v-if="section === 'work' && form.mode !== 'workflow'" class="execution-choice" role="group" aria-label="执行方式">
-      <span>执行方式</span>
-      <button class="btn btn-sm" :class="onlyGroovy ? 'line' : ''" :aria-pressed="!onlyGroovy" :disabled="!!busy" @click="chooseExecution(false)">SQL + Groovy</button>
-      <button class="btn btn-sm" :class="onlyGroovy ? '' : 'line'" :aria-pressed="onlyGroovy" :disabled="!!busy" @click="chooseExecution(true)">仅 Groovy</button>
+      <span class="execution-label">执行方式</span>
+      <div class="execution-btn-group">
+        <button class="btn btn-sm" :class="onlyGroovy ? 'line' : ''" :aria-pressed="!onlyGroovy" :disabled="!!busy" @click="chooseExecution(false)">SQL + Groovy</button>
+        <button class="btn btn-sm" :class="onlyGroovy ? '' : 'line'" :aria-pressed="onlyGroovy" :disabled="!!busy" @click="chooseExecution(true)">仅 Groovy</button>
+      </div>
+      <span class="execution-divider" aria-hidden="true"></span>
       <span class="execution-hint">{{ onlyGroovy ? '直接处理请求、调用接口或在脚本内访问数据库；JDBC 使用上方绑定的 default 数据源。' : '先执行 SQL，再用 Groovy 处理查询结果。' }}</span>
     </div>
     <main v-show="section === 'work'" class="workbench-main">
@@ -3123,12 +3111,6 @@ defineExpose({
   background: #fdf4ff;
   color: #9333ea;
   border-color: #f5d0fe;
-}
-
-.btn-convert {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 4px;
 }
 
 .sub-right {
@@ -5229,8 +5211,49 @@ defineExpose({
 </style>
 
 <style scoped>
-.execution-choice { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: white; border-bottom: 1px solid #e6edf5; flex-wrap: wrap; }
-.execution-hint { color: #687b95; font-size: 12px; }
+.execution-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: #ffffff;
+  border-bottom: 1px solid #e6edf5;
+  flex-wrap: wrap;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+.execution-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  user-select: none;
+  font-family: inherit;
+}
+.execution-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.execution-choice .btn-sm {
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  transition: all 0.15s ease;
+}
+.execution-divider {
+  width: 1px;
+  height: 14px;
+  background: #e2e8f0;
+  flex-shrink: 0;
+}
+.execution-hint {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.4;
+  font-family: inherit;
+}
 .groovy-workspace { padding: 12px; display: flex; flex-direction: column; min-height: 480px; }
 .groovy-workspace :deep(.response-config-panel) { flex: 1; }
 </style>
