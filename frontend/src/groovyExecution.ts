@@ -1,7 +1,19 @@
 import type { EndpointInput } from './types'
 import { DEFAULT_GROOVY_RESPONSE_SCRIPT } from './scriptResponse'
 
-export const groovyEntryTemplate = `// 需要查询数据库时，取消下面三行 import 的注释，并在上方绑定数据源（见 ③-1）
+export const groovyEntryTemplate = `class Handler {
+    def invoke(Map params, String currentEnv) {
+        // 接收参数：POST / PUT / DELETE 为请求 Body，GET 为 Query
+        def phone = params.data?.phone ?: params.phone
+
+        // 在这里编写业务逻辑
+
+        // 返回结果：return 的 Map 就是 JSON 响应
+        return [code: 200, message: '成功', data: [phone: phone]]
+    }
+}`
+
+export const groovyGuideTemplate = `// 需要查询数据库时，取消下面三行 import 的注释，并在上方绑定数据源（见 ③-1）
 // import com.iwhalecloud.bassc.lcdp.orchestration.engine.util.OrchestrationContextUtil
 // import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 // import javax.sql.DataSource
@@ -42,18 +54,6 @@ class Handler {
     // 辅助方法：把重复逻辑拆出来；不支持方法重载、默认参数和自定义构造器
     private String text(Object value) {
         return value == null ? '' : value.toString().trim()
-    }
-}`
-
-export const groovyStarterTemplate = `class Handler {
-    def invoke(Map params, String currentEnv) {
-        // 接收参数：POST / PUT / DELETE 为请求 Body，GET 为 Query
-        def phone = params.data?.phone ?: params.phone
-
-        // 在这里编写业务逻辑
-
-        // 返回结果：return 的 Map 就是 JSON 响应
-        return [code: 200, message: '成功', data: [phone: phone]]
     }
 }`
 

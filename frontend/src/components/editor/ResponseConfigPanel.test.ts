@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { transformSync } from 'esbuild'
 import ResponseConfigPanel from './ResponseConfigPanel.vue'
-import { groovyEntryTemplate, groovyStarterTemplate, requestScript } from '../../groovyExecution'
+import { groovyEntryTemplate, groovyGuideTemplate, requestScript } from '../../groovyExecution'
 import { DEFAULT_GROOVY_RESPONSE_SCRIPT, GROOVY_EXAMPLES } from '../../scriptResponse'
 
 async function render(props = {}) {
@@ -18,7 +18,7 @@ const script = compileScript(descriptor, { id: 'response-config-panel-test', gen
 const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
 const makeComponent = new Function(
   'context',
-  `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, nextTick, groovyEntryTemplate, groovyStarterTemplate, requestScript } = context;
+  `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, nextTick, groovyEntryTemplate, groovyGuideTemplate, requestScript } = context;
    const _defineComponent = defineComponent;
    const RotateCcw={}, Code2={}, BookOpen={}, X={}, Copy={}, Check={}, AlertCircle={}, CodeEditor={};
    const DEFAULT_GROOVY_RESPONSE_SCRIPT = ${JSON.stringify(DEFAULT_GROOVY_RESPONSE_SCRIPT)};
@@ -28,7 +28,7 @@ const makeComponent = new Function(
    ${code};
    return { component, setMockCopyResult: (val) => { mockCopyResult = val; } };`
 )
-const { component, setMockCopyResult } = makeComponent({ ...Vue, groovyEntryTemplate, groovyStarterTemplate, requestScript })
+const { component, setMockCopyResult } = makeComponent({ ...Vue, groovyEntryTemplate, groovyGuideTemplate, requestScript })
 
 describe('ResponseConfigPanel UI & Contract (SSR)', () => {
   it('shows the class entry and JDBC contract in execution-only mode', async () => {
@@ -177,7 +177,7 @@ describe('ResponseConfigPanel Lifecycle & Event Emits', () => {
     ])
   })
 
-  it('inserts simple starter template on class entry action and full template on default script action in execution-only mode', async () => {
+  it('inserts full guide template on class entry action and simple starter template on default script action in execution-only mode', async () => {
     const emitted: { event: string; payload?: any }[] = []
     const emit = (event: string, payload?: any) => emitted.push({ event, payload })
 
@@ -200,14 +200,14 @@ describe('ResponseConfigPanel Lifecycle & Event Emits', () => {
     })
     const methods = { ...instance, ...exposedState }
 
-    // 1. Template button logic calls updateScript(groovyStarterTemplate)
-    expect(descriptor.template?.content).toContain('@click="updateScript(groovyStarterTemplate)"')
-    methods.updateScript(groovyStarterTemplate)
+    // 1. Template button logic calls updateScript(groovyGuideTemplate)
+    expect(descriptor.template?.content).toContain('@click="updateScript(groovyGuideTemplate)"')
+    methods.updateScript(groovyGuideTemplate)
     expect(emitted).toEqual([
       { event: 'update:responseTemplate', payload: '' },
       { event: 'update:responseShape', payload: 'array' },
       { event: 'update:responseEncoding', payload: 'structured' },
-      { event: 'update:responseScript', payload: groovyStarterTemplate }
+      { event: 'update:responseScript', payload: groovyGuideTemplate }
     ])
 
     // 2. Default script button calls handleInsertDefaultScript, emitting requestScript('POST')
@@ -220,7 +220,7 @@ describe('ResponseConfigPanel Lifecycle & Event Emits', () => {
       { event: 'update:responseScript', payload: requestScript('POST') }
     ])
 
-    expect(groovyStarterTemplate).not.toBe(groovyEntryTemplate)
+    expect(groovyGuideTemplate).not.toBe(groovyEntryTemplate)
   })
 })
 

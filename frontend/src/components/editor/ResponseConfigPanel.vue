@@ -3,7 +3,7 @@ import { computed, ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { RotateCcw, Code2, BookOpen, X, Copy, Check, AlertCircle } from 'lucide-vue-next'
 import CodeEditor from '../CodeEditor.vue'
 import { copyText } from '../../open/call'
-import { groovyEntryTemplate, groovyStarterTemplate, requestScript } from '../../groovyExecution'
+import { groovyEntryTemplate, groovyGuideTemplate, requestScript } from '../../groovyExecution'
 import { DEFAULT_GROOVY_RESPONSE_SCRIPT, GROOVY_EXAMPLES } from '../../scriptResponse'
 
 const props = withDefaults(
@@ -168,7 +168,7 @@ defineExpose({
           <span class="badge-tag pass">受限子集</span>
         </div>
         <div class="card-actions">
-          <button v-if="executionOnly" type="button" class="btn ghost btn-xs" @click="updateScript(groovyStarterTemplate)">填入类入口模板</button>
+          <button v-if="executionOnly" type="button" class="btn ghost btn-xs" @click="updateScript(groovyGuideTemplate)">填入类入口模板</button>
           <button
             ref="openerButtonRef"
             type="button"

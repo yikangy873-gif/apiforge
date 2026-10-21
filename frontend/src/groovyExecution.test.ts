@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GroovyExecutionChoice, groovyEntryTemplate, groovyStarterTemplate } from './groovyExecution'
+import { GroovyExecutionChoice, groovyEntryTemplate, groovyGuideTemplate, requestScript } from './groovyExecution'
 import { DEFAULT_GROOVY_RESPONSE_SCRIPT } from './scriptResponse'
 import type { EndpointInput } from './types'
 const form = () => ({ mode: 'script', sql: 'SELECT :id', datasourceId: 'source', selectedTables: ['demo'], params: [{ name: 'id' }], responseScript: DEFAULT_GROOVY_RESPONSE_SCRIPT }) as unknown as EndpointInput
@@ -32,8 +32,8 @@ describe('explicit Groovy execution choice', () => {
     input.responseScript = 'return [code: 200, data: rows]'
     state.switch(input, true)
     expect(input.responseScript).toContain('invoke(Map params, String currentEnv)')
-    expect(input.responseScript).toContain('params.data.phone')
-    expect(input.responseScript).toContain('data: result')
+    expect(input.responseScript).toContain('params.data?.phone ?: params.phone')
+    expect(input.responseScript).toContain('data: [phone: phone]')
     state.switch(input, false)
     expect(input.responseScript).toBe('return [code: 200, data: rows]')
   })
@@ -50,10 +50,10 @@ describe('explicit Groovy execution choice', () => {
     expect(state.onlyGroovy).toBe(false)
     state.load({ ...form(), sql: '' })
     expect(state.onlyGroovy).toBe(true)
-    expect(groovyEntryTemplate).toContain('invoke(Map params, String currentEnv)')
-    expect(groovyEntryTemplate).toContain('throw new IllegalArgumentException')
-    expect(groovyEntryTemplate).toContain("return [code: 200, message: '成功', data: result]")
-    const lines = groovyEntryTemplate.split('\n')
+    expect(groovyGuideTemplate).toContain('invoke(Map params, String currentEnv)')
+    expect(groovyGuideTemplate).toContain('throw new IllegalArgumentException')
+    expect(groovyGuideTemplate).toContain("return [code: 200, message: '成功', data: result]")
+    const lines = groovyGuideTemplate.split('\n')
     for (const keyword of ['OrchestrationContextUtil', 'http.request', 'jdbc.queryForList']) {
       const matching = lines.filter(line => line.includes(keyword))
       expect(matching.length).toBeGreaterThan(0)
@@ -61,11 +61,13 @@ describe('explicit Groovy execution choice', () => {
     }
   })
   it('provides a concise starter template with class Handler and without orchestration or http imports', () => {
-    expect(groovyStarterTemplate).toContain('class Handler')
-    expect(groovyStarterTemplate).toContain('invoke(Map params, String currentEnv)')
-    expect(groovyStarterTemplate).toContain('params.data?.phone ?: params.phone')
-    expect(groovyStarterTemplate).not.toContain('OrchestrationContextUtil')
-    expect(groovyStarterTemplate).not.toContain('http.request')
-    expect(groovyStarterTemplate).not.toBe(groovyEntryTemplate)
+    expect(groovyEntryTemplate).toContain('class Handler')
+    expect(groovyEntryTemplate).toContain('invoke(Map params, String currentEnv)')
+    expect(groovyEntryTemplate).toContain('params.data?.phone ?: params.phone')
+    expect(groovyEntryTemplate).not.toContain('OrchestrationContextUtil')
+    expect(groovyEntryTemplate).not.toContain('http.request')
+    expect(requestScript('POST') === groovyEntryTemplate).toBe(true)
+    expect((groovyGuideTemplate as string) !== (groovyEntryTemplate as string)).toBe(true)
+    expect(groovyGuideTemplate).not.toBe(groovyEntryTemplate)
   })
 })
