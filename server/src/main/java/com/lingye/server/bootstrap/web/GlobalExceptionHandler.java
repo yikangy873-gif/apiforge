@@ -1,6 +1,11 @@
 package com.lingye.server.bootstrap.web;
 
 import com.lingye.server.RuleException;
+import com.lingye.server.contract.Platform;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,50 +16,46 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 
-/** 统一错误骨架：始终带 requestId，对齐 03-接口契约。 */
+/**
+ * 统一错误骨架，与工作台依赖的既有形状一致：{code, message, field?, errorId?, ...details, requestId}。
+ * 未预期异常交给 Platform 分类（状态码、文案与 errorId），并写入错误日志。
+ */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private final ObjectProvider<Platform> platform;
+
+    /** 独立 MockMvc 测试用：没有 Platform 时未预期异常回落为 INTERNAL。 */
+    public GlobalExceptionHandler() { this.platform = null; }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public GlobalExceptionHandler(ObjectProvider<Platform> platform) { this.platform = platform; }
+
+    /** 业务规则错误正文；正式调用入口在处理器外部也复用它。 */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> ruleBody(RuleException ex, String requestId) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", ex.resolvedCode());
+        body.put("message", ex.getMessage());
+        if (ex.field != null) body.put("field", ex.field);
+        if (ex.errorId != null) body.put("errorId", ex.errorId);
+        if (ex.details != null) body.putAll(ex.details);
+        return (Map<String, Object>) com.lingye.server.support.RequestIds.attach(body, requestId);
+    }
 
     @ExceptionHandler(RuleException.class)
-    public ResponseEntity<ApiError> rule(RuleException ex, HttpServletRequest request) {
-        String requestId = RequestIdFilter.current(request);
-        String code = ex.resolvedCode();
-        ApiError body = ApiError.of(code, safeMessage(ex), requestId, ex.field);
-        if (ex.details != null && !ex.details.isEmpty()) {
-            body = body.withDetails(ex.details);
-            Object reasons = ex.details.get("blockReasons");
-            if (reasons instanceof java.util.List<?> list) {
-                java.util.List<java.util.Map<String, String>> mapped = new java.util.ArrayList<>();
-                for (Object item : list) {
-                    if (item instanceof java.util.Map<?, ?> m) {
-                        java.util.Map<String, String> row = new java.util.LinkedHashMap<>();
-                        m.forEach((k, v) -> row.put(String.valueOf(k), v == null ? null : String.valueOf(v)));
-                        mapped.add(row);
-                    }
-                }
-                body = body.withBlockReasons(mapped);
-            }
-        }
-        HttpStatus status = HttpStatus.resolve(ex.status);
-        if (status == null) status = HttpStatus.BAD_REQUEST;
-        return ResponseEntity.status(status).body(body);
+    public ResponseEntity<Map<String, Object>> rule(RuleException ex, HttpServletRequest request) {
+        return ResponseEntity.status(ex.status).body(ruleBody(ex, RequestIdFilter.current(request)));
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<ApiError> badArg(IllegalArgumentException ex, HttpServletRequest request) {
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(ApiError.of("VALIDATION", safeMessage(ex), RequestIdFilter.current(request)));
-    }
-
-    @ExceptionHandler(IllegalStateException.class)
-    public ResponseEntity<ApiError> badState(IllegalStateException ex, HttpServletRequest request) {
-        return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(ApiError.of("VERSION_CONFLICT", safeMessage(ex), RequestIdFilter.current(request)));
+    /** 请求体无法按 JSON 解析：400 VALIDATION。 */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, Object>> unreadable(HttpMessageNotReadableException ex, HttpServletRequest request) {
+        return rule(RuleException.bad("无法按 JSON 解析"), request);
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<ApiError> fileTooLarge(MaxUploadSizeExceededException ex, HttpServletRequest request) {
+    public ResponseEntity<?> fileTooLarge(MaxUploadSizeExceededException ex, HttpServletRequest request) {
         if (!fileRequest(request)) return other(ex, request);
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
                 .body(ApiError.of("FILE_TOO_LARGE", "文件超过大小限制", RequestIdFilter.current(request)));
@@ -62,7 +63,7 @@ public class GlobalExceptionHandler {
 
     // Multipart parsing precedes handler selection, so controller-scoped advice cannot handle it.
     @ExceptionHandler(MultipartException.class)
-    public ResponseEntity<ApiError> invalidFileUpload(MultipartException ex, HttpServletRequest request) {
+    public ResponseEntity<?> invalidFileUpload(MultipartException ex, HttpServletRequest request) {
         if (!fileRequest(request)) return other(ex, request);
         return ResponseEntity.badRequest().body(ApiError.of("INVALID_FILE_UPLOAD",
                 "请提交有效的 multipart/form-data 文件字段 file", RequestIdFilter.current(request)));
@@ -74,11 +75,20 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<ApiError> other(Exception ex, HttpServletRequest request) {
+    public ResponseEntity<?> other(Exception ex, HttpServletRequest request) {
         String requestId = RequestIdFilter.current(request);
-        log.error("unhandled error requestId={}", requestId, ex);
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(ApiError.of("INTERNAL", "服务内部错误", requestId));
+        Platform target = platform == null ? null : platform.getIfAvailable();
+        if (target == null) {
+            log.error("unhandled error requestId={}", requestId, ex);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ApiError.of("INTERNAL", "服务内部错误", requestId));
+        }
+        RuleException mapped = target.classifyUnexpected(ex);
+        target.logError(mapped.errorId, ex);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("message", mapped.getMessage());
+        body.put("errorId", mapped.errorId);
+        return ResponseEntity.status(mapped.status).body(com.lingye.server.support.RequestIds.attach(body, requestId));
     }
 
     private static String safeMessage(Throwable ex) {

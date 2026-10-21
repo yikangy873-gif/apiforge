@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -47,7 +48,7 @@ public class ContractPgTest {
         assertEquals(0, startProc.waitFor(), startLog);
         ObjectMapper mapper = new ObjectMapper();
         HttpClient http = HttpClient.newHttpClient();
-        ContractServer server = new ContractServer(Platform.open(dir.resolve("app")));
+        TestServer server = new TestServer(Platform.open(dir.resolve("app")));
         int port = server.start(0);
         try {
             try (Connection connection = DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + pgPort + "/postgres", "lingye", PASSWORD);

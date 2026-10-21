@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.datasource.PgConnectionTester;
 import com.lingye.server.datasource.SourceAdmission;
 import com.lingye.server.datasource.VersionRegistry;
@@ -53,7 +54,7 @@ class CallLogAdmissionPostgresTest {
         String markerPrefix = "http-" + UUID.randomUUID() + "-";
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).version(HttpClient.Version.HTTP_1_1).build();
         try (var settings = settings().set("lingye.http.publishedLimit", 1).set("lingye.callLog.appendWaitMs", 50);
-             var fixture = new Fixture(catalog, false); var server = new ContractServer(fixture.platform)) {
+             var fixture = new Fixture(catalog, false); var server = new TestServer(fixture.platform)) {
             int port = server.start(0);
             try (var channel = FileChannel.open(catalog.resolve("open-calls.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                  var journalLock = channel.lock()) {

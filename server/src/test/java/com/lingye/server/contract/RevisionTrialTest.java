@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.RuleException;
 import com.lingye.server.bootstrap.LingyeApplication;
 import com.lingye.server.datasource.ConnectionTester;
@@ -231,7 +232,7 @@ class RevisionTrialTest {
             assertArrayEquals(catalog, Files.readAllBytes(dir.resolve("contract-catalog.json")));
             assertArrayEquals(calls, bytes(dir.resolve("open-calls.jsonl")));
 
-            ContractServer server = new ContractServer(platform);
+            TestServer server = new TestServer(platform);
             int port = server.start(0);
             try {
                 HttpResponse<String> nonObject = post(port, "/api/apps/" + app + "/endpoints/" + id + "/revisions/" + revision + "/test", "[1]");
@@ -365,7 +366,7 @@ class RevisionTrialTest {
             assertEquals(detached, json.valueToTree(platform.getEndpoint(app, id)));
             assertEquals(0, platform.listCalls(app, id, 20, 0).get("total"));
 
-            ContractServer server = new ContractServer(platform);
+            TestServer server = new TestServer(platform);
             int port = server.start(0);
             try {
                 assertNotEquals(18080, port);
@@ -535,7 +536,7 @@ class RevisionTrialTest {
         String url = "jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres";
         Path data = dir.resolve("catalog");
         Platform platform = Platform.openPostgres(data, url, "lingye", "fixture-password");
-        ContractServer contract = null;
+        TestServer contract = null;
         ConfigurableApplicationContext boot = null;
         Platform bootPlatform = null;
         try (var connection = pg.connection(); var statement = connection.createStatement()) {
@@ -563,7 +564,7 @@ class RevisionTrialTest {
             String flowRevision = (String) platform.getEndpoint(app, flowId).get("publishedRevisionId");
             assertEquals(0, rows(pg));
 
-            contract = new ContractServer(platform);
+            contract = new TestServer(platform);
             int contractPort = contract.start(0);
             assertNotEquals(18080, contractPort);
             int revisions = count(pg, "SELECT count(*) FROM ly_endpoint_revision");
@@ -687,7 +688,7 @@ class RevisionTrialTest {
             assertEquals("passed", json.readTree(bootTrial.body()).path("outcome").asString());
             HttpResponse<String> bootArray = post(bootPort, "/api/apps/" + app + "/endpoints/" + id + "/revisions/" + revision + "/test", "[1]");
             assertEquals(400, bootArray.statusCode(), bootArray.body());
-            assertEquals("版本试运行请求必须是 JSON 对象", json.readTree(bootArray.body()).path("message").asString());
+            assertEquals("无法按 JSON 解析", json.readTree(bootArray.body()).path("message").asString());
             HttpResponse<String> bootMissing = get(bootPort, "/api/apps/" + app + "/endpoints/" + id + "/revisions/" + drifted);
             assertEquals(404, bootMissing.statusCode(), bootMissing.body());
             assertEquals("NOT_FOUND", json.readTree(bootMissing.body()).path("code").asString());

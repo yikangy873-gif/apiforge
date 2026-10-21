@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import java.net.URI;
 import java.net.ServerSocket;
 import java.net.http.HttpClient;
@@ -24,7 +25,7 @@ class TableMetadataHttpTest {
     @Test void sqlTablesEndpointIsStaticAndDoesNotRequireDatabase() throws Exception {
         var fixture = new PublishOnlySnapshotTest();
         try (var platform = fixture.filePlatform(dir)) {
-            var server = new ContractServer(platform); int port = server.start(0);
+            var server = new TestServer(platform); int port = server.start(0);
             try {
                 var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/sql/tables"))
                         .header("Content-Type", "application/json")
@@ -43,7 +44,7 @@ class TableMetadataHttpTest {
             stalled.setSoTimeout(6000);
             var body = json.valueToTree(Map.of("name", "stalled", "dbType", "postgresql", "host", "127.0.0.1", "port", stalled.getLocalPort(), "database", "postgres", "schema", "public", "username", "reader", "password", "fixture-password"));
             platform.testConnection(body); String ds = (String) platform.createSource(body).get("id");
-            var server = new ContractServer(platform); int port = server.start(0);
+            var server = new TestServer(platform); int port = server.start(0);
             executor.submit(() -> { try (var socket = stalled.accept()) { connected.countDown(); socket.getInputStream().read(); Thread.sleep(4500); } catch (Exception ignored) {} });
             try {
                 var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/datasources/" + ds + "/tables")).timeout(Duration.ofSeconds(8)).GET().build();

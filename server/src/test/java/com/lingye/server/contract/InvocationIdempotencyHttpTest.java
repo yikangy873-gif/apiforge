@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import static org.junit.jupiter.api.Assertions.*;
 import com.lingye.server.bootstrap.LingyeApplication;
 import com.lingye.server.support.IsolatedPostgres;
@@ -21,7 +22,7 @@ class InvocationIdempotencyHttpTest {
         Path data = dir.resolve("catalog");
         try (var pg = new IsolatedPostgres(dir.resolve("pg"));
              var p = Platform.open(data);
-             var server = new ContractServer(p);
+             var server = new TestServer(p);
              var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
             try (var connection = pg.connection(); var sql = connection.createStatement()) {
                 sql.execute("CREATE TABLE idem_counter(id integer PRIMARY KEY,n integer); INSERT INTO idem_counter VALUES (1,0)");

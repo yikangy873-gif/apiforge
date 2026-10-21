@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.RuleException;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
@@ -441,7 +442,7 @@ class RevisionNumberTest {
             Path data = dir.resolve("catalog");
             try (var first = Platform.openPostgres(data, url, "lingye", "fixture-password");
                  var second = Platform.openPostgres(data, url, "lingye", "fixture-password")) {
-                var server = new ContractServer(first);
+                var server = new TestServer(first);
                 port = server.start(0);
                 try {
                     var source = new LinkedHashMap<String, Object>(Map.of(

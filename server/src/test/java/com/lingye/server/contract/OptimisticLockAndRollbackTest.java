@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -32,7 +33,7 @@ public class OptimisticLockAndRollbackTest {
     @Test
     void rowVersionConflictReturns409(@TempDir Path dir) throws Exception {
         FakeSession session = new FakeSession();
-        ContractServer server = new ContractServer(new Platform(dir, okTester(), versions(dir), (s, sec, t) -> session));
+        TestServer server = new TestServer(new Platform(dir, okTester(), versions(dir), (s, sec, t) -> session));
         int port = server.start(0);
         try {
             JsonNode app = send(port, "POST", "/api/apps", Map.of("name", "lock", "code", "lock"));
@@ -76,7 +77,7 @@ public class OptimisticLockAndRollbackTest {
     @Test
     void concurrentPutWithSameRowVersionOneWinsOneConflicts(@TempDir Path dir) throws Exception {
         FakeSession session = new FakeSession();
-        ContractServer server = new ContractServer(new Platform(dir, okTester(), versions(dir), (s, sec, t) -> session));
+        TestServer server = new TestServer(new Platform(dir, okTester(), versions(dir), (s, sec, t) -> session));
         int port = server.start(0);
         try {
             JsonNode app = send(port, "POST", "/api/apps", Map.of("name", "conc", "code", "conc"));
@@ -121,7 +122,7 @@ public class OptimisticLockAndRollbackTest {
     @Test
     void historicalRevisionRollbackBecomesNewDraft(@TempDir Path dir) throws Exception {
         FakeSession session = new FakeSession();
-        ContractServer server = new ContractServer(new Platform(dir, okTester(), versions(dir), (s, sec, t) -> session));
+        TestServer server = new TestServer(new Platform(dir, okTester(), versions(dir), (s, sec, t) -> session));
         int port = server.start(0);
         try {
             JsonNode app = send(port, "POST", "/api/apps", Map.of("name", "rb", "code", "rb"));
@@ -195,7 +196,7 @@ public class OptimisticLockAndRollbackTest {
     @Test
     void dualPublishSameRevisionIdempotent(@TempDir Path dir) throws Exception {
         FakeSession session = new FakeSession();
-        ContractServer server = new ContractServer(new Platform(dir, okTester(), versions(dir), (s, sec, t) -> session));
+        TestServer server = new TestServer(new Platform(dir, okTester(), versions(dir), (s, sec, t) -> session));
         int port = server.start(0);
         try {
             JsonNode app = send(port, "POST", "/api/apps", Map.of("name", "pub", "code", "pub"));

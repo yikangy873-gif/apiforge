@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.datasource.VersionRegistry;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -26,7 +27,7 @@ class SqlAnalyzeContractTest {
                 new VersionRegistry(dir.resolve("versions.json")), (source, secrets, timeout) -> {
                     opens.incrementAndGet(); throw new AssertionError("no business connection");
                 });
-        ContractServer server = new ContractServer(platform);
+        TestServer server = new TestServer(platform);
         int port = server.start(0);
         try {
             String[] sql = {

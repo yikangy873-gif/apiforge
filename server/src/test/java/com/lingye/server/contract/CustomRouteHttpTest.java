@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.RuleException;
 import com.lingye.server.bootstrap.LingyeApplication;
 import com.lingye.server.support.IsolatedPostgres;
@@ -33,7 +34,7 @@ class CustomRouteHttpTest {
         String url = "jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres";
         Path data = dir.resolve("catalog");
         Platform platform = Platform.open(data);
-        ContractServer contract = null;
+        TestServer contract = null;
         ConfigurableApplicationContext boot = null;
         try (var connection = pg.connection(); var statement = connection.createStatement()) {
             statement.execute("CREATE TABLE route_control(id int PRIMARY KEY, slow boolean NOT NULL, bad boolean NOT NULL)");
@@ -79,7 +80,7 @@ class CustomRouteHttpTest {
             assertEquals("OLD", json.valueToTree(legacy.responseShell).path("code").asString());
             assertEquals(1, json.valueToTree(platform.openInvoke("POST", "partner/plain", json.createObjectNode())).path("rows").get(0).path("n").asInt());
 
-            contract = new ContractServer(platform);
+            contract = new TestServer(platform);
             int contractPort = contract.start(0);
             boot = SpringApplication.run(LingyeApplication.class,
                     "--server.port=0", "--server.address=127.0.0.1", "--spring.main.banner-mode=off",

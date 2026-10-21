@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.sql.SqlSession;
@@ -30,7 +31,7 @@ class GetTransportContractTest {
         String id=(String)p.createEndpoint(app,mapper.valueToTree(Map.of("name","get","path","/get","method","GET","datasourceId",source,"sql","SELECT :text AS text","params",List.of(Map.of("sourceKey","text","name","text","type","string","required",true,"nullable",true))))).get("id");
         assertEquals("passed",p.testEndpoint(app,id,mapper.valueToTree(Map.of("payload",Map.of("text","test")))).get("outcome"));
         assertEquals(true,p.publish(app,id).get("ok"));
-        var server=new ContractServer(p);int port=server.start(0);
+        var server=new TestServer(p);int port=server.start(0);
         try {
             for(String expected:List.of("A&B", "+ % 中文", "%2B")) {
                 var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/open/get/get?text="+URLEncoder.encode(expected,StandardCharsets.UTF_8))).GET().build();

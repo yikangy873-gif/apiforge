@@ -43,7 +43,8 @@ elif command -v ss >/dev/null 2>&1; then
   done
 fi
 stop_recorded "$RUN_DIR/frontend.pid" "$ROOT/frontend" npm
-stop_recorded "$RUN_DIR/backend.pid" "$ROOT/server" com.lingye.server.Main
+stop_recorded "$RUN_DIR/backend.pid" "$ROOT/server" com.lingye.server.bootstrap.LingyeApplication
+# 早期 start-boot.sh 记录的 18081 实例（已合并为单一后端），仍按记录清理。
 stop_recorded "$RUN_DIR/boot.pid" "$ROOT/server" com.lingye.server.bootstrap.LingyeApplication
 if [[ -f "$PGDATA/postmaster.pid" ]]; then
   lingye_pg_bin

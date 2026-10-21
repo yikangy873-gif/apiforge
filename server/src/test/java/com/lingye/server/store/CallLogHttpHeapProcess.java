@@ -1,7 +1,7 @@
 package com.lingye.server.store;
 
 import com.lingye.server.bootstrap.LingyeApplication;
-import com.lingye.server.contract.ContractServer;
+import com.lingye.server.support.TestServer;
 import com.lingye.server.contract.Platform;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,7 +36,7 @@ public final class CallLogHttpHeapProcess {
                 awaitStop(data, ((WebServerApplicationContext) boot).getWebServer().getPort());
             }
         } else {
-            try (var platform = Platform.open(data); var server = new ContractServer(platform)) { awaitStop(data, server.start(0)); }
+            try (var platform = Platform.open(data); var server = new TestServer(platform)) { awaitStop(data, server.start(0)); }
         }
     }
 

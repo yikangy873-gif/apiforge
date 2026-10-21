@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 阶段3：Boot 已挂管理/正式 API（委托 Platform）；18080 演示双轨保留。
+ * 基础设施信息（数据目录、对外端口）。
  * 下线约定骨架：已拿到快照的在途跑完，新请求 410 —— 完整切换放后续阶段。
  */
 @RestController

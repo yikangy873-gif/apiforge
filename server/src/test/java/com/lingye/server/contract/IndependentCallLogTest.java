@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.RuleException;
 import com.lingye.server.bootstrap.LingyeApplication;
 import com.lingye.server.datasource.ConnectionTester;
@@ -292,7 +293,7 @@ class IndependentCallLogTest {
         IsolatedPostgres pg = new IsolatedPostgres(dir.resolve("cluster"));
         Path data = dir.resolve("catalog");
         Platform platform = open(data);
-        ContractServer contract = null;
+        TestServer contract = null;
         ConfigurableApplicationContext boot = null;
         try {
             String app = app(platform, "shop", "shop");
@@ -302,7 +303,7 @@ class IndependentCallLogTest {
             assertEquals(200, platform.openHttp("POST", path, "{}", null, Map.of(), "127.0.0.1", "ok").status());
             assertEquals(400, platform.openHttp("POST", path, "{", null, Map.of(), "127.0.0.1", "bad-json").status());
             assertEquals(2, stored(data));
-            contract = new ContractServer(platform);
+            contract = new TestServer(platform);
             int contractPort = contract.start(0);
             boot = SpringApplication.run(LingyeApplication.class,
                     "--server.port=0", "--server.address=127.0.0.1", "--spring.main.banner-mode=off",

@@ -1,7 +1,6 @@
 package com.lingye.server.http;
 
 import com.lingye.server.contract.Platform;
-import com.lingye.server.files.FileResourceLegacyHttp;
 import com.lingye.server.sqlagent.SqlAgentHttp;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -24,7 +23,7 @@ public final class PublicBusinessAccess {
 
     public static boolean permitted(String method, String path, Platform platform) {
         if (method == null || !METHODS.contains(method) || unsafe(path)) return false;
-        if (RequestAdmission.management(path) || SqlAgentHttp.matches(path) || FileResourceLegacyHttp.matchesPath(path)) return false;
+        if (RequestAdmission.management(path) || SqlAgentHttp.matches(path) || filePath(path)) return false;
         if (path.startsWith("/api/open/")) return true;
         return platform.hasPublishedRoute(method, path);
     }
@@ -34,5 +33,9 @@ public final class PublicBusinessAccess {
         if (path == null || path.isBlank() || !path.startsWith("/")) return true;
         return path.indexOf('%') >= 0 || path.indexOf('\\') >= 0 || path.contains("/../") || path.endsWith("/..")
                 || path.contains("/./") || path.indexOf('\0') >= 0;
+    }
+
+    private static boolean filePath(String path) {
+        return path.equals("/api/files") || path.startsWith("/api/files/");
     }
 }

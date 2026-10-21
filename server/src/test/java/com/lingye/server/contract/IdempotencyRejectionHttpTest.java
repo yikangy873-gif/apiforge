@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import static org.junit.jupiter.api.Assertions.*;
 import com.lingye.server.bootstrap.LingyeApplication;
 import com.lingye.server.cache.InMemoryPublishedRouteCacheStore;
@@ -31,7 +32,7 @@ class IdempotencyRejectionHttpTest {
         Path data = dir.resolve("catalog");
         try (var pg = new IsolatedPostgres(dir.resolve("pg"));
              var platform = Platform.open(data);
-             var server = new ContractServer(platform);
+             var server = new TestServer(platform);
              var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
             assertNotEquals(16332, pg.port);
             int mainPort = server.start(0);
@@ -83,7 +84,7 @@ class IdempotencyRejectionHttpTest {
         Platform.routeCacheOverride.set(cache);
         try (var pg = new IsolatedPostgres(dir.resolve("pg"));
              var platform = Platform.openPostgres(data, "jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres", "lingye", "fixture-password");
-             var server = new ContractServer(platform);
+             var server = new TestServer(platform);
              var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
             assertNotEquals(16332, pg.port);
             awaitHealthy(platform);

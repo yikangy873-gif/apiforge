@@ -1,6 +1,6 @@
 package com.lingye.server.sqlagent;
 
-import com.lingye.server.contract.ContractServer;
+import com.lingye.server.support.TestServer;
 import com.lingye.server.contract.Platform;
 import com.lingye.server.contract.EndpointRoutePolicy;
 import com.lingye.server.RuleException;
@@ -29,7 +29,7 @@ class SqlAgentRouteTest {
         assertTrue(RequestAdmission.management("/api/sql/agent/status"), "SQL Agent status must not enter published SQL invocation");
         assertFalse(RequestAdmission.management("/api/sql-agent/status"), "Previously valid business paths must remain in the published lane");
         assertThrows(RuleException.class, () -> EndpointRoutePolicy.validatePath("custom", "/api/sql/agent/status"));
-        try (var server = new ContractServer(Platform.open(dir)); var client = HttpClient.newHttpClient()) {
+        try (var server = new TestServer(Platform.open(dir)); var client = HttpClient.newHttpClient()) {
             int port = server.start(0);
             var response = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/sql/agent/status")).GET().build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, response.statusCode());
@@ -54,7 +54,7 @@ class SqlAgentRouteTest {
             String endpoint = (String) platform.createEndpoint(app, json.readTree("{\"name\":\"query\",\"path\":\"/query\",\"method\":\"POST\",\"mode\":\"script\",\"params\":[]}")).get("id");
             var settings = SqlAgentSettings.from(Map.of("LINGYE_SQL_AGENT_MODE", "local-single-user", "LINGYE_AGENT_URL", remote.remoteUrl,
                     "LINGYE_AGENT_CREDENTIAL", "fixture-private-credential", "LINGYE_SQL_AGENT_ORIGINS", SqlAgentServiceTest.ORIGIN));
-            try (var server = new ContractServer(platform, RequestAdmission.Limits.configured(), settings)) {
+            try (var server = new TestServer(platform, RequestAdmission.Limits.configured(), settings)) {
                 int port = server.start(0); String base = "http://127.0.0.1:" + port;
                 var status = client.send(HttpRequest.newBuilder(URI.create(base + "/api/sql/agent/status")).GET().build(), HttpResponse.BodyHandlers.ofString());
                 assertEquals(200, status.statusCode()); String csrf = json.readTree(status.body()).path("csrfToken").asString();
@@ -128,7 +128,7 @@ class SqlAgentRouteTest {
             }
             for (var settings : List.of(SqlAgentSettings.from(Map.of()), SqlAgentSettings.from(Map.of("LINGYE_SQL_AGENT_MODE", "local-single-user",
                     "LINGYE_AGENT_URL", "http://127.0.0.1:1", "LINGYE_AGENT_CREDENTIAL", "fixture-credential")))) {
-                try (var server = new ContractServer(Platform.open(data), RequestAdmission.Limits.configured(), settings)) {
+                try (var server = new TestServer(Platform.open(data), RequestAdmission.Limits.configured(), settings)) {
                     assertPublishedStatusPath(client, server.start(0), json);
                 }
             }

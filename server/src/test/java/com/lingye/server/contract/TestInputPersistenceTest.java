@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.RuleException;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
@@ -78,7 +79,7 @@ class TestInputPersistenceTest {
     @Test void httpCreateUpdateAndGetRoundTripTypedInput() throws Exception {
         try (var p = platform()) {
             String app = app(p), base = "/api/apps/" + app + "/endpoints";
-            var server = new ContractServer(p); port = server.start(0);
+            var server = new TestServer(p); port = server.start(0);
             try {
                 var legacy = call("POST", base, config(), 200);
                 assertTrue(legacy.has("testInput"));
@@ -134,7 +135,7 @@ class TestInputPersistenceTest {
     @Test void malformedInputReturns400AndDoesNotChangeStoredInput() throws Exception {
         try (var p = platform()) {
             String app = app(p), base = "/api/apps/" + app + "/endpoints";
-            var server = new ContractServer(p); port = server.start(0);
+            var server = new TestServer(p); port = server.start(0);
             try {
                 var body = config(); body.set("testInput", json.readTree("{\"payload\":{\"id\":1}}"));
                 var created = call("POST", base, body, 200); String path = base + "/" + created.path("id").asString();

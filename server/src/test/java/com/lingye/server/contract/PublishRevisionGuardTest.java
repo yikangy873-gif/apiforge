@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.sql.SqlSession;
@@ -43,7 +44,7 @@ class PublishRevisionGuardTest {
     }
     @Test void rejectsMissingMalformedAndStaleRevisionWithoutChangingOnline(@TempDir Path dir) throws Exception {
         try(var p=platform(dir)) {
-            var server=new ContractServer(p);port=server.start(0);
+            var server=new TestServer(p);port=server.start(0);
             try {
                 String path=setup();
                 String a=call("GET",path,null,200).path("revisionId").asString();
@@ -69,7 +70,7 @@ class PublishRevisionGuardTest {
     }
     @Test void successReceiptContainsPublishedSnapshotAndKeepsTestGate(@TempDir Path dir) throws Exception {
         try(var p=platform(dir)) {
-            var server=new ContractServer(p);port=server.start(0);
+            var server=new TestServer(p);port=server.start(0);
             try {
                 String path=setup();String rev=call("GET",path,null,200).path("revisionId").asString();
                 var request=Map.of("expectedRevisionId",rev);
@@ -89,7 +90,7 @@ class PublishRevisionGuardTest {
 
     @Test void historicalRevisionCanBeRolledBackAndPublishedAsNewRevision(@TempDir Path dir) throws Exception {
         try (var p = platform(dir)) {
-            var server = new ContractServer(p); port = server.start(0);
+            var server = new TestServer(p); port = server.start(0);
             try {
                 String path = setup();
                 String first = call("GET", path, null, 200).path("revisionId").asText();

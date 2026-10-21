@@ -2,7 +2,6 @@ package com.lingye.server.store;
 
 import com.lingye.server.RuleException;
 import com.lingye.server.bootstrap.LingyeApplication;
-import com.lingye.server.contract.ContractServer;
 import com.lingye.server.contract.Platform;
 import com.lingye.server.support.IsolatedPostgres;
 import java.net.URI;
@@ -34,25 +33,17 @@ class AppEndpointDeletionPostgresTest {
     private static final String QUERY = "SELECT id, label FROM deletion_business ORDER BY id";
     @TempDir Path dir;
 
-    @Test void jdkEndpointDeleteRemovesPublishedConfigAndRetainsHistoryLogsAcrossReopen() throws Exception {
-        endpointDelete(false);
-    }
-
     @Test void bootEndpointDeleteRemovesPublishedConfigAndRetainsHistoryLogsAcrossReopen() throws Exception {
-        endpointDelete(true);
-    }
-
-    @Test void jdkAppDeleteRequiresEmptyAppAndPreservesSharedDataAcrossReopen() throws Exception {
-        appDelete(false);
+        endpointDelete();
     }
 
     @Test void bootAppDeleteRequiresEmptyAppAndPreservesSharedDataAcrossReopen() throws Exception {
-        appDelete(true);
+        appDelete();
     }
 
-    private void endpointDelete(boolean boot) throws Exception {
+    private void endpointDelete() throws Exception {
         try (var pg = new IsolatedPostgres(dir)) {
-            Fixture f = new Fixture(pg, boot);
+            Fixture f = new Fixture(pg);
             try (f) {
                 f.assertWrongTargetsCannotDelete();
                 // DELETE intentionally has no rowVersion/CAS body, including an edited v2 endpoint.
@@ -87,9 +78,9 @@ class AppEndpointDeletionPostgresTest {
         }
     }
 
-    private void appDelete(boolean boot) throws Exception {
+    private void appDelete() throws Exception {
         try (var pg = new IsolatedPostgres(dir)) {
-            Fixture f = new Fixture(pg, boot);
+            Fixture f = new Fixture(pg);
             try (f) {
                 f.assertWrongTargetsCannotDelete();
                 f.assertAssetReferencesPresent();
@@ -137,14 +128,13 @@ class AppEndpointDeletionPostgresTest {
         final Path data = dir.resolve("catalog");
         final Platform platform;
         final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-        ContractServer jdk;
         ConfigurableApplicationContext boot;
         int port;
         String app, otherApp, source, endpoint, sibling, otherEndpoint, asset, otherAsset;
         List<String> revisions;
         JsonNode assetBefore, otherAppBefore, otherEndpointBefore, otherAssetBefore, sourceBefore, logsBefore;
 
-        Fixture(IsolatedPostgres pg, boolean useBoot) throws Exception {
+        Fixture(IsolatedPostgres pg) throws Exception {
             this.pg = pg;
             platform = open();
             try {
@@ -177,8 +167,7 @@ class AppEndpointDeletionPostgresTest {
                 assertEquals(2, count("ly_endpoint_revision", "endpoint_id", uuid(endpoint)));
                 assertEquals(2, count("ly_sql_asset_revision", "asset_id", asset));
                 assertAssetReferencesPresent();
-                if (useBoot) startBoot();
-                else { jdk = new ContractServer(platform); port = jdk.start(0); }
+                startBoot();
                 response("POST", "/api/open/delete_me/query", 200);
                 response("POST", "/api/open/delete_me/second", 200);
                 assetBefore = platform.getSqlAsset(app, asset);
@@ -393,10 +382,7 @@ class AppEndpointDeletionPostgresTest {
 
         public void close() {
             try { if (boot != null) boot.close(); }
-            finally {
-                try { if (jdk != null) jdk.stop(); }
-                finally { platform.close(); http.close(); }
-            }
+            finally { platform.close(); http.close(); }
         }
     }
 

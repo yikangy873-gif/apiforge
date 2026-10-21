@@ -154,7 +154,6 @@ class HttpsSettingsTest {
         HttpsSettings need = HttpsSettings.from(mutual);
         assertTrue(need.needClientAuth());
         assertNotNull(need.trustStore());
-        assertNotNull(need.configurator());
     }
 
     private static Map<String, String> pem(TestCertificates.Material material) {

@@ -15,8 +15,9 @@ import org.springframework.web.bind.annotation.RestController;
 public final class SqlAgentController {
     private final SqlAgentService service;
     private final SqlAgentHttp http;
-    public SqlAgentController(Platform platform, MetadataController metadata) {
-        service = new SqlAgentService(SqlAgentSettings.configured(), SqlAgentService.platformAccess(platform, metadata::tableStructure));
+    public SqlAgentController(Platform platform, MetadataController metadata,
+            org.springframework.beans.factory.ObjectProvider<SqlAgentSettings> settings) {
+        service = new SqlAgentService(settings.getIfAvailable(SqlAgentSettings::configured), SqlAgentService.platformAccess(platform, metadata::tableStructure));
         http = new SqlAgentHttp(service);
     }
     @RequestMapping({"/api/apps/{appId}/sql-agent/drafts/{draftId}/tasks", "/api/apps/{appId}/sql-agent/drafts/{draftId}/tasks/{taskId}", "/api/apps/{appId}/sql-agent/drafts/{draftId}/tasks/{taskId}/{operation}", "/api/sql/agent/status", "/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks", "/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks/{taskId}", "/api/apps/{appId}/endpoints/{endpointId}/sql-agent/tasks/{taskId}/{operation}"})

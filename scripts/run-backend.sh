@@ -12,4 +12,4 @@ JAVA_BIN="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 CLASSES_DIR="${LINGYE_CLASSES_DIR:-$ROOT/server/target/classes}"
 CP="$CLASSES_DIR:$(cat "$ROOT/scripts/run/classpath.txt")"
 cd "$ROOT/server"
-exec "$JAVA_BIN" -cp "$CP" com.lingye.server.Main
+exec "$JAVA_BIN" -cp "$CP" com.lingye.server.bootstrap.LingyeApplication

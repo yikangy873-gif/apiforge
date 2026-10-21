@@ -1,6 +1,7 @@
-# 灵页 Boot 入口默认配置（阶段2）。口令仅通过环境变量注入，勿写入仓库。
+# 灵页后端默认配置。口令仅通过环境变量注入，勿写入仓库。
+# 元库由 Platform 按 LINGYE_CATALOG_MODE / LINGYE_META_* 自行连接与 Flyway 迁移，这里不配置 Spring DataSource。
 server:
-  port: ${LINGYE_PORT:18081}
+  port: ${LINGYE_PORT:18080}
   address: 127.0.0.1
   shutdown: graceful
 
@@ -8,20 +9,8 @@ spring:
   application:
     name: lingye-server
   lifecycle:
-    timeout-per-shutdown-phase: 30s
-  datasource:
-    url: ${LINGYE_META_URL:jdbc:postgresql://127.0.0.1:16332/lingye_meta}
-    username: ${LINGYE_META_USER:lingye}
-    password: ${LINGYE_META_PASSWORD:}
-    driver-class-name: org.postgresql.Driver
-    hikari:
-      pool-name: lingye-meta
-      maximum-pool-size: 5
-      minimum-idle: 1
-  flyway:
-    enabled: true
-    locations: classpath:db/migration
-    baseline-on-migrate: true
+    # 优雅停机等待在途请求的上限与准入排空预算一致（LINGYE_HTTP_DRAIN_TIMEOUT_MS，默认 10 秒），超时后强制关闭连接。
+    timeout-per-shutdown-phase: ${LINGYE_HTTP_DRAIN_TIMEOUT_MS:10000}ms
 
 management:
   endpoints:

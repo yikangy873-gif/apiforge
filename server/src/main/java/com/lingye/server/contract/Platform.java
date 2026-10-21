@@ -208,7 +208,7 @@ public final class Platform implements AutoCloseable {
         return new Platform(dataDir, new PgConnectionTester(), new VersionRegistry(dataDir.resolve("tested-versions.json")), null);
     }
 
-    Path dataDirectory() { return dataDir; }
+    public Path dataDirectory() { return dataDir; }
 
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
@@ -396,7 +396,7 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    /** 实际监听端口，供 callUrl 使用；ContractServer.start 绑定后写入。 */
+    /** 实际监听端口，供 callUrl 使用；Web 服务启动后由 PlatformConfiguration 写入。 */
     public void setListenPort(int listenPort) {
         this.listenPort = listenPort;
     }

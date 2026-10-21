@@ -9,11 +9,20 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 
 /**
- * Spring Boot 入口（阶段3：基础设施 + 管理/正式 API 委托 Platform）。默认端口见 application.yml（18081），
- * 与旧 Main/ContractServer（18080）双轨并存。
- * 只扫描 bootstrap 包，避免把 contract/Platform 等误装成 Bean。
+ * 唯一后端入口：管理/正式 API 委托 Platform。默认端口见 application.yml（LINGYE_PORT，默认 18080）。
+ * 元库由 Platform 按 LINGYE_CATALOG_MODE 自行连接与迁移，因此关闭 Spring 的 DataSource/Flyway 自动配置，
+ * 文件目录模式无需 PostgreSQL。只扫描列出的包，避免把 contract/Platform 等误装成 Bean。
  */
-@SpringBootApplication(scanBasePackages = {"com.lingye.server.bootstrap", "com.lingye.server.admin", "com.lingye.server.openapi", "com.lingye.server.sqlagent", "com.lingye.server.files"})
+@SpringBootApplication(scanBasePackages = {"com.lingye.server.bootstrap", "com.lingye.server.admin", "com.lingye.server.openapi", "com.lingye.server.sqlagent", "com.lingye.server.files"},
+        excludeName = {
+                "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
+                "org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration",
+                "org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration",
+                "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration",
+                "org.springframework.boot.jdbc.autoconfigure.health.DataSourceHealthContributorAutoConfiguration",
+                "org.springframework.boot.jdbc.autoconfigure.metrics.DataSourcePoolMetricsAutoConfiguration",
+                "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration",
+                "org.springframework.boot.flyway.autoconfigure.FlywayEndpointAutoConfiguration"})
 @EnableConfigurationProperties({LingyeProperties.class, LingyeHttpsProperties.class, LingyePublicHttpProperties.class})
 public class LingyeApplication {
 

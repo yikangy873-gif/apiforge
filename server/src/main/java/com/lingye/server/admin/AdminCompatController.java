@@ -108,6 +108,22 @@ public class AdminCompatController {
         return platform.rollback(appId, id, body);
     }
 
+    @PostMapping("/api/apps/{appId}/endpoints/{id}/rollback-publish")
+    public Map<String, Object> rollbackAndPublish(@PathVariable String appId, @PathVariable String id, @RequestBody(required = false) JsonNode body) {
+        return platform.rollbackAndPublish(appId, id, body);
+    }
+
+    @PostMapping("/api/apps/{appId}/endpoints/{id}/cache/refresh")
+    public Map<String, Object> refreshEndpointCache(@PathVariable String appId, @PathVariable String id) {
+        return platform.refreshEndpointCache(appId, id);
+    }
+
+    @PostMapping("/api/cache/published/refresh-all")
+    public Map<String, Object> refreshPublishedRouteCache() { return platform.refreshPublishedRouteCache(); }
+
+    @GetMapping("/api/cache/published/status")
+    public Map<String, Object> publishedRouteCacheStatus() { return platform.publishedRouteCacheStatus(); }
+
     @GetMapping("/api/apps/{appId}/endpoints/{id}/revisions")
     public List<Map<String, Object>> listRevisions(@PathVariable String appId, @PathVariable String id) {
         return platform.listRevisions(appId, id);
@@ -173,8 +189,10 @@ public class AdminCompatController {
     @GetMapping("/api/datasources/{id}/references")
     public List<Map<String, Object>> references(@PathVariable String id) { return platform.references(id); }
 
+    /** 有引用而未删除时返回 409，正文仍是引用明细。 */
     @DeleteMapping("/api/datasources/{id}")
-    public Map<String, Object> deleteSource(@PathVariable String id, @RequestParam(defaultValue = "false") boolean force) {
-        return platform.deleteSource(id, force);
+    public ResponseEntity<Map<String, Object>> deleteSource(@PathVariable String id, @RequestParam(defaultValue = "false") boolean force) {
+        Map<String, Object> result = platform.deleteSource(id, force);
+        return ResponseEntity.status(Boolean.FALSE.equals(result.get("deleted")) ? 409 : 200).body(result);
     }
 }

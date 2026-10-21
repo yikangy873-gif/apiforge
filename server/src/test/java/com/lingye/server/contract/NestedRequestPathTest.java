@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -244,7 +245,7 @@ class NestedRequestPathTest {
     void httpSaveAndFormalCallUsePayloadOnlyForTest(@TempDir Path dir) throws Exception {
         try (var pg = new IsolatedPostgres(dir)) {
             Platform platform = Platform.open(dir.resolve("http-app"));
-            ContractServer server = new ContractServer(platform);
+            TestServer server = new TestServer(platform);
             try {
                 httpPort = server.start(0);
                 var source = new LinkedHashMap<>(ProofIsolationTest.source("127.0.0.1"));

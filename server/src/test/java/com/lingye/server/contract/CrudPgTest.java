@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.support.IsolatedPostgres;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -27,7 +28,7 @@ class CrudPgTest {
             try (var connection = pg.connection(); var statement = connection.createStatement()) {
                 statement.execute("CREATE TABLE crud_items(id integer PRIMARY KEY, label text NOT NULL)");
             }
-            var server = new ContractServer(Platform.open(dir.resolve("app")));
+            var server = new TestServer(Platform.open(dir.resolve("app")));
             port = server.start(0);
             try {
                 String appId = call("POST", "/api/apps", Map.of("name", "crud", "code", "crud")).path("id").asString();

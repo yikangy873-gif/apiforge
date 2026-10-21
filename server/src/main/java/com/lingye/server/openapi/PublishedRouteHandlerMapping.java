@@ -33,8 +33,8 @@ public class PublishedRouteHandlerMapping extends AbstractHandlerMapping {
                 java.util.Map<String, Object> headers = OpenInvokeController.headers(req);
                 response = platform.openHttp(com.lingye.server.http.InvocationChannel.from(req.getAttribute(com.lingye.server.http.InvocationChannel.ATTRIBUTE)), method, rawPath, raw, req.getQueryString(), headers, req.getRemoteAddr(), requestId);
             } catch (com.lingye.server.RuleException error) {
-                var mapped = new com.lingye.server.bootstrap.web.GlobalExceptionHandler().rule(error, req);
-                response = new Platform.InvocationResponse(mapped.getStatusCode().value(), mapped.getBody());
+                response = new Platform.InvocationResponse(error.status,
+                        com.lingye.server.bootstrap.web.GlobalExceptionHandler.ruleBody(error, null));
             }
             ResponseDeadlineAdvice.arm(req);
             boolean error = response.status() < 200 || response.status() >= 300;

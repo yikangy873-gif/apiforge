@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,7 +38,7 @@ public class ContractFlowTest {
             if ("bad".equals(request.host())) return ConnectionTester.Probe.fail("连接失败");
             return ConnectionTester.Probe.ok("16.15", 16, true);
         };
-        ContractServer server = new ContractServer(new Platform(dir, tester, versions, (source, secrets, timeout) -> session));
+        TestServer server = new TestServer(new Platform(dir, tester, versions, (source, secrets, timeout) -> session));
         int port = server.start(0);
         try {
             JsonNode app = send(port, "POST", "/api/apps", Map.of("name", "demo", "code", "demo"));

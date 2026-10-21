@@ -1,6 +1,6 @@
 package com.lingye.server.files;
 
-import com.lingye.server.contract.ContractServer;
+import com.lingye.server.support.TestServer;
 import com.lingye.server.contract.Platform;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.datasource.PgConnectionTester;
@@ -34,7 +34,7 @@ class FileResourceContractTest {
 
     @Test void contractServerRoutesIndependentFilesAndKeepsManagementWorking() throws Exception {
         var config = FileResourceProperties.from(Map.of("LINGYE_FILE_MAX_BYTES", "16", "LINGYE_FILE_ACCESS_TOKEN", "fixture"));
-        try (var server = new ContractServer(platform(), RequestAdmission.Limits.configured(), SqlAgentSettings.from(Map.of()), config);
+        try (var server = new TestServer(platform(), RequestAdmission.Limits.configured(), SqlAgentSettings.from(Map.of()), config);
              var client = HttpClient.newHttpClient()) {
             String base = "http://127.0.0.1:" + server.start(0);
             assertTrue(RequestAdmission.management("/api/files"));
@@ -55,7 +55,7 @@ class FileResourceContractTest {
     }
 
     @Test void defaultContractServerLeavesFileAccessDisabled() throws Exception {
-        try (var server = new ContractServer(platform(), RequestAdmission.Limits.configured(), SqlAgentSettings.from(Map.of()), FileResourceProperties.from(Map.of()));
+        try (var server = new TestServer(platform(), RequestAdmission.Limits.configured(), SqlAgentSettings.from(Map.of()), FileResourceProperties.from(Map.of()));
              var client = HttpClient.newHttpClient()) {
             String base = "http://127.0.0.1:" + server.start(0);
             var result = client.send(HttpRequest.newBuilder(URI.create(base + "/api/files/id")).GET().build(), HttpResponse.BodyHandlers.ofString());

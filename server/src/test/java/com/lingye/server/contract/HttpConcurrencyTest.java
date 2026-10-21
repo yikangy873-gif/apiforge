@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.sql.SqlSession;
@@ -163,7 +164,7 @@ class HttpConcurrencyTest {
         final AtomicInteger executions = new AtomicInteger();
         final CountDownLatch entered = new CountDownLatch(1), twoEntered = new CountDownLatch(2), release = new CountDownLatch(1);
         final Platform platform;
-        final ContractServer server;
+        final TestServer server;
         final int port;
         final String testPath;
         Fixture() throws Exception { this(Duration.ofSeconds(3)); }
@@ -191,7 +192,7 @@ class HttpConcurrencyTest {
             assertEquals(true, platform.publish(app, ep).get("ok"));
             executions.set(0);
             testPath = "/api/apps/" + app + "/endpoints/" + ep + "/test";
-            server = new ContractServer(platform, new RequestAdmission.Limits(1, 1, 1, 1, drainTimeout)); port = server.start(0);
+            server = new TestServer(platform, new RequestAdmission.Limits(1, 1, 1, 1, drainTimeout)); port = server.start(0);
         }
         public void close() {
             release.countDown(); server.stop();

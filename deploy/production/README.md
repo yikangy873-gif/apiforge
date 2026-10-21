@@ -7,7 +7,7 @@
 | 组件 | 当前入口 / 存储 | 部署材料 |
 | --- | --- | --- |
 | SQL 工作台 | `frontend`，构建后为静态文件 | 源码和锁文件已有，生产静态服务及代理配置待完成 |
-| 平台后端 | Java 21，当前 Main → ContractServer → Platform | 普通 JAR + 运行依赖；完整 Docker / Compose 待完成 |
+| 平台后端 | Java 21，Spring Boot `LingyeApplication` → Platform（单入口） | 普通 JAR + 运行依赖；完整 Docker / Compose 待完成 |
 | 平台元库 | PostgreSQL 独立库 | V1–V9 Flyway 迁移，23 张表 |
 | 公共 Agent | 独立 Java 21 / Spring Boot | [现有 Compose](../agent-service/compose.yaml)，单实例 |
 | 模型管理台 | `agent-console` 静态文件 + Nginx | 包含在现有 Agent Compose 中 |
@@ -73,7 +73,7 @@ Agent 的具体 Compose 备份、恢复及停机命令已在[现有部署手册]
 
 ## 六、当前待完成条件
 
-- **平台容器化**：Main 固定监听 `127.0.0.1`，不能直接放进独立后端容器后由另一个容器代理访问；本轮不修改。Boot 入口虽然存在，但 `AdminCompatController` 尚未提供完整缓存管理路由，不能未经差异验收直接替换 Main。
+- **平台容器化**：后端已统一为 Boot 单入口（2026-10-21，含缓存管理与回退发布路由）。本机管理端口仍固定监听 `127.0.0.1`（`server.address`），容器化时需按网络方案调整该地址或只经对外 HTTPS/HTTP 业务端口暴露；管理入口认证仍待实现。
 - **生产身份**：工作台没有管理登录和真实租户授权；SQL Agent 只有 `local-single-user` 接入。网关认证是入口保护，不等同于应用内资源授权；本机免登录模式不能直接用到生产。
 - **文件权限**：独立文件 MVP 仍使用单一开发令牌，缺少真实租户权限、删除和总容量配额，生产默认不启用。
 - **容器与恢复验收**：现有 Agent Docker/Compose 尚未在本机完成镜像构建、容器实跑和目标恢复演练；本次不补做。

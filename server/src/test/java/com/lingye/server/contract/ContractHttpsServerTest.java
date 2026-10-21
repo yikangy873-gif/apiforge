@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.files.FileResourceProperties;
 import com.lingye.server.http.HttpsSettings;
 import com.lingye.server.http.RequestAdmission;
@@ -35,7 +36,7 @@ class ContractHttpsServerTest {
         values.put("LINGYE_HTTPS_ENABLED", "false");
         values.put("LINGYE_HTTPS_PORT", "70000");
         values.put("LINGYE_HTTPS_CERT", dir.resolve("missing.pem").toString());
-        try (ContractServer server = open(dir, HttpsSettings.from(values))) {
+        try (TestServer server = open(dir, HttpsSettings.from(values))) {
             int port = server.start(0);
             assertThrows(IllegalStateException.class, server::httpsPort);
             HttpResponse<String> apps = http(port, "GET", "/api/apps", null, null);
@@ -46,7 +47,7 @@ class ContractHttpsServerTest {
 
     @Test void publishedPemCallMatchesHttpAndRecordsLoopback(@TempDir Path dir) throws Exception {
         TestCertificates.Material material = TestCertificates.rsa(dir.resolve("certs"));
-        try (ContractServer server = open(dir, HttpsSettings.from(pem(material)));
+        try (TestServer server = open(dir, HttpsSettings.from(pem(material)));
              HttpClient https = client(TestCertificates.trust(material.pkcs12()))) {
             int httpPort = server.start(0);
             String secureCall = "POST https://127.0.0.1:" + server.httpsPort() + "/api/open/httpsapp/echo";
@@ -72,7 +73,7 @@ class ContractHttpsServerTest {
 
     @Test void publishedPkcs12CallMatchesHttp(@TempDir Path dir) throws Exception {
         TestCertificates.Material material = TestCertificates.rsa(dir.resolve("certs"));
-        try (ContractServer server = open(dir, HttpsSettings.from(pkcs12(material.pkcs12())));
+        try (TestServer server = open(dir, HttpsSettings.from(pkcs12(material.pkcs12())));
              HttpClient https = client(TestCertificates.trust(material.pkcs12()))) {
             int httpPort = server.start(0);
             publish(serverPlatform(server), "POST https://127.0.0.1:" + server.httpsPort() + "/api/open/httpsapp/echo");
@@ -86,7 +87,7 @@ class ContractHttpsServerTest {
 
     @Test void httpsRejectsManagementWhileHttpRemains(@TempDir Path dir) throws Exception {
         TestCertificates.Material material = TestCertificates.rsa(dir.resolve("certs"));
-        try (ContractServer server = open(dir, HttpsSettings.from(pem(material)));
+        try (TestServer server = open(dir, HttpsSettings.from(pem(material)));
              HttpClient https = client(TestCertificates.trust(material.pkcs12()))) {
             int httpPort = server.start(0);
             int httpsPort = server.httpsPort();
@@ -103,13 +104,14 @@ class ContractHttpsServerTest {
                     new Probe("GET", "/api/sql/agent/status", null, 200),
                     new Probe("GET", "/api/files", null, 503),
                     new Probe("GET", "/api/cache/published/status", null, 200),
-                    new Probe("GET", "/actuator/health", null, 400))) {
+                    // Boot 在本机端口提供健康检查；对外 HTTPS 端口仍为 404。
+                    new Probe("GET", "/actuator/health", null, 200))) {
                 HttpResponse<String> blocked = https(https, httpsPort, probe.method(), probe.path(), probe.body(), "gate-1");
                 assertNotFound(blocked);
                 HttpResponse<String> allowed = http(httpPort, probe.method(), probe.path(), probe.body(), null);
                 assertEquals(probe.httpStatus(), allowed.statusCode(), probe.path() + " " + allowed.body());
             }
-            assertEquals("VALIDATION", json.readTree(http(httpPort, "GET", "/actuator/health", null, null).body()).path("code").asString());
+            assertEquals("UP", json.readTree(http(httpPort, "GET", "/actuator/health", null, null).body()).path("status").asString());
             assertNotFound(https(https, httpsPort, "HEAD", "/api/open/httpsapp/echo", null, "head-1"));
             assertNotFound(https(https, httpsPort, "OPTIONS", "/api/open/httpsapp/echo", null, "options-1"));
             assertNotFound(https(https, httpsPort, "GET", "/api/open/%2e%2e/api/apps", null, "encoded-1"));
@@ -122,7 +124,7 @@ class ContractHttpsServerTest {
         Map<String, String> mutual = pkcs12(material.pkcs12());
         mutual.put("LINGYE_HTTPS_CLIENT_AUTH", "need");
         mutual.put("LINGYE_HTTPS_CLIENT_CA", clientIdentity.caPem().toString());
-        try (ContractServer server = open(dir, HttpsSettings.from(mutual))) {
+        try (TestServer server = open(dir, HttpsSettings.from(mutual))) {
             int httpPort = server.start(0);
             int httpsPort = server.httpsPort();
             publish(serverPlatform(server), "POST https://127.0.0.1:" + httpsPort + "/api/open/httpsapp/echo");
@@ -140,7 +142,7 @@ class ContractHttpsServerTest {
 
     @Test void plaintextHttpAndTls11AreRejected(@TempDir Path dir) throws Exception {
         TestCertificates.Material material = TestCertificates.rsa(dir.resolve("certs"));
-        try (ContractServer server = open(dir, HttpsSettings.from(pem(material)))) {
+        try (TestServer server = open(dir, HttpsSettings.from(pem(material)))) {
             server.start(0);
             int httpsPort = server.httpsPort();
             assertFalse(plaintextAccepted(httpsPort));
@@ -168,7 +170,7 @@ class ContractHttpsServerTest {
                 http.bind(new InetSocketAddress("127.0.0.1", 0));
                 httpPort = http.getLocalPort();
             }
-            ContractServer server = open(dir, HttpsSettings.from(values));
+            TestServer server = open(dir, HttpsSettings.from(values));
             try {
                 assertThrows(IOException.class, () -> server.start(httpPort));
                 assertThrows(IOException.class, () -> {
@@ -182,7 +184,7 @@ class ContractHttpsServerTest {
 
     @Test void stopClosesHttpsPort(@TempDir Path dir) throws Exception {
         TestCertificates.Material material = TestCertificates.rsa(dir.resolve("certs"));
-        ContractServer server = open(dir, HttpsSettings.from(pkcs12(material.pkcs12())));
+        TestServer server = open(dir, HttpsSettings.from(pkcs12(material.pkcs12())));
         server.start(0);
         int httpsPort = server.httpsPort();
         server.stop();
@@ -196,7 +198,7 @@ class ContractHttpsServerTest {
     @Test void publicBaseUrlOverridesCallAddress(@TempDir Path dir) throws Exception {
         Map<String, String> values = new LinkedHashMap<>();
         values.put("LINGYE_HTTPS_BASE_URL", "https://api.example.com:18443/");
-        try (ContractServer server = open(dir.resolve("prefixed"), HttpsSettings.from(values))) {
+        try (TestServer server = open(dir.resolve("prefixed"), HttpsSettings.from(values))) {
             server.start(0);
             Published published = publish(serverPlatform(server), "POST https://api.example.com:18443/api/open/httpsapp/echo");
             assertEquals("POST https://api.example.com:18443/api/open/httpsapp/echo", published.callUrl());
@@ -211,15 +213,15 @@ class ContractHttpsServerTest {
         }
     }
 
-    private ContractServer open(Path dir, HttpsSettings settings) {
-        return new ContractServer(Platform.open(dir.resolve("catalog")), RequestAdmission.Limits.configured(),
+    private TestServer open(Path dir, HttpsSettings settings) {
+        return new TestServer(Platform.open(dir.resolve("catalog")), RequestAdmission.Limits.configured(),
                 SqlAgentSettings.from(Map.of()), FileResourceProperties.from(Map.of()), settings);
     }
 
-    /** 测试夹具持有的是刚交给 ContractServer 的同一个 Platform。 */
-    private Platform serverPlatform(ContractServer server) {
+    /** 测试夹具持有的是刚交给 TestServer 的同一个 Platform。 */
+    private Platform serverPlatform(TestServer server) {
         try {
-            var field = ContractServer.class.getDeclaredField("platform");
+            var field = TestServer.class.getDeclaredField("platform");
             field.setAccessible(true);
             return (Platform) field.get(server);
         } catch (ReflectiveOperationException error) {
@@ -284,8 +286,10 @@ class ContractHttpsServerTest {
             socket.setSoTimeout(1500);
             socket.getOutputStream().write("GET /api/apps HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             socket.getOutputStream().flush();
-            byte[] prefix = socket.getInputStream().readNBytes(5);
-            return new String(prefix, java.nio.charset.StandardCharsets.US_ASCII).startsWith("HTTP/");
+            // Tomcat 对 TLS 端口上的明文只回 400“需要 TLS”，不提供任何业务内容；其余 HTTP 应答才算被接受。
+            byte[] prefix = socket.getInputStream().readNBytes(12);
+            String status = new String(prefix, java.nio.charset.StandardCharsets.US_ASCII);
+            return status.startsWith("HTTP/") && !status.endsWith(" 400");
         } catch (IOException error) {
             return false;
         }

@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.RuleException;
 import com.lingye.server.support.IsolatedPostgres;
 import org.junit.jupiter.api.*;
@@ -148,7 +149,7 @@ class StrongRowVersionPostgresTest {
     }
     @Test void httpPutErrorsExposeCurrentVersionAcrossAllEntities() throws Exception {
         try(Fixture f=new Fixture()) {
-            ContractServer server=new ContractServer(f.first);int port=server.start(0);
+            TestServer server=new TestServer(f.first);int port=server.start(0);
             try(HttpClient client=HttpClient.newHttpClient()) {
                 for(String kind:List.of("app","source","endpoint")) {
                     String path=switch(kind){case "app"->"/api/apps/"+f.app;case "source"->"/api/datasources/"+f.source;default->"/api/apps/"+f.app+"/endpoints/"+f.endpoint;};

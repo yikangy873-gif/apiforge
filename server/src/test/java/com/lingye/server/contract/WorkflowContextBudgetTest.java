@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.sql.SqlSession;
@@ -35,7 +36,7 @@ class WorkflowContextBudgetTest {
             var test=platform.testEndpoint(app,endpoint,json.createObjectNode());assertEquals("passed",test.get("outcome"));
             var preview=json.valueToTree(test).path("responsePreview").path("body");assertFalse(preview.path("requestId").asString().isBlank());assertEquals("POST",preview.path("method").asString());
             assertEquals(true,platform.publish(app,endpoint).get("ok"));
-            var server=new ContractServer(platform);int port=server.start(0);
+            var server=new TestServer(platform);int port=server.start(0);
             try {var response=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/open/ctx/flow")).POST(HttpRequest.BodyPublishers.ofString("{}")).header("Content-Type","application/json").build(),HttpResponse.BodyHandlers.ofString());
                 assertEquals(200,response.statusCode(),response.body());var result=json.readTree(response.body());
                 assertEquals(response.headers().firstValue("X-Request-Id").orElseThrow(),result.path("requestId").asString());assertEquals("/api/open/ctx/flow",result.path("path").asString());java.time.Instant.parse(result.path("serverTime").asString());
@@ -52,7 +53,7 @@ class WorkflowContextBudgetTest {
             platform.updateEndpoint(app,endpoint,config);
             assertEquals("passed",platform.testEndpoint(app,endpoint,json.valueToTree(Map.of("query",Map.of("id",42)))).get("outcome"));
             assertEquals(true,platform.publish(app,endpoint).get("ok"));
-            var server=new ContractServer(platform);int port=server.start(0);
+            var server=new TestServer(platform);int port=server.start(0);
             try {
                 var response=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/open/ctx/flow?id=42&accessToken=query-secret")).POST(HttpRequest.BodyPublishers.ofString("{\"note\":\"keep\",\"apiToken\":\"body-secret\"}")).header("Content-Type","application/json").build(),HttpResponse.BodyHandlers.ofString());
                 assertEquals(200,response.statusCode(),response.body());

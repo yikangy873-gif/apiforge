@@ -18,6 +18,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class PublicHttpConfiguration {
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
     PublicHttpSettings publicHttpSettings(LingyePublicHttpProperties http) {
         Map<String, String> values = new LinkedHashMap<>();
         String enabled = http.getEnabled();

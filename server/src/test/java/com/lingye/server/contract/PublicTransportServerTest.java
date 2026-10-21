@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.files.FileResourceProperties;
 import com.lingye.server.http.HttpsSettings;
 import com.lingye.server.http.PublicHttpSettings;
@@ -33,7 +34,7 @@ class PublicTransportServerTest {
     @Test void matrixLocalAndPublicPorts(@TempDir Path dir) throws Exception {
         TestCertificates.Material material = TestCertificates.rsa(dir.resolve("certs"));
         Platform platform = Platform.open(dir.resolve("catalog"));
-        try (ContractServer server = open(platform, https(material, "0", null), http("0", "127.0.0.1", null));
+        try (TestServer server = open(platform, https(material, "0", null), http("0", "127.0.0.1", null));
              HttpClient secure = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                      .sslContext(TestCertificates.trust(material.pkcs12())).connectTimeout(Duration.ofSeconds(3)).build();
              HttpClient plain = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build()) {
@@ -87,7 +88,7 @@ class PublicTransportServerTest {
     @Test void draftTransportDoesNotChangeLiveUntilPublishOrRollback(@TempDir Path dir) throws Exception {
         TestCertificates.Material material = TestCertificates.rsa(dir.resolve("certs"));
         Platform platform = Platform.open(dir.resolve("catalog"));
-        try (ContractServer server = open(platform, https(material, "0", null), http("0", "127.0.0.1", null));
+        try (TestServer server = open(platform, https(material, "0", null), http("0", "127.0.0.1", null));
              HttpClient secure = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                      .sslContext(TestCertificates.trust(material.pkcs12())).connectTimeout(Duration.ofSeconds(3)).build();
              HttpClient plain = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build()) {
@@ -138,14 +139,14 @@ class PublicTransportServerTest {
         assertNull(ignored.publicBaseUrl());
         int shared = ephemeral();
         Platform platform = Platform.open(dir.resolve("local"));
-        ContractServer sameLocal = open(platform, HttpsSettings.from(Map.of()), http(Integer.toString(shared), "127.0.0.1", null));
+        TestServer sameLocal = open(platform, HttpsSettings.from(Map.of()), http(Integer.toString(shared), "127.0.0.1", null));
         try {
             IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> sameLocal.start(shared));
             assertTrue(error.getMessage().contains("对外 HTTP 端口不能与本机端口相同"), error.getMessage());
             assertFalse(listening(shared));
         } finally { sameLocal.stop(); }
         Platform second = Platform.open(dir.resolve("pair"));
-        ContractServer samePublic = open(second, https(material, Integer.toString(shared), null), http(Integer.toString(shared), "0.0.0.0", null));
+        TestServer samePublic = open(second, https(material, Integer.toString(shared), null), http(Integer.toString(shared), "0.0.0.0", null));
         try {
             IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> samePublic.start(0));
             assertTrue(error.getMessage().contains("对外 HTTP 端口不能与 HTTPS 端口相同"), error.getMessage());
@@ -153,7 +154,7 @@ class PublicTransportServerTest {
         } finally { samePublic.stop(); }
         TestCertificates.Material stopped = TestCertificates.rsa(dir.resolve("stop"));
         Platform third = Platform.open(dir.resolve("stop"));
-        ContractServer server = open(third, https(stopped, "0", null), http("0", "127.0.0.1", null));
+        TestServer server = open(third, https(stopped, "0", null), http("0", "127.0.0.1", null));
         server.start(0);
         int httpPort = server.publicHttpPort();
         int httpsPort = server.httpsPort();
@@ -162,8 +163,8 @@ class PublicTransportServerTest {
         assertFalse(listening(httpsPort));
     }
 
-    private ContractServer open(Platform platform, HttpsSettings https, PublicHttpSettings http) {
-        return new ContractServer(platform, RequestAdmission.Limits.configured(), SqlAgentSettings.from(Map.of()),
+    private TestServer open(Platform platform, HttpsSettings https, PublicHttpSettings http) {
+        return new TestServer(platform, RequestAdmission.Limits.configured(), SqlAgentSettings.from(Map.of()),
                 FileResourceProperties.from(Map.of()), https, http);
     }
 

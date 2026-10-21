@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 编译并启动灵页后端（主类 com.lingye.server.Main，默认 127.0.0.1:18080）。
+# 编译并启动灵页后端（Spring Boot 主类 com.lingye.server.bootstrap.LingyeApplication，默认 127.0.0.1:18080）。
+# 元库按 LINGYE_CATALOG_MODE 由平台自行连接：postgres 模式读取 LINGYE_META_*，文件模式无需 PostgreSQL。
 # 与当前演示进程同类：cwd=server，classpath=target/classes + 依赖 jar。
 set -euo pipefail
 

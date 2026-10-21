@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.datasource.PgConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.http.RequestAdmission;
@@ -132,7 +133,7 @@ class SourceExecutionIsolationTest {
     private final class Fixture implements AutoCloseable {
         final IsolatedPostgres pg;
         final Platform platform;
-        final ContractServer server;
+        final TestServer server;
         final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         final int port;
         final String testPath;
@@ -153,7 +154,7 @@ class SourceExecutionIsolationTest {
             String endpoint = publish(app, first, "/isolation/a", "SELECT 1 AS n FROM pg_advisory_xact_lock(" + LOCK + ")");
             publish(app, second, "/isolation/b", "SELECT 2 AS n");
             testPath = "/api/apps/" + app + "/endpoints/" + endpoint + "/test";
-            server = new ContractServer(platform, new RequestAdmission.Limits(8, 4, 16, 4, Duration.ofSeconds(2)));
+            server = new TestServer(platform, new RequestAdmission.Limits(8, 4, 16, 4, Duration.ofSeconds(2)));
             port = server.start(0);
         }
 

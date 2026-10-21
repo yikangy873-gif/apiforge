@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class PublicHttpsConfiguration {
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
     HttpsSettings httpsSettings(LingyeHttpsProperties https) {
         Map<String, String> values = new LinkedHashMap<>();
         if (https.getBaseUrl() != null) values.put("LINGYE_HTTPS_BASE_URL", https.getBaseUrl());

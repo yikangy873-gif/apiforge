@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -29,7 +30,7 @@ public class ContractOptimizeTest {
         FakeSession session = new FakeSession();
         VersionRegistry versions = new VersionRegistry(dir.resolve("tested-versions.json"));
         ConnectionTester tester = request -> ConnectionTester.Probe.ok("16.15", 16, true);
-        ContractServer server = new ContractServer(new Platform(dir, tester, versions, (source, secrets, timeout) -> session));
+        TestServer server = new TestServer(new Platform(dir, tester, versions, (source, secrets, timeout) -> session));
         int port = server.start(0);
         try {
             JsonNode app = send(port, "POST", "/api/apps", Map.of("name", "opt", "code", "opt"));
@@ -210,7 +211,7 @@ public class ContractOptimizeTest {
         FakeSession session = new FakeSession();
         VersionRegistry versions = new VersionRegistry(dir.resolve("tested-versions.json"));
         ConnectionTester tester = request -> ConnectionTester.Probe.ok("16.15", 16, true);
-        ContractServer server = new ContractServer(new Platform(dir, tester, versions, (source, secrets, timeout) -> session));
+        TestServer server = new TestServer(new Platform(dir, tester, versions, (source, secrets, timeout) -> session));
         int port = server.start(0);
         try {
             JsonNode app = send(port, "POST", "/api/apps", Map.of("name", "getq", "code", "getq"));

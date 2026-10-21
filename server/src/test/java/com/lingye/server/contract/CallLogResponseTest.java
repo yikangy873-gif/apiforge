@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.TestServer;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
 import com.lingye.server.sql.SqlSession;
@@ -95,7 +96,7 @@ class CallLogResponseTest {
     }
 
     @Test void failureCaptureMatchesTheActualHttpStatusAndBody() throws Exception {
-        try (Platform platform = open(); ContractServer server = new ContractServer(platform); HttpClient http = HttpClient.newHttpClient()) {
+        try (Platform platform = open(); TestServer server = new TestServer(platform); HttpClient http = HttpClient.newHttpClient()) {
             Endpoint endpoint = publish(platform, "errors", "return rows.singleOrNull()",
                     List.of(Map.of("sourceKey", "q", "name", "q", "type", "string", "required", true)));
             int port = server.start(0);
@@ -116,7 +117,7 @@ class CallLogResponseTest {
 
     @Test void actualHttpNullResponseMatchesTheCapturedNull() throws Exception {
         result.set(new SqlSession.QueryResult(List.of("n"), List.of(), -1, true));
-        try (Platform platform = open(); ContractServer server = new ContractServer(platform); HttpClient http = HttpClient.newHttpClient()) {
+        try (Platform platform = open(); TestServer server = new TestServer(platform); HttpClient http = HttpClient.newHttpClient()) {
             Endpoint endpoint = publish(platform, "http-null", "return rows.singleOrNull()");
             int port = server.start(0);
             HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + endpoint.path()))

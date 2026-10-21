@@ -1,7 +1,5 @@
 package com.lingye.server.http;
 
-import com.sun.net.httpserver.HttpsConfigurator;
-import com.sun.net.httpserver.HttpsParameters;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
@@ -25,7 +23,6 @@ import java.util.Map;
 import javax.crypto.BadPaddingException;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLParameters;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import org.springframework.boot.ssl.pem.PemContent;
@@ -37,12 +34,8 @@ import org.springframework.boot.ssl.pem.PemContent;
 public final class HttpsSettings {
     public static final int DEFAULT_PORT = 18443;
     public static final String DEFAULT_BIND = "0.0.0.0";
-    /**
-     * Tomcat {@code SSLHostConfig#setProtocols} 从空集加上这两项，因此只开 TLSv1.2 和 TLSv1.3。
-     * JDK 监听器使用 {@link #PROTOCOL_NAMES}，不走这串前缀语法。
-     */
+    /** Tomcat {@code SSLHostConfig#setProtocols} 从空集加上这两项，因此只开 TLSv1.2 和 TLSv1.3。 */
     public static final String ENABLED_PROTOCOLS = "+TLSv1.2,+TLSv1.3";
-    private static final String[] PROTOCOL_NAMES = {"TLSv1.3", "TLSv1.2"};
     private static final String ALIAS = "lingye";
 
     private final boolean enabled;
@@ -109,21 +102,6 @@ public final class HttpsSettings {
     /** Tomcat 解锁内存证书库用的口令，不是用户配置的口令。不要写入日志。 */
     public String keyStorePassword() {
         return keyPassword == null ? "" : new String(keyPassword);
-    }
-
-    public HttpsConfigurator configurator() {
-        if (!enabled || sslContext == null) throw new IllegalStateException("HTTPS 未启用");
-        return new HttpsConfigurator(sslContext) {
-            @Override public void configure(HttpsParameters parameters) {
-                SSLParameters ssl = getSSLContext().getDefaultSSLParameters();
-                ssl.setProtocols(PROTOCOL_NAMES.clone());
-                if (needClientAuth) ssl.setNeedClientAuth(true);
-                parameters.setProtocols(PROTOCOL_NAMES.clone());
-                parameters.setSSLParameters(ssl);
-                // setSSLParameters 会覆盖客户端认证标志，强制双向 TLS 必须放在最后。
-                if (needClientAuth) parameters.setNeedClientAuth(true);
-            }
-        };
     }
 
     @Override public String toString() {

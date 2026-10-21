@@ -39,24 +39,17 @@ class HttpWriteDeadlinePostgresTest {
     @BeforeAll static void startPostgres() throws Exception { pg = new IsolatedPostgres(directory); }
     @AfterAll static void stopPostgres() throws Exception { if (pg != null) pg.close(); }
 
-    @Test void jdkSlowReaderReturnsPublishedPermitAfterWriteDeadline() throws Exception { slowReader(false); }
-    @Test void bootSlowReaderReturnsPublishedPermitAfterWriteDeadline() throws Exception { slowReader(true); }
-    @Test void jdkRejectedDelayedOrdinaryBodyReceivesComplete429() throws Exception { delayedBody(false); }
-    @Test void bootRejectedDelayedOrdinaryBodyReceivesComplete429() throws Exception { delayedBody(true); }
-    @Test void jdkSqlLongerThanWriteDeadlineStillSucceeds() throws Exception { longSql(false); }
-    @Test void bootSqlLongerThanWriteDeadlineStillSucceeds() throws Exception { longSql(true); }
-    @Test void jdkCompletedResponsesKeepTheirConnectionAfterTheOldDeadline() throws Exception { keepAlive(false); }
-    @Test void bootCompletedResponsesKeepTheirConnectionAfterTheOldDeadline() throws Exception { keepAlive(true); }
-    @Test void jdkStopAbortsBlockedResponseBeforeItsWriteDeadline() throws Exception { stopSlowReader(false); }
-    @Test void bootStopAbortsBlockedResponseBeforeItsWriteDeadline() throws Exception { stopSlowReader(true); }
-    @Test void jdkRejectedTrickleBodyClosesWithinDrainBudget() throws Exception { trickleBody(false); }
-    @Test void bootRejectedTrickleBodyClosesWithinDrainBudget() throws Exception { trickleBody(true); }
-    @Test void jdkRejectedOversizedBodyClosesWithoutUnboundedSwallow() throws Exception { oversizedBody(false); }
-    @Test void bootRejectedOversizedBodyClosesWithoutUnboundedSwallow() throws Exception { oversizedBody(true); }
+    @Test void bootSlowReaderReturnsPublishedPermitAfterWriteDeadline() throws Exception { slowReader(); }
+    @Test void bootRejectedDelayedOrdinaryBodyReceivesComplete429() throws Exception { delayedBody(); }
+    @Test void bootSqlLongerThanWriteDeadlineStillSucceeds() throws Exception { longSql(); }
+    @Test void bootCompletedResponsesKeepTheirConnectionAfterTheOldDeadline() throws Exception { keepAlive(); }
+    @Test void bootStopAbortsBlockedResponseBeforeItsWriteDeadline() throws Exception { stopSlowReader(); }
+    @Test void bootRejectedTrickleBodyClosesWithinDrainBudget() throws Exception { trickleBody(); }
+    @Test void bootRejectedOversizedBodyClosesWithoutUnboundedSwallow() throws Exception { oversizedBody(); }
 
     @Test void bootDeadlineStartsBeforeTheConverterWritesItsFirstByte() throws Exception {
         SlowJsonBody.entered = new java.util.concurrent.CountDownLatch(1);
-        try (var fixture = new Fixture(true); var socket = socket(fixture.port)) {
+        try (var fixture = new Fixture(); var socket = socket(fixture.port)) {
             send(socket, "GET /api/admin/infra/deadline-serialization HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
             assertTrue(SlowJsonBody.entered.await(3, TimeUnit.SECONDS), "The real JSON converter must enter the getter before writing bytes");
             socket.setSoTimeout(900);
@@ -81,8 +74,8 @@ class HttpWriteDeadlinePostgresTest {
         }
     }
 
-    private void oversizedBody(boolean boot) throws Exception {
-        try (var fixture = new Fixture(boot); var held = socket(fixture.port)) {
+    private void oversizedBody() throws Exception {
+        try (var fixture = new Fixture(); var held = socket(fixture.port)) {
             send(held, "POST /api/apps HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n{");
             awaitBusy(fixture);
             try (var rejected = socket(fixture.port)) {
@@ -106,8 +99,8 @@ class HttpWriteDeadlinePostgresTest {
         }
     }
 
-    private void keepAlive(boolean boot) throws Exception {
-        try (var fixture = new Fixture(boot); var socket = socket(fixture.port)) {
+    private void keepAlive() throws Exception {
+        try (var fixture = new Fixture(); var socket = socket(fixture.port)) {
             for (int index = 0; index < 3; index++) {
                 send(socket, request("/partner/large", "{\"size\":1}").replace("Connection: close", "Connection: keep-alive"));
                 String headers = headers(socket);
@@ -118,8 +111,8 @@ class HttpWriteDeadlinePostgresTest {
         }
     }
 
-    private void stopSlowReader(boolean boot) throws Exception {
-        try (var fixture = new Fixture(boot, 15_000); var socket = new Socket()) {
+    private void stopSlowReader() throws Exception {
+        try (var fixture = new Fixture(15_000); var socket = new Socket()) {
             socket.setReceiveBufferSize(1024); socket.connect(new InetSocketAddress("127.0.0.1", fixture.port)); socket.setSoTimeout(2000);
             send(socket, request("/partner/large", "{\"size\":800000}"));
             assertTrue(headers(socket).startsWith("HTTP/1.1 200"));
@@ -133,8 +126,8 @@ class HttpWriteDeadlinePostgresTest {
         }
     }
 
-    private void trickleBody(boolean boot) throws Exception {
-        try (var fixture = new Fixture(boot); var held = socket(fixture.port)) {
+    private void trickleBody() throws Exception {
+        try (var fixture = new Fixture(); var held = socket(fixture.port)) {
             send(held, "POST /api/apps HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n{");
             awaitBusy(fixture);
             try (var rejected = socket(fixture.port)) {
@@ -156,8 +149,8 @@ class HttpWriteDeadlinePostgresTest {
         }
     }
 
-    private void slowReader(boolean boot) throws Exception {
-        try (var fixture = new Fixture(boot); var slow = new Socket()) {
+    private void slowReader() throws Exception {
+        try (var fixture = new Fixture(); var slow = new Socket()) {
             // Set before connect so the advertised TCP window cannot absorb the whole response.
             slow.setReceiveBufferSize(1024);
             slow.connect(new InetSocketAddress("127.0.0.1", fixture.port));
@@ -175,8 +168,8 @@ class HttpWriteDeadlinePostgresTest {
         }
     }
 
-    private void delayedBody(boolean boot) throws Exception {
-        try (var fixture = new Fixture(boot); var held = socket(fixture.port)) {
+    private void delayedBody() throws Exception {
+        try (var fixture = new Fixture(); var held = socket(fixture.port)) {
             send(held, "POST /api/apps HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n{");
             awaitBusy(fixture);
             String body = "{\"padding\":\"" + "x".repeat(65536) + "\"}";
@@ -196,8 +189,8 @@ class HttpWriteDeadlinePostgresTest {
         }
     }
 
-    private void longSql(boolean boot) throws Exception {
-        try (var fixture = new Fixture(boot); var blocker = pg.connection()) {
+    private void longSql() throws Exception {
+        try (var fixture = new Fixture(); var blocker = pg.connection()) {
             blocker.createStatement().execute("SELECT pg_advisory_lock(784256)");
             try {
                 var future = HTTP.sendAsync(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + fixture.port + "/partner/locked"))
@@ -228,8 +221,7 @@ class HttpWriteDeadlinePostgresTest {
     private static void awaitBusy(Fixture fixture) throws Exception {
         // No earlier HTTP request exists in this fixture. Wait for the held POST itself;
         // a GET probe can otherwise win admission first and reject the intended holder.
-        Object owner = fixture.server != null ? fixture.server
-                : fixture.context.getBean(com.lingye.server.bootstrap.web.RequestAdmissionFilter.class);
+        Object owner = fixture.context.getBean(com.lingye.server.bootstrap.web.RequestAdmissionFilter.class);
         var admissionField = owner.getClass().getDeclaredField("admission");
         admissionField.setAccessible(true);
         var admission = (RequestAdmission) admissionField.get(owner);
@@ -320,11 +312,10 @@ class HttpWriteDeadlinePostgresTest {
 
     private static final class Fixture implements AutoCloseable {
         final String oldTimeout = System.getProperty("lingye.http.writeTimeoutMs");
-        final ContractServer server;
         final ConfigurableApplicationContext context;
         final int port;
-        Fixture(boolean boot) throws Exception { this(boot, 200); }
-        Fixture(boolean boot, int writeTimeout) throws Exception {
+        Fixture() throws Exception { this(200); }
+        Fixture(int writeTimeout) throws Exception {
             System.setProperty("lingye.http.writeTimeoutMs", Integer.toString(writeTimeout));
             Path data = directory.resolve(java.util.UUID.randomUUID().toString());
             Platform platform = Platform.open(data);
@@ -335,19 +326,14 @@ class HttpWriteDeadlinePostgresTest {
             String app = (String) platform.createApp(JSON.valueToTree(Map.of("name", "writing", "code", "writing"))).get("id");
             publish(platform, app, ds, "/partner/large", "SELECT repeat('x', :size::integer) AS payload FROM generate_series(1,4)", true);
             publish(platform, app, ds, "/partner/locked", "SELECT 1 AS n FROM pg_advisory_xact_lock(784256)", false);
-            if (boot) {
-                platform.close(); server = null;
-                context = new SpringApplication(LingyeApplication.class, SlowJsonController.class).run("--server.port=0", "--server.address=127.0.0.1",
-                        "--spring.main.banner-mode=off", "--lingye.data=" + data.toAbsolutePath(),
-                        "--spring.datasource.url=jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres",
-                        "--spring.datasource.username=lingye", "--spring.datasource.password=fixture-password", "--spring.flyway.enabled=false",
-                        "--lingye.http.management-limit=1", "--lingye.http.published-limit=1", "--lingye.http.write-timeout-ms=" + writeTimeout,
-                        "--lingye.http.drain-timeout-ms=50");
-                port = ((WebServerApplicationContext) context).getWebServer().getPort();
-            } else {
-                context = null; server = new ContractServer(platform, new RequestAdmission.Limits(1, 1, 1, 1, Duration.ofMillis(50)));
-                port = server.start(0);
-            }
+            platform.close();
+            context = new SpringApplication(LingyeApplication.class, SlowJsonController.class).run("--server.port=0", "--server.address=127.0.0.1",
+                    "--spring.main.banner-mode=off", "--lingye.data=" + data.toAbsolutePath(),
+                    "--spring.datasource.url=jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres",
+                    "--spring.datasource.username=lingye", "--spring.datasource.password=fixture-password", "--spring.flyway.enabled=false",
+                    "--lingye.http.management-limit=1", "--lingye.http.published-limit=1", "--lingye.http.write-timeout-ms=" + writeTimeout,
+                    "--lingye.http.drain-timeout-ms=50");
+            port = ((WebServerApplicationContext) context).getWebServer().getPort();
         }
         private static void publish(Platform platform, String app, String source, String path, String sql, boolean parameter) {
             var body = JSON.valueToTree(Map.of("name", path.substring(path.lastIndexOf('/') + 1), "path", path, "pathMode", "custom", "method", "POST",
@@ -359,7 +345,7 @@ class HttpWriteDeadlinePostgresTest {
             assertEquals(true, platform.publish(app, endpoint).get("ok"));
         }
         @Override public void close() {
-            try { if (server != null) server.stop(); if (context != null) context.close(); }
+            try { context.close(); }
             finally { if (oldTimeout == null) System.clearProperty("lingye.http.writeTimeoutMs"); else System.setProperty("lingye.http.writeTimeoutMs", oldTimeout); }
         }
     }

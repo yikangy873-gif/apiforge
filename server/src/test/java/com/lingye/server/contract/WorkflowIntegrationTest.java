@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
-import com.lingye.server.support.IsolatedPostgres;
+
+import com.lingye.server.support.TestServer;import com.lingye.server.support.IsolatedPostgres;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.*;
@@ -20,7 +21,7 @@ class WorkflowIntegrationTest {
  }
  @Test void frozenAssetsSurviveChangesAndRestart(@TempDir Path dir)throws Exception{
  try(var pg=new IsolatedPostgres(dir)){
-  Path data=dir.resolve("app");String url="jdbc:postgresql://127.0.0.1:"+pg.port+"/postgres";var platform=Platform.openPostgres(data,url,"lingye","fixture-password");var server=new ContractServer(platform);port=server.start(0);
+  Path data=dir.resolve("app");String url="jdbc:postgresql://127.0.0.1:"+pg.port+"/postgres";var platform=Platform.openPostgres(data,url,"lingye","fixture-password");var server=new TestServer(platform);port=server.start(0);
   try{
    var source=Map.of("name","wf","dbType","postgresql","host","127.0.0.1","port",pg.port,"database","postgres","schema","public","username","lingye","password","fixture-password");
    call("POST","/api/datasources/test-connection",source,200);String ds=call("POST","/api/datasources",source,200).path("id").asString();
@@ -65,7 +66,7 @@ class WorkflowIntegrationTest {
    try(var c=pg.connection();var st=c.createStatement();var rs=st.executeQuery("SELECT count(*) FROM workflow_writes")){rs.next();assertEquals(0,rs.getInt(1));}
    config.put("responseMapping",Map.of("changed",Map.of("literal",true)));config.put("rowVersion",call("GET",endpoint,null,200).path("rowVersion").asLong());call("PUT",endpoint,config,200);
    assertFalse(call("POST",endpoint+"/publish",Map.of(),200).path("ok").asBoolean());
-   server.stop();platform.close();platform=Platform.openPostgres(data,url,"lingye","fixture-password");server=new ContractServer(platform);port=server.start(0);
+   server.stop();platform.close();platform=Platform.openPostgres(data,url,"lingye","fixture-password");server=new TestServer(platform);port=server.start(0);
    assertEquals(1,call("POST","/api/open/wf/flow",Map.of(),200).path("value").asInt());
    try(var c=pg.connection();var st=c.createStatement();var rs=st.executeQuery("SELECT count(*) FROM ly_sql_asset_revision")){rs.next();assertEquals(2,rs.getInt(1));}
    assertFalse(java.nio.file.Files.exists(data.resolve("contract-catalog.json")));
