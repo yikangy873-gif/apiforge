@@ -7,7 +7,7 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import { transformSync } from 'esbuild'
 import ResponseConfigPanel from './ResponseConfigPanel.vue'
 import { groovyEntryTemplate, groovyGuideTemplate, requestScript } from '../../groovyExecution'
-import { DEFAULT_GROOVY_RESPONSE_SCRIPT, GROOVY_EXAMPLES } from '../../scriptResponse'
+import { DEFAULT_GROOVY_RESPONSE_SCRIPT, GROOVY_EXAMPLES, getGroovySpecMarkdown } from '../../scriptResponse'
 
 async function render(props = {}) {
   return renderToString(createSSRApp(ResponseConfigPanel, props))
@@ -18,7 +18,7 @@ const script = compileScript(descriptor, { id: 'response-config-panel-test', gen
 const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
 const makeComponent = new Function(
   'context',
-  `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, nextTick, groovyEntryTemplate, groovyGuideTemplate, requestScript } = context;
+  `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, nextTick, groovyEntryTemplate, groovyGuideTemplate, requestScript, getGroovySpecMarkdown } = context;
    const _defineComponent = defineComponent;
    const RotateCcw={}, Code2={}, BookOpen={}, X={}, Copy={}, Check={}, AlertCircle={}, CodeEditor={};
    const DEFAULT_GROOVY_RESPONSE_SCRIPT = ${JSON.stringify(DEFAULT_GROOVY_RESPONSE_SCRIPT)};
@@ -28,7 +28,7 @@ const makeComponent = new Function(
    ${code};
    return { component, setMockCopyResult: (val) => { mockCopyResult = val; } };`
 )
-const { component, setMockCopyResult } = makeComponent({ ...Vue, groovyEntryTemplate, groovyGuideTemplate, requestScript })
+const { component, setMockCopyResult } = makeComponent({ ...Vue, groovyEntryTemplate, groovyGuideTemplate, requestScript, getGroovySpecMarkdown })
 
 describe('ResponseConfigPanel UI & Contract (SSR)', () => {
   it('shows the class entry and JDBC contract in execution-only mode', async () => {
@@ -319,5 +319,59 @@ describe('ResponseConfigPanel GROOVY Specification Dialog Interaction & Immutabi
     expect(html).toContain('10,000 行')
     expect(html).toContain('16 层')
     expect(html).toContain('输入与输出各≤256KiB')
+
+    // 5. Markdown specification and copy button verification
+    expect(html).toContain('图文排版')
+    expect(html).toContain('Markdown 规范')
+    expect(html).toContain('复制 Markdown 规范')
+  })
+
+  it('supports copying full markdown specification and switching to markdown view', async () => {
+    const emitted: { event: string; payload?: any }[] = []
+    const emit = (event: string, payload?: any) => emitted.push({ event, payload })
+
+    const props = Vue.reactive({
+      responseShape: 'array' as const,
+      responseEncoding: 'structured' as const,
+      responseTemplate: '',
+      responseScript: 'return rows.singleOrNull()',
+      initialSpecModalOpen: true,
+      executionOnly: true
+    })
+
+    let exposedState: any = {}
+    const instance = component.setup(props, {
+      emit,
+      expose: (exp: any) => { exposedState = exp },
+      slots: {},
+      attrs: {}
+    })
+    const methods = { ...instance, ...exposedState }
+
+    // Initial view mode is rich
+    expect(methods.specViewMode.value).toBe('rich')
+
+    // Markdown text exists and contains essential sections
+    const md = methods.markdownSpecText.value
+    expect(md).toContain('# GROOVY 脚本规范（受限执行环境）')
+    expect(md).toContain('## 1. 编辑与输出说明')
+    expect(md).toContain('## 2. 业务脚本结构与受限 API')
+    expect(md).toContain('OrchestrationContextUtil')
+    expect(md).toContain('NamedParameterJdbcTemplate')
+    expect(md).toContain('## 3. 常用脚本示例')
+    expect(md).toContain('## 4. 语法支持与安全限制')
+    expect(md).toContain('## 5. 配额与运行预算')
+
+    // Copy full markdown
+    setMockCopyResult(true)
+    await methods.copyFullMarkdown()
+    expect(methods.mdCopyStatus.value).toBe('success')
+
+    // Switch to markdown view mode
+    methods.specViewMode.value = 'markdown'
+    expect(methods.specViewMode.value).toBe('markdown')
+
+    // Copy action and switching view do NOT emit any draft mutations
+    expect(emitted).toHaveLength(0)
   })
 })

@@ -4,7 +4,7 @@ import { RotateCcw, Code2, BookOpen, X, Copy, Check, AlertCircle } from 'lucide-
 import CodeEditor from '../CodeEditor.vue'
 import { copyText } from '../../open/call'
 import { groovyEntryTemplate, groovyGuideTemplate, requestScript } from '../../groovyExecution'
-import { DEFAULT_GROOVY_RESPONSE_SCRIPT, GROOVY_EXAMPLES } from '../../scriptResponse'
+import { DEFAULT_GROOVY_RESPONSE_SCRIPT, GROOVY_EXAMPLES, getGroovySpecMarkdown } from '../../scriptResponse'
 
 const props = withDefaults(
   defineProps<{
@@ -51,11 +51,39 @@ function handleClearScript() {
 
 // 规范弹窗状态与交互
 const specModalOpen = ref(props.initialSpecModalOpen ?? false)
+const specViewMode = ref<'rich' | 'markdown'>('rich')
 const openerButtonRef = ref<HTMLButtonElement | null>(null)
 const modalContainerRef = ref<HTMLDivElement | null>(null)
 const closeButtonRef = ref<HTMLButtonElement | null>(null)
 const copyStatusMap = ref<Record<string, 'success' | 'error'>>({})
+const mdCopyStatus = ref<'idle' | 'success' | 'error'>('idle')
 let copyTimer: ReturnType<typeof setTimeout> | null = null
+let mdCopyTimer: ReturnType<typeof setTimeout> | null = null
+
+const markdownSpecText = computed(() => getGroovySpecMarkdown(props.executionOnly))
+
+async function copyFullMarkdown(event?: MouseEvent | Event) {
+  const triggerBtn = (event?.currentTarget as HTMLElement | null) || (typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null)
+  let ok = false
+  try {
+    ok = await copyText(markdownSpecText.value)
+  } catch {
+    ok = false
+  }
+
+  if (specModalOpen.value && triggerBtn && typeof triggerBtn.focus === 'function') {
+    triggerBtn.focus()
+  }
+
+  if (mdCopyTimer) clearTimeout(mdCopyTimer)
+  mdCopyStatus.value = ok ? 'success' : 'error'
+
+  if (ok) {
+    mdCopyTimer = setTimeout(() => {
+      mdCopyStatus.value = 'idle'
+    }, 2000)
+  }
+}
 
 function openSpecModal() {
   specModalOpen.value = true
@@ -144,6 +172,7 @@ onBeforeUnmount(() => {
     window.removeEventListener('keydown', handleKeydown)
   }
   if (copyTimer) clearTimeout(copyTimer)
+  if (mdCopyTimer) clearTimeout(mdCopyTimer)
 })
 
 defineExpose({
@@ -153,6 +182,10 @@ defineExpose({
   openSpecModal,
   closeSpecModal,
   specModalOpen,
+  specViewMode,
+  markdownSpecText,
+  mdCopyStatus,
+  copyFullMarkdown,
   copyExampleCode,
 })
 </script>
@@ -250,21 +283,85 @@ defineExpose({
             <h3 id="groovy-spec-title" class="modal-title">GROOVY 脚本规范</h3>
             <span class="badge-tag pass">受限执行环境</span>
           </div>
-          <button
-            ref="closeButtonRef"
-            type="button"
-            class="modal-close-btn"
-            @click="closeSpecModal"
-            title="关闭 (Escape)"
-            aria-label="关闭规范弹窗"
-          >
-            <X :size="16" />
-          </button>
+          <div class="modal-header-actions">
+            <div class="spec-tab-switch" role="tablist" aria-label="规范视图切换">
+              <button
+                type="button"
+                role="tab"
+                class="spec-tab-btn"
+                :class="{ active: specViewMode === 'rich' }"
+                :aria-selected="specViewMode === 'rich'"
+                @click="specViewMode = 'rich'"
+              >
+                图文排版
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="spec-tab-btn"
+                :class="{ active: specViewMode === 'markdown' }"
+                :aria-selected="specViewMode === 'markdown'"
+                @click="specViewMode = 'markdown'"
+              >
+                Markdown 规范
+              </button>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-copy-md"
+              :class="{
+                copied: mdCopyStatus === 'success',
+                'copy-failed': mdCopyStatus === 'error'
+              }"
+              @click="copyFullMarkdown($event)"
+              title="复制完整 Markdown 规范到剪贴板"
+              aria-label="复制完整 Markdown 规范"
+            >
+              <Check v-if="mdCopyStatus === 'success'" :size="13" class="text-success" />
+              <AlertCircle v-else-if="mdCopyStatus === 'error'" :size="13" class="text-danger" />
+              <Copy v-else :size="13" />
+              <span role="status" aria-live="polite">
+                {{ mdCopyStatus === 'success' ? '已复制 Markdown' : (mdCopyStatus === 'error' ? '复制失败' : '复制 Markdown 规范') }}
+              </span>
+            </button>
+            <button
+              ref="closeButtonRef"
+              type="button"
+              class="modal-close-btn"
+              @click="closeSpecModal"
+              title="关闭 (Escape)"
+              aria-label="关闭规范弹窗"
+            >
+              <X :size="16" />
+            </button>
+          </div>
         </div>
 
         <div class="modal-body">
-          <!-- 编辑与输出指南 -->
-          <section class="spec-section">
+          <!-- Markdown 格式视图 -->
+          <div v-if="specViewMode === 'markdown'" class="spec-markdown-wrap">
+            <div class="markdown-banner">
+              <div class="markdown-banner-desc">
+                <span>标准 Markdown 文档格式（包含输入变量、受限 API 导入、常用示例与安全配额），支持选中文本直接复制，或点击按钮一键复制全文。</span>
+              </div>
+              <button
+                type="button"
+                class="btn btn-xs line btn-markdown-copy"
+                :class="{ copied: mdCopyStatus === 'success' }"
+                @click="copyFullMarkdown($event)"
+              >
+                <Check v-if="mdCopyStatus === 'success'" :size="12" class="text-success" />
+                <Copy v-else :size="12" />
+                <span>{{ mdCopyStatus === 'success' ? '已复制 Markdown' : '一键复制全文' }}</span>
+              </button>
+            </div>
+            <pre class="markdown-code-card"><code>{{ markdownSpecText }}</code></pre>
+          </div>
+
+          <!-- 图文排版视图 -->
+          <div v-else class="spec-rich-wrap">
+            <!-- 编辑与输出指南 -->
+            <section class="spec-section">
             <h4 class="spec-section-title">编辑与输出说明</h4>
             <div class="spec-info-card">
               <ul class="spec-bullet-list">
@@ -387,17 +484,31 @@ import java.time.format.ResolverStyle</code></pre>
               </div>
             </div>
           </section>
+          </div>
         </div>
 
         <div class="modal-footer">
           <span class="footer-hint">提示：在测试工作台执行验证，确认预期后再保存发布</span>
-          <button
-            type="button"
-            class="btn secondary btn-sm"
-            @click="closeSpecModal"
-          >
-            关闭
-          </button>
+          <div class="modal-footer-actions">
+            <button
+              type="button"
+              class="btn secondary btn-sm btn-footer-copy-md"
+              :class="{ copied: mdCopyStatus === 'success' }"
+              @click="copyFullMarkdown($event)"
+              title="复制完整 Markdown 规范到剪贴板"
+            >
+              <Check v-if="mdCopyStatus === 'success'" :size="13" class="text-success" />
+              <Copy v-else :size="13" />
+              <span>{{ mdCopyStatus === 'success' ? '已复制 Markdown 规范' : '复制 Markdown 规范' }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn secondary btn-sm"
+              @click="closeSpecModal"
+            >
+              关闭
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -627,11 +738,81 @@ import java.time.format.ResolverStyle</code></pre>
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: 10px 16px;
   border-bottom: 1px solid #e2e8f0;
   background: #f8fafc;
   border-top-left-radius: 8px;
   border-top-right-radius: 8px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spec-tab-switch {
+  display: inline-flex;
+  background: #e2e8f0;
+  padding: 2px;
+  border-radius: 6px;
+}
+
+.spec-tab-btn {
+  border: 0;
+  background: transparent;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #64748b;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.spec-tab-btn:hover {
+  color: #0f172a;
+}
+
+.spec-tab-btn.active {
+  background: #ffffff;
+  color: #0052d9;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.btn-copy-md {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #0052d9;
+  color: #ffffff;
+  border: 1px solid #0052d9;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-copy-md:hover {
+  background: #0046ba;
+  border-color: #0046ba;
+}
+
+.btn-copy-md.copied {
+  background: #ecfdf5;
+  color: #059669;
+  border-color: #a7f3d0;
+}
+
+.btn-copy-md.copy-failed {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #fecaca;
 }
 
 .modal-title-wrap {
@@ -910,5 +1091,80 @@ import java.time.format.ResolverStyle</code></pre>
 .footer-hint {
   font-size: 11.5px;
   color: #64748b;
+}
+
+.modal-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-footer-copy-md {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.btn-footer-copy-md.copied {
+  color: #059669;
+}
+
+.spec-markdown-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.markdown-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.markdown-banner-desc {
+  flex: 1;
+}
+
+.btn-markdown-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.btn-markdown-copy.copied {
+  color: #059669;
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+}
+
+.markdown-code-card {
+  margin: 0;
+  padding: 14px 16px;
+  background: #0f172a;
+  color: #f1f5f9;
+  border-radius: 8px;
+  font-size: 12px;
+  font-family: ui-monospace, 'SF Mono', Monaco, Consolas, monospace;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+  max-height: 520px;
+  border: 1px solid #1e293b;
+  user-select: text;
+}
+
+.markdown-code-card code {
+  font-family: inherit;
+  color: inherit;
 }
 </style>
