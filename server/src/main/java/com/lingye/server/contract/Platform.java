@@ -1512,12 +1512,12 @@ public final class Platform implements AutoCloseable {
 
     private Map<String, Object> getRevisionLocal(String appId, String endpointId, String revisionId) {
         synchronized (this) {
-            return revisionView(captureRevision(appId, endpointId, revisionId, false));
+            return captureRevision(appId, endpointId, revisionId, false).view();
         }
     }
 
     private Map<String, Object> testRevisionLocal(String appId, String endpointId, String revisionId, JsonNode body, String requestId) {
-        TrialRequest input = trialRequest(body);
+        RevisionTrial.Request input = RevisionTrial.parseRequest(body);
         RevisionTrial trial;
         synchronized (this) {
             trial = captureRevision(appId, endpointId, revisionId, true);
@@ -1525,7 +1525,7 @@ public final class Platform implements AutoCloseable {
         long started = System.nanoTime();
         Map<String, Object> result = runRevisionTrial(trial, input, requestId);
         result.put("durationMs", Math.max(0L, (System.nanoTime() - started) / 1_000_000L));
-        stampRevisionResult(result, trial, requestId);
+        RevisionTrial.stamp(result, trial, requestId);
         return result;
     }
 
@@ -1576,103 +1576,33 @@ public final class Platform implements AutoCloseable {
                 snap.params == null ? List.of() : List.copyOf(snap.params),
                 snap.responseEncoding, snap.responseShape, snap.responseTemplate == null ? "" : snap.responseTemplate, snap.responseScript,
                 snap.successCode, snap.successMessage, snap.failureCode, snap.failureMessage,
-                storedStamp(snap.extensions, "createdAt"), storedStamp(snap.extensions, "publishedAt"),
+                RevisionTrial.storedStamp(snap.extensions, "createdAt"), RevisionTrial.storedStamp(snap.extensions, "publishedAt"),
                 snap.sql == null ? "" : snap.sql, snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows, plan, planProblem, source, sourceProblem);
     }
 
-    private static String storedStamp(ObjectNode extensions, String field) {
-        if (extensions == null || !extensions.path(field).isString()) return null;
-        String value = extensions.path(field).asString().trim();
-        return value.isEmpty() ? null : value;
-    }
 
-    private Map<String, Object> revisionView(RevisionTrial trial) {
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("revisionId", trial.revisionId);
-        row.put("revisionNumber", trial.revisionNumber);
-        row.put("timeoutSec", trial.timeoutSec);
-        row.put("published", trial.published);
-        row.put("currentDraft", trial.currentDraft);
-        row.put("mode", trial.mode);
-        row.put("method", trial.method);
-        row.put("path", trial.path);
-        row.put("pathMode", trial.pathMode);
-        row.put("successHttpStatus", trial.successHttpStatus);
-        row.put("transport", trial.transport);
-        row.put("requestPath", trial.requestPath);
-        row.put("contentType", trial.contentType);
-        row.put("datasourceId", trial.datasourceId);
-        row.put("datasourceName", trial.datasourceName);
-        row.put("jsonExample", trial.jsonExample);
-        row.put("params", trial.params);
-        row.put("responseEncoding", trial.responseEncoding);
-        row.put("responseShape", trial.responseShape);
-        row.put("responseTemplate", trial.responseTemplate);
-        row.put("responseScript", trial.responseScript);
-        row.put("successCode", trial.successCode);
-        row.put("successMessage", trial.successMessage);
-        row.put("failureCode", trial.failureCode);
-        row.put("failureMessage", trial.failureMessage);
-        if (trial.createdAt != null) row.put("createdAt", trial.createdAt);
-        if (trial.publishedAt != null) row.put("publishedAt", trial.publishedAt);
-        return row;
-    }
-
-    private TrialRequest trialRequest(JsonNode body) {
-        if (body == null || body.isNull() || body.isMissingNode()) body = mapper.createObjectNode();
-        if (!body.isObject()) throw RuleException.bad("版本试运行请求必须是 JSON 对象");
-        for (var entry : body.properties()) {
-            String key = entry.getKey();
-            if (!key.equals("payload") && !key.equals("headers") && !key.equals("query") && !key.equals("allowExternalCalls")) {
-                throw RuleException.bad("版本试运行不能覆盖配置：" + key, key);
-            }
-        }
-        if (body.has("allowExternalCalls") && !body.path("allowExternalCalls").isBoolean())
-            throw RuleException.bad("allowExternalCalls 必须是布尔值", "allowExternalCalls");
-        return new TrialRequest(objectField(body, "payload"), headerField(body), objectField(body, "query"), body.path("allowExternalCalls").asBoolean(false));
-    }
-
-    private Map<String, Object> objectField(JsonNode body, String field) {
-        if (!body.has(field)) return Map.of();
-        JsonNode node = body.get(field);
-        if (node == null || node.isNull() || !node.isObject()) throw RuleException.bad(field + " 必须是 JSON 对象", field);
-        return payload(node);
-    }
-
-    private Map<String, Object> headerField(JsonNode body) {
-        if (!body.has("headers")) return Map.of();
-        JsonNode node = body.get("headers");
-        if (node == null || node.isNull() || !node.isObject()) throw RuleException.bad("headers 必须是 JSON 对象", "headers");
-        Map<String, Object> values = new LinkedHashMap<>();
-        node.properties().forEach(entry -> {
-            if (!entry.getValue().isString()) throw RuleException.bad("请求头的值必须是字符串", "headers." + entry.getKey());
-            values.put(entry.getKey(), entry.getValue().asString());
-        });
-        return values;
-    }
-
-    private Map<String, Object> runRevisionTrial(RevisionTrial trial, TrialRequest input, String requestId) {
+    private Map<String, Object> runRevisionTrial(RevisionTrial trial, RevisionTrial.Request input, String requestId) {
         try { validateBusinessMode(trial.mode, trial.sql, trial.response.responseScript()); }
         catch (RuleException error) { return failedTrial(trial, error.getMessage()); }
         if (pureScript(trial.mode, trial.sql, trial.response.responseScript())) {
-            Map<String, Object> bound = "GET".equalsIgnoreCase(trial.method) ? input.query : input.payload;
+            Map<String, Object> bound = "GET".equalsIgnoreCase(trial.method) ? input.query() : input.payload();
             return execute(null, trial.sql, trial.method, trial.params, bound, trial.timeoutSec, trial.maxReturnRows,
                     trial.maxAffectedRows, trial.response, trial.successHttpStatus, null,
-                    requestContext(input.payload, input.query, input.headers), input.allowExternalCalls);
+                    requestContext(input.payload(), input.query(), input.headers()), input.allowExternalCalls());
         }
         if (trial.sourceProblem != null) return failedTrial(trial, trial.sourceProblem);
         if (trial.planProblem != null) return failedTrial(trial, trial.planProblem);
         if (trial.source == null || !"connected".equals(activeStatus(trial.source))) return failedTrial(trial, "数据源还没连接成功，不能测");
         if ("workflow".equals(trial.mode)) return runWorkflowTrial(trial, input, requestId);
-        Map<String, Object> bound = "GET".equalsIgnoreCase(trial.method) ? input.query : input.payload;
+        Map<String, Object> bound = "GET".equalsIgnoreCase(trial.method) ? input.query() : input.payload();
         RollbackProbe[] holder = new RollbackProbe[1];
         Map<String, Object> result = execute(trial.source, trial.sql, trial.method, trial.params, bound, trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows, trial.response, trial.successHttpStatus, holder,
-                requestContext(input.payload, input.query, input.headers), input.allowExternalCalls);
+                requestContext(input.payload(), input.query(), input.headers()), input.allowExternalCalls());
         honorRollback(result, holder[0]);
         return result;
     }
 
-    private Map<String, Object> runWorkflowTrial(RevisionTrial trial, TrialRequest input, String requestId) {
+    private Map<String, Object> runWorkflowTrial(RevisionTrial trial, RevisionTrial.Request input, String requestId) {
         if (trial.plan == null || !trial.plan.isObject()) return failedTrial(trial, "这个版本没有可执行的流程快照");
         long deadline = operationDeadline(trial.timeoutSec);
         RollbackProbe probe;
@@ -1684,7 +1614,7 @@ public final class Platform implements AutoCloseable {
             result.put("responsePreview", failurePreview(trial.response, error));
             return result;
         }
-        Map<String, Object> result = workflowTestResult(WorkflowEngine.execute(trial.plan, new WorkflowEngine.Request(input.payload, input.query, input.headers, workflowContext(requestId, trial.method, trial.requestPath)), new ScriptExecutor.Limits(trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows), probe, false, trial.responseEncoding, deadline), trial.successHttpStatus);
+        Map<String, Object> result = workflowTestResult(WorkflowEngine.execute(trial.plan, new WorkflowEngine.Request(input.payload(), input.query(), input.headers(), workflowContext(requestId, trial.method, trial.requestPath)), new ScriptExecutor.Limits(trial.timeoutSec, trial.maxReturnRows, trial.maxAffectedRows), probe, false, trial.responseEncoding, deadline), trial.successHttpStatus);
         honorRollback(result, probe);
         return result;
     }
@@ -1693,16 +1623,6 @@ public final class Platform implements AutoCloseable {
         Map<String, Object> result = failedBody(trial.sql, trial.method, message);
         result.put("responsePreview", failurePreview(trial.response, RuleException.bad(message)));
         return result;
-    }
-
-    private void stampRevisionResult(Map<String, Object> result, RevisionTrial trial, String requestId) {
-        result.put("draft", true);
-        result.put("revisionId", trial.revisionId);
-        result.put("revisionNumber", trial.revisionNumber);
-        result.put("source", "revision_test");
-        result.put("testedRevisionId", null);
-        result.put("testedRevisionNumber", null);
-        result.put("requestId", com.lingye.server.support.RequestIds.resolve(requestId));
     }
 
     private static SqlSession trackRollback(SqlSession session, RollbackProbe[] rollbackProbe) {
@@ -2550,7 +2470,7 @@ public final class Platform implements AutoCloseable {
         if (input.has("allowExternalCalls") && !input.path("allowExternalCalls").isBoolean())
             throw RuleException.bad("allowExternalCalls 必须是布尔值", "allowExternalCalls");
         return requestContext("GET".equals(method) ? Map.of() : payload,
-                "GET".equals(method) ? payload : objectField(input, "query"), headerField(input));
+                "GET".equals(method) ? payload : RevisionTrial.objectField(input, "query"), RevisionTrial.headerField(input));
     }
 
     private com.lingye.server.transform.GroovyResponseTransform.RuntimeContext scriptRuntime(
@@ -2675,7 +2595,7 @@ public final class Platform implements AutoCloseable {
 
     // 参数绑定见 ParamBinder（测试/正式共用，修 S05）
 
-    private static Map<String, Object> payload(JsonNode node) {
+    static Map<String, Object> payload(JsonNode node) {
         if (node.isMissingNode() || node.isNull()) return Map.of();
         if (!node.isObject()) throw RuleException.bad("payload 必须是本次请求的 JSON 对象", "payload");
         Map<String, Object> values = new LinkedHashMap<>();
@@ -3705,90 +3625,6 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private record TrialRequest(Map<String, Object> payload, Map<String, Object> headers, Map<String, Object> query, boolean allowExternalCalls) {}
-
-    /** 试运行开始前复制的快照。执行期间草稿、发布和路由可以变化，这份副本不变。 */
-    private static final class RevisionTrial {
-        final String revisionId;
-        final Long revisionNumber;
-        final boolean published;
-        final boolean currentDraft;
-        final String mode;
-        final String method;
-        final String path;
-        final String pathMode;
-        final int successHttpStatus;
-        final String transport;
-        final String requestPath;
-        final String contentType;
-        final String datasourceId;
-        final String datasourceName;
-        final String jsonExample;
-        final List<Param> params;
-        final String responseEncoding;
-        final String responseShape;
-        final String responseTemplate;
-        final String responseScript;
-        final String successCode;
-        final String successMessage;
-        final String failureCode;
-        final String failureMessage;
-        final String createdAt;
-        final String publishedAt;
-        final String sql;
-        final int timeoutSec;
-        final int maxReturnRows;
-        final int maxAffectedRows;
-        final JsonNode plan;
-        final String planProblem;
-        final Source source;
-        final String sourceProblem;
-        final ResponseRenderer.Config response;
-
-        RevisionTrial(String revisionId, Long revisionNumber, boolean published, boolean currentDraft, String mode, String method, String path,
-                      String pathMode, int successHttpStatus, String transport, String requestPath, String contentType, String datasourceId, String datasourceName,
-                      String jsonExample, List<Param> params, String responseEncoding, String responseShape, String responseTemplate, String responseScript,
-                      String successCode, String successMessage, String failureCode, String failureMessage, String createdAt, String publishedAt,
-                      String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, JsonNode plan, String planProblem, Source source, String sourceProblem) {
-            this.revisionId = revisionId;
-            this.revisionNumber = revisionNumber;
-            this.published = published;
-            this.currentDraft = currentDraft;
-            this.mode = mode;
-            this.method = method;
-            this.path = path;
-            this.pathMode = pathMode;
-            this.successHttpStatus = successHttpStatus;
-            this.transport = transport;
-            this.requestPath = requestPath;
-            this.contentType = contentType;
-            this.datasourceId = datasourceId;
-            this.datasourceName = datasourceName;
-            this.jsonExample = jsonExample;
-            this.params = params;
-            this.responseEncoding = responseEncoding;
-            this.responseShape = responseShape;
-            this.responseTemplate = responseTemplate;
-            this.responseScript = responseScript;
-            this.successCode = successCode;
-            this.successMessage = successMessage;
-            this.failureCode = failureCode;
-            this.failureMessage = failureMessage;
-            this.createdAt = createdAt;
-            this.publishedAt = publishedAt;
-            this.sql = sql;
-            this.timeoutSec = timeoutSec;
-            this.maxReturnRows = maxReturnRows;
-            this.maxAffectedRows = maxAffectedRows;
-            this.plan = plan;
-            this.planProblem = planProblem;
-            this.source = source;
-            this.sourceProblem = sourceProblem;
-            String shape = responseShape == null || responseShape.isBlank() ? "rows" : responseShape;
-            String encoding = responseEncoding == null || responseEncoding.isBlank() ? "legacy" : responseEncoding;
-            this.response = new ResponseRenderer.Config(shape, responseTemplate == null ? "" : responseTemplate, successCode, successMessage, failureCode, failureMessage, encoding, responseScript);
-        }
-    }
 
     /** 观察试运行事务有没有真正回滚。commit 被拒绝，避免内部测试留下业务写入。 */
     private static final class RollbackProbe implements SqlSession {
