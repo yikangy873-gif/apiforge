@@ -50,7 +50,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -64,7 +63,6 @@ public final class Platform implements AutoCloseable {
     static final DateTimeFormatter STAMP = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
     private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{N}_\\-]{1,40}");
     private static final Pattern PATH = Pattern.compile("/[A-Za-z0-9/_\\-]{0,120}");
-    private static final TypeReference<LinkedHashMap<String, Object>> OBJECT_MAP = new TypeReference<>() {};
 
     private final com.lingye.server.store.CatalogRepository repository;
     private com.lingye.server.store.CatalogRepository.Session catalogSession;
@@ -2241,13 +2239,13 @@ public final class Platform implements AutoCloseable {
 
     private static long validRowVersion(JsonNode node) {
         if (node == null || !node.isIntegralNumber() || node.bigIntegerValue().signum() <= 0
-                || node.bigIntegerValue().compareTo(java.math.BigInteger.valueOf(MAX_SAFE_REVISION)) > 0)
+                || node.bigIntegerValue().compareTo(java.math.BigInteger.valueOf(CatalogCodec.MAX_SAFE_REVISION)) > 0)
             throw RuleException.bad("rowVersion 必须是 1 到 9007199254740991 的整数", "rowVersion");
         return node.asLong();
     }
 
     private static long nextRowVersion(long current) {
-        if (current >= MAX_SAFE_REVISION) throw RuleException.bad("rowVersion 已达到最大值", "rowVersion");
+        if (current >= CatalogCodec.MAX_SAFE_REVISION) throw RuleException.bad("rowVersion 已达到最大值", "rowVersion");
         return current + 1;
     }
 
@@ -2257,21 +2255,10 @@ public final class Platform implements AutoCloseable {
         return value == null || value.isNull() ? Math.max(1L, fallback) : validRowVersion(value);
     }
 
-    private static final long MAX_SAFE_REVISION = 9007199254740991L;
-
-    private static Long validRevisionNumber(Long value) {
-        if (value == null || value < 1 || value > MAX_SAFE_REVISION) return null;
-        return value;
-    }
-
-    private static Long validRevisionNumber(JsonNode node) {
-        if (node == null || node.isMissingNode() || node.isNull() || !node.isIntegralNumber()) return null;
-        return validRevisionNumber(node.asLong());
-    }
 
     private static void rememberExistingNumber(Map<String, Long> byId, Set<Long> used, String revisionId, Long number) {
         if (revisionId == null || revisionId.isBlank() || byId.containsKey(revisionId)) return;
-        Long n = validRevisionNumber(number);
+        Long n = CatalogCodec.validRevisionNumber(number);
         if (n == null || used.contains(n)) return;
         byId.put(revisionId, n);
         used.add(n);
@@ -2346,7 +2333,7 @@ public final class Platform implements AutoCloseable {
             }
         }
         long next = max + 1;
-        if (next > MAX_SAFE_REVISION) throw RuleException.bad("发布版本号已达上限");
+        if (next > CatalogCodec.MAX_SAFE_REVISION) throw RuleException.bad("发布版本号已达上限");
         endpoint.revisionSeq = next;
         return next;
     }
@@ -2884,29 +2871,6 @@ public final class Platform implements AutoCloseable {
         return raw;
     }
 
-    private static String storedShape(JsonNode node) {
-        if (!node.has("responseShape") || node.path("responseShape").isNull() || !node.path("responseShape").isString()) return "rows";
-        String shape = node.path("responseShape").asString("").trim();
-        if (shape.equals("rows") || shape.equals("array") || shape.equals("object")) return shape;
-        return "rows";
-    }
-
-    private static String storedResult(JsonNode node, String field, String fallback) {
-        JsonNode value = node.path(field);
-        if (!value.isString() || value.asString().isBlank()) return fallback;
-        return value.asString().trim();
-    }
-
-    private static String storedMode(JsonNode node) {
-        if (node == null || !node.has("pathMode") || node.path("pathMode").isNull()) return EndpointRoutePolicy.PREFIXED;
-        return EndpointRoutePolicy.requireMode(node.get("pathMode"));
-    }
-
-    private static int storedStatus(JsonNode node) {
-        if (node == null || !node.has("successHttpStatus") || node.path("successHttpStatus").isNull()) return 200;
-        return EndpointRoutePolicy.requireStatus(node.get("successHttpStatus"));
-    }
-
     private void putRoute(Map<String, Object> view, Endpoint endpoint) {
         String mode = endpoint.pathMode == null || endpoint.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : endpoint.pathMode;
         int status = endpoint.successHttpStatus == 0 ? 200 : endpoint.successHttpStatus;
@@ -2922,7 +2886,7 @@ public final class Platform implements AutoCloseable {
 
     private static List<Param> params(JsonNode node) { return params(node, true); }
 
-    private static List<Param> params(JsonNode node, boolean validate) {
+    static List<Param> params(JsonNode node, boolean validate) {
         if (node.size() > 200) throw RuleException.bad("参数最多 200 个", "params");
         List<Param> params = new ArrayList<>();
         for (JsonNode item : node) {
@@ -3170,9 +3134,7 @@ public final class Platform implements AutoCloseable {
         catalogExtras = root.deepCopy();
         apps.clear(); sources.clear(); endpoints.clear();
         for (JsonNode node : root.path("apps")) {
-            App app = new App(node.path("id").asString(), node.path("name").asString(), node.path("code").asString(), node.path("createdAt").asString(), node.path("updatedAt").asString());
-            app.rowVersion = storedRowVersion(node, 1);
-            apps.add(app);
+            apps.add(CatalogCodec.readApp(node));
         }
         for (JsonNode node : root.path("sources")) {
             Source source = sourceNode(node);
@@ -3181,23 +3143,8 @@ public final class Platform implements AutoCloseable {
         for (JsonNode node : root.path("endpoints")) {
             Endpoint endpoint = endpointNode(node);
             if (root.path("schemaVersion").asInt(1) < 2 && endpoint.published && endpoint.publishedSnapshot != null) {
-                PublishedSnapshot snap = endpoint.publishedSnapshot;
                 // Legacy live codes overrode the old snapshot. Freeze that effective behavior once; history is untouched.
-                endpoint.publishedSnapshot = new PublishedSnapshot(snap.revisionId, snap.stamp, snap.method, snap.path, snap.contentType,
-                        snap.datasourceId, snap.sql, snap.params, snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows,
-                        snap.responseShape, snap.responseTemplate, endpoint.successCode, endpoint.successMessage,
-                        endpoint.failureCode, endpoint.failureMessage, snap.jsonExample, snap.responseEncoding);
-                endpoint.publishedSnapshot.responseScript = snap.responseScript;
-                endpoint.publishedSnapshot.revisionNumber = snap.revisionNumber;
-                endpoint.publishedSnapshot.mode = snap.mode;
-                endpoint.publishedSnapshot.workflow = snap.workflow;
-                endpoint.publishedSnapshot.responseMapping = snap.responseMapping;
-                endpoint.publishedSnapshot.frozenWorkflow = snap.frozenWorkflow;
-                endpoint.publishedSnapshot.frozenSource = snap.frozenSource;
-                endpoint.publishedSnapshot.extensions = snap.extensions;
-                endpoint.publishedSnapshot.pathMode = snap.pathMode;
-                endpoint.publishedSnapshot.successHttpStatus = snap.successHttpStatus;
-                endpoint.publishedSnapshot.transport = snap.transport;
+                endpoint.publishedSnapshot = CatalogCodec.freezeLegacyResultCodes(endpoint, endpoint.publishedSnapshot);
             }
             assignRevisionNumbers(endpoint);
             endpoints.add(endpoint);
@@ -3222,9 +3169,9 @@ public final class Platform implements AutoCloseable {
         endpoint.testedStamp = node.path("testedStamp").isNull() || node.path("testedStamp").asString().isBlank() ? null : node.path("testedStamp").asString();
         endpoint.testedAt = node.path("testedAt").isNull() || node.path("testedAt").asString().isBlank() ? null : node.path("testedAt").asString();
         endpoint.testedRevisionId = node.path("testedRevisionId").isNull() || node.path("testedRevisionId").asString().isBlank() ? null : node.path("testedRevisionId").asString();
-        endpoint.testedRevisionNumber = validRevisionNumber(node.get("testedRevisionNumber"));
+        endpoint.testedRevisionNumber = CatalogCodec.validRevisionNumber(node.get("testedRevisionNumber"));
         endpoint.revisionId = node.path("revisionId").isNull() || node.path("revisionId").asString().isBlank() ? id() : node.path("revisionId").asString();
-        endpoint.revisionNumber = validRevisionNumber(node.get("revisionNumber"));
+        endpoint.revisionNumber = CatalogCodec.validRevisionNumber(node.get("revisionNumber"));
         endpoint.revisionSeq = node.path("revisionSeq").isIntegralNumber() ? Math.max(0L, node.path("revisionSeq").asLong()) : 0L;
         endpoint.outputFields = fields;
         endpoint.lastTest = node.path("lastTest").isNull() ? null : node.path("lastTest").asString();
@@ -3234,21 +3181,21 @@ public final class Platform implements AutoCloseable {
         JsonNode publishedStamp = node.path("publishedStamp");
         endpoint.publishedStamp = publishedStamp.isMissingNode() || publishedStamp.isNull() || publishedStamp.asString().isBlank() ? null : publishedStamp.asString();
         endpoint.publishedRevisionId = node.path("publishedRevisionId").isNull() || node.path("publishedRevisionId").asString().isBlank() ? null : node.path("publishedRevisionId").asString();
-        endpoint.publishedRevisionNumber = validRevisionNumber(node.get("publishedRevisionNumber"));
+        endpoint.publishedRevisionNumber = CatalogCodec.validRevisionNumber(node.get("publishedRevisionNumber"));
         endpoint.responseScript = node.path("responseScript").asString("");
         endpoint.responseEncoding = node.path("responseEncoding").asString("legacy");
-        endpoint.responseShape = storedShape(node);
+        endpoint.responseShape = CatalogCodec.storedShape(node);
         JsonNode template = node.path("responseTemplate");
         endpoint.responseTemplate = template.isString() ? template.asString() : "";
-        endpoint.successCode = storedResult(node, "successCode", "0000");
-        endpoint.successMessage = storedResult(node, "successMessage", "成功");
-        endpoint.failureCode = storedResult(node, "failureCode", "9999");
-        endpoint.failureMessage = storedResult(node, "failureMessage", "失败");
-        endpoint.pathMode = storedMode(node);
-        endpoint.successHttpStatus = storedStatus(node);
+        endpoint.successCode = CatalogCodec.storedResult(node, "successCode", "0000");
+        endpoint.successMessage = CatalogCodec.storedResult(node, "successMessage", "成功");
+        endpoint.failureCode = CatalogCodec.storedResult(node, "failureCode", "9999");
+        endpoint.failureMessage = CatalogCodec.storedResult(node, "failureMessage", "失败");
+        endpoint.pathMode = CatalogCodec.storedMode(node);
+        endpoint.successHttpStatus = CatalogCodec.storedStatus(node);
         endpoint.transport = com.lingye.server.http.EndpointTransport.stored(node);
         if (node.path("publishedSnapshot").isObject()) {
-            endpoint.publishedSnapshot = readSnapshot(node.path("publishedSnapshot"));
+            endpoint.publishedSnapshot = CatalogCodec.readSnapshot(node.path("publishedSnapshot"));
         } else if (endpoint.published && endpoint.publishedStamp != null) {
             // 旧目录无 snapshot：用当前字段重建，保证演示已发布接口仍可调
             endpoint.publishedSnapshot = snapshotOf(endpoint, endpoint.publishedStamp);
@@ -3257,7 +3204,7 @@ public final class Platform implements AutoCloseable {
         endpoint.revisionHistory = new ArrayList<>();
         if (node.path("revisionHistory").isArray()) {
             for (JsonNode item : node.path("revisionHistory")) {
-                if (item.isObject()) endpoint.revisionHistory.add(readSnapshot(item));
+                if (item.isObject()) endpoint.revisionHistory.add(CatalogCodec.readSnapshot(item));
             }
         } else if (endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.revisionId != null) {
             // 旧目录无历史：用已发布快照作为可回退起点
@@ -3282,17 +3229,9 @@ public final class Platform implements AutoCloseable {
             ObjectNode root = catalogExtras == null ? mapper.createObjectNode() : catalogExtras.deepCopy();
             root.put("schemaVersion", 2);
             ArrayNode appNodes = root.putArray("apps");
-            for (App app : apps) appNodes.addObject().put("id", app.id).put("name", app.name).put("code", app.code).put("createdAt", app.createdAt).put("updatedAt", app.updatedAt).put("rowVersion", app.rowVersion);
+            for (App app : apps) CatalogCodec.writeApp(appNodes, app);
             ArrayNode sourceNodes = root.putArray("sources");
-            for (Source source : sources) {
-                ObjectNode node = sourceNodes.addObject();
-                node.put("id", source.id).put("name", source.name).put("dbType", source.dbType).put("host", source.host).put("port", source.port).put("database", source.database).put("schema", source.schema).put("username", source.username).put("options", source.options).put("passwordCipher", source.passwordCipher).put("status", source.status).put("forceStale", source.forceStale);
-                if (source.connectedAt == null) node.putNull("connectedAt"); else node.put("connectedAt", source.connectedAt);
-                if (source.invalidatedAt == null) node.putNull("invalidatedAt"); else node.put("invalidatedAt", source.invalidatedAt.toString());
-                node.put("configVersion", source.configVersion);
-                node.put("rowVersion", source.rowVersion);
-                node.put("createdAt", source.createdAt).put("updatedAt", source.updatedAt);
-            }
+            for (Source source : sources) CatalogCodec.writeSource(sourceNodes, source);
             ArrayNode endpointNodes = root.putArray("endpoints");
             for (Endpoint endpoint : endpoints) endpointNodes.add(mapper.valueToTree(endpointRecord(endpoint)));
             (callOwner == null ? this : callOwner).pools.retainKeys(livePoolKeys());
@@ -3306,7 +3245,7 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> endpointRecord(Endpoint endpoint) {
-        Map<String, Object> row = endpoint.extensions == null ? new LinkedHashMap<>() : mapper.convertValue(endpoint.extensions, OBJECT_MAP);
+        Map<String, Object> row = CatalogCodec.extensionsRow(endpoint.extensions, mapper);
         row.putAll(endpointView(endpoint));
         row.remove("testCurrent");
         row.remove("publishedContract");
@@ -3323,80 +3262,15 @@ public final class Platform implements AutoCloseable {
         row.put("frozenWorkflow",endpoint.frozenWorkflow);
         row.put("testedSourceVersion", endpoint.testedSourceVersion);
         row.put("rowVersion", endpoint.rowVersion);
-        if (endpoint.publishedSnapshot != null) row.put("publishedSnapshot", snapshotMap(endpoint.publishedSnapshot));
+        if (endpoint.publishedSnapshot != null) row.put("publishedSnapshot", CatalogCodec.writeSnapshot(endpoint.publishedSnapshot, mapper));
         else row.remove("publishedSnapshot");
         row.remove("revisionHistory");
         if (endpoint.revisionHistory != null && !endpoint.revisionHistory.isEmpty()) {
             List<Map<String, Object>> hist = new ArrayList<>();
-            for (PublishedSnapshot snap : endpoint.revisionHistory) hist.add(snapshotMap(snap));
+            for (PublishedSnapshot snap : endpoint.revisionHistory) hist.add(CatalogCodec.writeSnapshot(snap, mapper));
             row.put("revisionHistory", hist);
         }
         return row;
-    }
-
-    private Map<String, Object> snapshotMap(PublishedSnapshot snap) {
-        Map<String, Object> row = snap.extensions == null ? new LinkedHashMap<>() : mapper.convertValue(snap.extensions, OBJECT_MAP);
-        if (snap.frozenSource != null) row.put("frozenSource", snap.frozenSource);
-        row.put("revisionId", snap.revisionId);
-        if (snap.revisionNumber != null) row.put("revisionNumber", snap.revisionNumber);
-        row.put("mode",snap.mode); row.put("workflow",snap.workflow); row.put("responseMapping",snap.responseMapping); row.put("frozenWorkflow",snap.frozenWorkflow);
-        row.put("stamp", snap.stamp);
-        row.put("method", snap.method);
-        row.put("path", snap.path);
-        row.put("pathMode", snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode);
-        row.put("successHttpStatus", snap.successHttpStatus == 0 ? 200 : snap.successHttpStatus);
-        row.put("transport", com.lingye.server.http.EndpointTransport.stored(snap.transport));
-        row.put("contentType", snap.contentType);
-        row.put("datasourceId", snap.datasourceId);
-        row.put("sql", snap.sql);
-        row.put("params", snap.params);
-        row.put("timeoutSec", snap.timeoutSec);
-        row.put("maxReturnRows", snap.maxReturnRows);
-        row.put("maxAffectedRows", snap.maxAffectedRows);
-        row.put("responseScript", snap.responseScript);
-        row.put("responseEncoding", snap.responseEncoding);
-        row.put("responseShape", snap.responseShape);
-        row.put("responseTemplate", snap.responseTemplate);
-        row.put("successCode", snap.successCode);
-        row.put("successMessage", snap.successMessage);
-        row.put("failureCode", snap.failureCode);
-        row.put("failureMessage", snap.failureMessage);
-        row.put("jsonExample", snap.jsonExample);
-        return row;
-    }
-
-    private PublishedSnapshot readSnapshot(JsonNode node) {
-        List<Param> params = params(node.path("params"), false);
-        PublishedSnapshot snapshot = new PublishedSnapshot(
-                node.path("revisionId").asString(null),
-                node.path("stamp").asString(null),
-                node.path("method").asString("POST"),
-                node.path("path").asString("/"),
-                node.path("contentType").asString("application/json"),
-                node.path("datasourceId").isNull() ? null : node.path("datasourceId").asString(null),
-                node.path("sql").asString(""),
-                List.copyOf(params),
-                node.path("timeoutSec").asInt(5),
-                node.path("maxReturnRows").asInt(1000),
-                node.path("maxAffectedRows").asInt(1),
-                storedShape(node),
-                node.path("responseTemplate").asString(""),
-                storedResult(node, "successCode", "0000"),
-                storedResult(node, "successMessage", "成功"),
-                storedResult(node, "failureCode", "9999"),
-                storedResult(node, "failureMessage", "失败"),
-                node.path("jsonExample").asString(""),
-                node.path("responseEncoding").asString("legacy")
-        );
-        snapshot.responseScript=node.path("responseScript").asString("");
-        snapshot.mode=node.path("mode").asString("script"); snapshot.workflow=node.get("workflow"); snapshot.responseMapping=node.get("responseMapping"); snapshot.frozenWorkflow=node.get("frozenWorkflow");
-        snapshot.pathMode = storedMode(node);
-        snapshot.successHttpStatus = storedStatus(node);
-        snapshot.transport = com.lingye.server.http.EndpointTransport.stored(node);
-        snapshot.revisionNumber = validRevisionNumber(node.get("revisionNumber"));
-        snapshot.extensions = ((ObjectNode)node).deepCopy();
-        if (node.path("frozenSource").isObject()) snapshot.frozenSource = ((ObjectNode) node.path("frozenSource")).deepCopy();
-        return snapshot;
     }
 
     /** HTTP-only page: serialize its Iterable items directly; do not convert the whole body to a tree first. */
@@ -3808,7 +3682,7 @@ public final class Platform implements AutoCloseable {
         public ObjectNode agentContext;
         public ObjectNode testInput;
         public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
-        private ObjectNode extensions;
+        ObjectNode extensions;
         public final String id; public final String appId; public String name; public String path; public String pathMode = EndpointRoutePolicy.PREFIXED; public int successHttpStatus = 200; public String transport = com.lingye.server.http.EndpointTransport.HTTPS; public String method; public String contentType; public String datasourceId; public String jsonExample; public List<Param> params; public String sql; public int timeoutSec; public int maxReturnRows; public int maxAffectedRows; public String testStatus = "untested"; public String testedStamp; public String testedAt; public Long testedSourceVersion; public String testedRevisionId; public Long testedRevisionNumber; public String revisionId; public Long revisionNumber; public long revisionSeq; public List<String> outputFields = List.of(); public String lastTest; public boolean published; public String publishedAt; public String publishedStamp; public String publishedRevisionId; public Long publishedRevisionNumber; public PublishedSnapshot publishedSnapshot; public String responseScript = ""; public String responseEncoding = "legacy"; public String responseShape = "rows"; public String responseTemplate = ""; public String successCode = "0000"; public String successMessage = "成功"; public String failureCode = "9999"; public String failureMessage = "失败"; public String createdAt; public String updatedAt; public long rowVersion = 1L; public List<PublishedSnapshot> revisionHistory = new ArrayList<>();
         Endpoint(String id, String appId, String name, String path, String method, String contentType, String datasourceId, String jsonExample, List<Param> params, String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, String createdAt) { this.id = id; this.appId = appId; this.name = name; this.path = path; this.method = method; this.contentType = contentType; this.datasourceId = datasourceId; this.jsonExample = jsonExample; this.params = params; this.sql = sql; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.createdAt = createdAt; this.updatedAt = createdAt; this.revisionId = java.util.UUID.randomUUID().toString(); this.rowVersion = 1L; this.revisionHistory = new ArrayList<>(); }
     }
@@ -3819,8 +3693,8 @@ public final class Platform implements AutoCloseable {
             return new ResponseRenderer.Config(responseShape, responseTemplate, successCode, successMessage, failureCode, failureMessage, responseEncoding, responseScript);
         }
         public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
-        private ObjectNode frozenSource;
-        private ObjectNode extensions;
+        ObjectNode frozenSource;
+        ObjectNode extensions;
         public Long revisionNumber;
         public String pathMode = EndpointRoutePolicy.PREFIXED;
         public int successHttpStatus = 200;
