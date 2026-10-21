@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GroovyExecutionChoice, groovyEntryTemplate } from './groovyExecution'
+import { GroovyExecutionChoice, groovyEntryTemplate, groovyStarterTemplate } from './groovyExecution'
 import { DEFAULT_GROOVY_RESPONSE_SCRIPT } from './scriptResponse'
 import type { EndpointInput } from './types'
 const form = () => ({ mode: 'script', sql: 'SELECT :id', datasourceId: 'source', selectedTables: ['demo'], params: [{ name: 'id' }], responseScript: DEFAULT_GROOVY_RESPONSE_SCRIPT }) as unknown as EndpointInput
@@ -12,7 +12,7 @@ describe('explicit Groovy execution choice', () => {
     expect(input.selectedTables).toEqual([])
     expect(input.params).toEqual([{ name: 'id' }])
     expect(input.datasourceId).toBe('source')
-    expect(input.responseScript).not.toContain('rows')
+    expect(input.responseScript).not.toContain('rows.singleOrNull()')
     state.switch(input, false)
     expect(input.sql).toBe('SELECT :id')
     expect(input.responseScript).toBe(DEFAULT_GROOVY_RESPONSE_SCRIPT)
@@ -32,7 +32,7 @@ describe('explicit Groovy execution choice', () => {
     input.responseScript = 'return [code: 200, data: rows]'
     state.switch(input, true)
     expect(input.responseScript).toContain('invoke(Map params, String currentEnv)')
-    expect(input.responseScript).toContain('params.data?.phone')
+    expect(input.responseScript).toContain('params.data.phone')
     expect(input.responseScript).toContain('data: result')
     state.switch(input, false)
     expect(input.responseScript).toBe('return [code: 200, data: rows]')
@@ -40,7 +40,7 @@ describe('explicit Groovy execution choice', () => {
   it('upgrades only known starter scripts when loading a saved Groovy endpoint', () => {
     const state = new GroovyExecutionChoice(), input = { ...form(), sql: '', responseScript: 'return [code: 200, data: rows]' }
     state.load(input)
-    expect(input.responseScript).toContain('class GroovyExample')
+    expect(input.responseScript).toContain('class Handler')
     input.responseScript = 'return [code: 200, data: rows, custom: true]'
     state.load(input)
     expect(input.responseScript).toContain('custom: true')
@@ -51,5 +51,21 @@ describe('explicit Groovy execution choice', () => {
     state.load({ ...form(), sql: '' })
     expect(state.onlyGroovy).toBe(true)
     expect(groovyEntryTemplate).toContain('invoke(Map params, String currentEnv)')
+    expect(groovyEntryTemplate).toContain('throw new IllegalArgumentException')
+    expect(groovyEntryTemplate).toContain("return [code: 200, message: '成功', data: result]")
+    const lines = groovyEntryTemplate.split('\n')
+    for (const keyword of ['OrchestrationContextUtil', 'http.request', 'jdbc.queryForList']) {
+      const matching = lines.filter(line => line.includes(keyword))
+      expect(matching.length).toBeGreaterThan(0)
+      matching.forEach(line => expect(line.trimStart().startsWith('//')).toBe(true))
+    }
+  })
+  it('provides a concise starter template with class Handler and without orchestration or http imports', () => {
+    expect(groovyStarterTemplate).toContain('class Handler')
+    expect(groovyStarterTemplate).toContain('invoke(Map params, String currentEnv)')
+    expect(groovyStarterTemplate).toContain('params.data?.phone ?: params.phone')
+    expect(groovyStarterTemplate).not.toContain('OrchestrationContextUtil')
+    expect(groovyStarterTemplate).not.toContain('http.request')
+    expect(groovyStarterTemplate).not.toBe(groovyEntryTemplate)
   })
 })
