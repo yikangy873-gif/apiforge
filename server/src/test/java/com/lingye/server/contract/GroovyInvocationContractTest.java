@@ -106,6 +106,104 @@ class GroovyInvocationContractTest {
         } finally {remote.stop(0);}
     }
 
+    /** 工作台试跑会把未选数据源写成空串，并带上已保存的修订号。 */
+    ObjectNode workbenchBody(String revisionId, String path) {
+        ObjectNode body = json.createObjectNode();
+        body.put("mode", "script");
+        body.putObject("workflow");
+        body.putNull("responseMapping");
+        body.put("method", "POST");
+        body.put("datasourceId", "");
+        body.put("sql", "");
+        body.putArray("params");
+        body.putObject("payload");
+        body.put("timeoutSec", 5);
+        body.put("maxReturnRows", 1000);
+        body.put("maxAffectedRows", 1);
+        body.put("responseEncoding", "legacy");
+        body.put("responseShape", "rows");
+        body.put("responseTemplate", "");
+        body.put("responseScript", "return [ok: true]");
+        body.put("successCode", "0000");
+        body.put("successMessage", "成功");
+        body.put("failureCode", "9999");
+        body.put("failureMessage", "失败");
+        body.put("pathMode", "prefixed");
+        body.put("path", path);
+        body.put("successHttpStatus", 200);
+        body.put("transport", "https");
+        body.put("allowExternalCalls", false);
+        body.put("draft", false);
+        body.put("revisionId", revisionId);
+        return body;
+    }
+
+    @Test void blankDatasourceIdCountsAsSavedPureGroovyTest(@TempDir Path dir) {
+        try (var p = platform(dir, new AtomicInteger())) {
+            String app = app(p);
+            var created = p.createEndpoint(app, endpoint("POST", "return [ok: true]").put("name", "ping").put("path", "/ping"));
+            String id = (String) created.get("id");
+            String revision = (String) created.get("revisionId");
+            assertNull(created.get("datasourceId"));
+            assertEquals("untested", created.get("testStatus"));
+
+            var tested = p.testEndpoint(app, id, workbenchBody(revision, "/ping"));
+            assertEquals("passed", tested.get("outcome"), tested.toString());
+            assertEquals(false, tested.get("draft"));
+            assertEquals(revision, tested.get("testedRevisionId"));
+
+            var whitespace = workbenchBody(revision, "/ping");
+            whitespace.put("datasourceId", "  ");
+            var blank = p.testEndpoint(app, id, whitespace);
+            assertEquals(false, blank.get("draft"), blank.toString());
+            assertEquals(revision, blank.get("testedRevisionId"));
+
+            var explicitNull = workbenchBody(revision, "/ping");
+            explicitNull.putNull("datasourceId");
+            var cleared = p.testEndpoint(app, id, explicitNull);
+            assertEquals(false, cleared.get("draft"), cleared.toString());
+            assertEquals(revision, cleared.get("testedRevisionId"));
+
+            var saved = p.getEndpoint(app, id);
+            assertEquals("passed", saved.get("testStatus"));
+            assertEquals(revision, saved.get("testedRevisionId"));
+            assertEquals(true, saved.get("testCurrent"));
+            var published = p.publish(app, id, json.valueToTree(Map.of("expectedRevisionId", revision)));
+            assertEquals(true, published.get("ok"), published.toString());
+            assertEquals(revision, p.getEndpoint(app, id).get("publishedRevisionId"));
+        }
+    }
+
+    @Test void changedSqlOrResponseScriptStaysDraftAndCannotPublish(@TempDir Path dir) {
+        try (var p = platform(dir, new AtomicInteger())) {
+            String app = app(p);
+            var sqlCreated = p.createEndpoint(app, endpoint("POST", "return [ok: true]").put("name", "ping_sql").put("path", "/ping-sql"));
+            String sqlId = (String) sqlCreated.get("id");
+            String sqlRevision = (String) sqlCreated.get("revisionId");
+            var sqlBody = workbenchBody(sqlRevision, "/ping-sql");
+            sqlBody.put("sql", "SELECT 1 AS n");
+            var sqlTest = p.testEndpoint(app, sqlId, sqlBody);
+            assertEquals(true, sqlTest.get("draft"), sqlTest.toString());
+            assertNull(sqlTest.get("testedRevisionId"));
+            assertEquals("untested", p.getEndpoint(app, sqlId).get("testStatus"));
+            assertNull(p.getEndpoint(app, sqlId).get("testedRevisionId"));
+            assertEquals(false, p.publish(app, sqlId, json.valueToTree(Map.of("expectedRevisionId", sqlRevision))).get("ok"));
+
+            var scriptCreated = p.createEndpoint(app, endpoint("POST", "return [ok: true]").put("name", "ping_script").put("path", "/ping-script"));
+            String scriptId = (String) scriptCreated.get("id");
+            String scriptRevision = (String) scriptCreated.get("revisionId");
+            var scriptBody = workbenchBody(scriptRevision, "/ping-script");
+            scriptBody.put("responseScript", "return [ok: false]");
+            var scriptTest = p.testEndpoint(app, scriptId, scriptBody);
+            assertEquals("passed", scriptTest.get("outcome"), scriptTest.toString());
+            assertEquals(true, scriptTest.get("draft"));
+            assertNull(scriptTest.get("testedRevisionId"));
+            assertEquals("untested", p.getEndpoint(app, scriptId).get("testStatus"));
+            assertNull(p.getEndpoint(app, scriptId).get("testedRevisionId"));
+            assertEquals(false, p.publish(app, scriptId, json.valueToTree(Map.of("expectedRevisionId", scriptRevision))).get("ok"));
+        }
+    }
+
     @Test void emptyScriptCannotPassAndMissingParamsFailBeforeHttp(@TempDir Path dir) {
         try(var p=platform(dir,new AtomicInteger())) {
             String app=app(p);

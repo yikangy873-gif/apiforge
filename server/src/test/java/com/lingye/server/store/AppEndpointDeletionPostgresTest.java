@@ -312,6 +312,7 @@ class AppEndpointDeletionPostgresTest {
             ObjectNode view = JSON.valueToTree(current.getEndpoint(otherApp, otherEndpoint));
             // The ephemeral HTTP port is transport state, not saved configuration.
             view.remove("callUrl");
+            view.remove("callUrls");
             return view;
         }
 

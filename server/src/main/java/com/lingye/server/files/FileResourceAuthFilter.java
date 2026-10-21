@@ -12,9 +12,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
-/** Authenticate before MVC can parse multipart or create temporary upload files. */
+/** Authenticate before MVC can parse multipart or create temporary upload files. Stays after admission. */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 2)
+@Order(Ordered.HIGHEST_PRECEDENCE + 3)
 public final class FileResourceAuthFilter extends OncePerRequestFilter {
     private final FileResourceService files;
     private final ObjectMapper json = new ObjectMapper();

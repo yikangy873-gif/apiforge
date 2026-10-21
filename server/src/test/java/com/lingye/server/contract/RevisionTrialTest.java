@@ -47,7 +47,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class RevisionTrialTest {
     private static final Set<String> DETAIL_FIELDS = Set.of(
             "revisionId", "revisionNumber", "timeoutSec", "published", "currentDraft", "mode", "method", "path", "pathMode",
-            "successHttpStatus", "requestPath", "contentType", "datasourceId", "datasourceName", "jsonExample",
+            "successHttpStatus", "transport", "requestPath", "contentType", "datasourceId", "datasourceName", "jsonExample",
             "params", "responseEncoding", "responseShape", "responseTemplate", "responseScript", "successCode", "successMessage",
             "failureCode", "failureMessage", "createdAt", "publishedAt");
     private static final Pattern SELECT_NUMBER = Pattern.compile("(?i)SELECT\\s+(\\d+)");

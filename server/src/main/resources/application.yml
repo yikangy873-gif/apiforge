@@ -42,6 +42,26 @@ management:
 lingye:
   # 也可用环境变量 LINGYE_DATA；两者都空则启动失败
   data: ${LINGYE_DATA:}
+  https:
+    # 总开关。false 时不启用对外端口，也不校验下面的证书项
+    enabled: ${LINGYE_HTTPS_ENABLED:false}
+    port: ${LINGYE_HTTPS_PORT:18443}
+    bind: ${LINGYE_HTTPS_BIND:0.0.0.0}
+    cert: ${LINGYE_HTTPS_CERT:}
+    key: ${LINGYE_HTTPS_KEY:}
+    key-password: ${LINGYE_HTTPS_KEY_PASSWORD:}
+    keystore: ${LINGYE_HTTPS_KEYSTORE:}
+    keystore-password: ${LINGYE_HTTPS_KEYSTORE_PASSWORD:}
+    client-auth: ${LINGYE_HTTPS_CLIENT_AUTH:none}
+    client-ca: ${LINGYE_HTTPS_CLIENT_CA:}
+    # 发布后展示的 HTTPS 调用地址前缀。监听关闭时仍读取；为空则按端口回退
+    base-url: ${LINGYE_HTTPS_BASE_URL:}
+  public-http:
+    # 总开关。false 时不启用对外 HTTP 端口，也不读取端口、监听地址和调用地址前缀
+    enabled: ${LINGYE_PUBLIC_HTTP_ENABLED:false}
+    port: ${LINGYE_PUBLIC_HTTP_PORT:18090}
+    bind: ${LINGYE_PUBLIC_HTTP_BIND:0.0.0.0}
+    base-url: ${LINGYE_PUBLIC_HTTP_BASE_URL:}
   files:
     # 独立文件资源存储；为空时使用 ${LINGYE_DATA}/files
     storage: ${LINGYE_FILE_STORAGE_DIR:}

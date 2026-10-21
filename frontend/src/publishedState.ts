@@ -11,6 +11,11 @@ export function publishedSnapshot(endpoint: Endpoint): PublishedContract | null 
   return JSON.parse(JSON.stringify(endpoint.publishedContract)) as PublishedContract
 }
 
+/** 已保存修订就是线上版本：再次发布不会产生新版本，按钮应保持禁用。 */
+export function savedRevisionIsLive(endpoint: Pick<Endpoint, 'published' | 'revisionId' | 'publishedRevisionId'> | null): boolean {
+  return endpoint?.published === true && !!endpoint.revisionId && endpoint.publishedRevisionId === endpoint.revisionId
+}
+
 export function editorPrimaryAction(hasEndpoint: boolean, dirty: boolean, tested: boolean): 'save-test' | 'test' | 'publish' {
   if (!hasEndpoint || dirty) return 'save-test'
   return tested ? 'publish' : 'test'
@@ -60,6 +65,7 @@ export function configOf(ep: Endpoint): EndpointInput {
     method: ep.method,
     pathMode: ep.pathMode === undefined ? 'prefixed' : ep.pathMode,
     successHttpStatus: ep.successHttpStatus === undefined ? 200 : ep.successHttpStatus,
+    transport: ep.transport === undefined ? 'https' : ep.transport,
     datasourceId: ep.datasourceId,
     selectedTables: (ep.selectedTables ?? []).map(table => ({ ...table })),
     jsonExample: ep.jsonExample || '',
@@ -102,6 +108,8 @@ export function applyPublishReceiptToState(endpoint: Endpoint, receipt: PublishR
   }
   if (receipt.publishedAt) cloned.publishedAt = receipt.publishedAt
   if (receipt.callUrl) cloned.callUrl = receipt.callUrl
+  if (receipt.callUrls) cloned.callUrls = [...receipt.callUrls]
+  if (receipt.transport) cloned.transport = receipt.transport
   if (receipt.publishedContract) {
     const contract = JSON.parse(JSON.stringify(receipt.publishedContract))
     if (pubRevNum !== null && validRevisionNumber(contract.revisionNumber) === null) {
@@ -109,6 +117,7 @@ export function applyPublishReceiptToState(endpoint: Endpoint, receipt: PublishR
     }
     if (receipt.pathMode && !contract.pathMode) contract.pathMode = receipt.pathMode
     if (receipt.successHttpStatus && !contract.successHttpStatus) contract.successHttpStatus = receipt.successHttpStatus
+    if (receipt.transport && !contract.transport) contract.transport = receipt.transport
     if (receipt.requestPath && !contract.requestPath) contract.requestPath = receipt.requestPath
     cloned.publishedContract = contract
   }
@@ -433,7 +442,8 @@ export class PublishCoordinator {
       const contract = publishedSnapshot(receiptAppliedEndpoint)
       this.options.setPublishedContract(contract)
       if (contract) {
-        this.options.setPublishedAddress(formatCallAddress(receiptAppliedEndpoint.callUrl ?? null, app.code, contract.path, contract.method, contract.pathMode))
+        const firstAddr = receiptAppliedEndpoint.callUrls?.[0] ?? receiptAppliedEndpoint.callUrl ?? null
+        this.options.setPublishedAddress(formatCallAddress(firstAddr, app.code, contract.path, contract.method, contract.pathMode))
       } else {
         this.options.setPublishedAddress('')
       }
@@ -473,7 +483,8 @@ export class PublishCoordinator {
         const freshContract = publishedSnapshot(fresh)
         this.options.setPublishedContract(freshContract)
         if (freshContract && fresh.published) {
-          this.options.setPublishedAddress(formatCallAddress(fresh.callUrl ?? null, app.code, freshContract.path, freshContract.method, freshContract.pathMode))
+          const firstAddr = fresh.callUrls?.[0] ?? fresh.callUrl ?? null
+          this.options.setPublishedAddress(formatCallAddress(firstAddr, app.code, freshContract.path, freshContract.method, freshContract.pathMode))
         } else {
           this.options.setPublishedAddress('')
         }
@@ -544,7 +555,8 @@ export class PublishCoordinator {
         const freshContract = publishedSnapshot(fresh)
         this.options.setPublishedContract(freshContract)
         if (freshContract && fresh.published) {
-          this.options.setPublishedAddress(formatCallAddress(fresh.callUrl ?? null, app.code, freshContract.path, freshContract.method, freshContract.pathMode))
+          const firstAddr = fresh.callUrls?.[0] ?? fresh.callUrl ?? null
+          this.options.setPublishedAddress(formatCallAddress(firstAddr, app.code, freshContract.path, freshContract.method, freshContract.pathMode))
         } else {
           this.options.setPublishedAddress('')
         }

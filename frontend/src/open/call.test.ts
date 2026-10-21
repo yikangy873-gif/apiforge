@@ -8,6 +8,7 @@ import {
   extractEndpointCalls,
   formatBlockReasons,
   formatCallAddress,
+  callAddressOrigin,
   formatResponseBody,
   formatResultPayloadDisplay,
   invokeRequestPath,
@@ -85,6 +86,22 @@ describe('调用地址', () => {
     expect(DEFAULT_INVOKE_BODY).toBe('{}')
     expect(JSON.parse(DEFAULT_INVOKE_BODY)).toEqual({})
     expect(DEFAULT_INVOKE_BODY).not.toContain('payload')
+  })
+
+  it('从调用地址中解析绝对 http/https URL 的 origin，非绝对 http(s) 返回 null', () => {
+    expect(callAddressOrigin('POST https://api.example.com:18443/api/open/a/b')).toBe('https://api.example.com:18443')
+    expect(callAddressOrigin('GET http://127.0.0.1:18080/x?y=1')).toBe('http://127.0.0.1:18080')
+    expect(callAddressOrigin('POST /api/open/a/b')).toBeNull()
+    expect(callAddressOrigin('')).toBeNull()
+    expect(callAddressOrigin('   ')).toBeNull()
+    expect(callAddressOrigin('not a url')).toBeNull()
+    expect(callAddressOrigin('POST https://')).toBeNull()
+    expect(callAddressOrigin('ftp://example.com/file')).toBeNull()
+    expect(callAddressOrigin('GET ftp://example.com/file')).toBeNull()
+    expect(callAddressOrigin('https://api.example.com:18443/api/open/a/b')).toBe('https://api.example.com:18443')
+    expect(callAddressOrigin('http://127.0.0.1:18080/x')).toBe('http://127.0.0.1:18080')
+    expect(callAddressOrigin(null)).toBeNull()
+    expect(callAddressOrigin(undefined)).toBeNull()
   })
 })
 

@@ -27,3 +27,7 @@ scripts/run/
 .DS_Store
 .idea/
 .vscode/
+
+# 本机 Redis 持久化快照（工作目录为仓库根时生成）与 Playwright 验收临时产物
+dump.rdb
+.playwright-mcp/

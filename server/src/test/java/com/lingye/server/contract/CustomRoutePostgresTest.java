@@ -190,7 +190,7 @@ class CustomRoutePostgresTest {
                 try (ResultSet versions = statement.executeQuery("SELECT version FROM flyway_schema_history ORDER BY installed_rank")) {
                     StringBuilder seen = new StringBuilder();
                     while (versions.next()) seen.append(versions.getString(1)).append(',');
-                    assertEquals("1,2,3,4,5,6,7,8,", seen.toString());
+                    assertEquals("1,2,3,4,5,6,7,8,9,", seen.toString());
                 }
                 try (ResultSet row = statement.executeQuery("SELECT id::text, runtime_json::text, path_mode, success_http_status, path FROM ly_endpoint_revision")) {
                     assertTrue(row.next());

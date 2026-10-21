@@ -37,8 +37,13 @@ describe('route configuration lifecycle', () => {
   it('preserves old default stamps and marks mode/status changes dirty', () => {
     const { pathMode: _, successHttpStatus: __, ...legacy } = input
     expect(endpointStamp(legacy)).toBe(endpointStamp({ ...legacy, pathMode: 'prefixed', successHttpStatus: 200 }))
+    expect(endpointStamp(legacy)).toBe(endpointStamp({ ...legacy, transport: 'https' }))
+    expect(endpointStamp({ ...input, transport: 'https' })).toBe(endpointStamp({ ...input, transport: undefined }))
+    expect(endpointStamp({ ...input, transport: 'https' })).toBe(endpointStamp({ ...input, transport: null as any }))
     expect(endpointStamp(input)).not.toBe(endpointStamp({ ...input, pathMode: 'prefixed' }))
     expect(endpointStamp(input)).not.toBe(endpointStamp({ ...input, successHttpStatus: 202 }))
+    expect(endpointStamp(input)).not.toBe(endpointStamp({ ...input, transport: 'http' }))
+    expect(endpointStamp(input)).not.toBe(endpointStamp({ ...input, transport: 'both' }))
   })
 
   it.each([204, 205, null, '201', 201.5, 199, 300])('blocks invalid status %s before save or test fetch', async (status) => {
@@ -60,6 +65,19 @@ describe('route configuration lifecycle', () => {
     expect(applied.publishedContract).toMatchObject({ pathMode: 'custom', successHttpStatus: 201 })
     expect(effectiveRequestPath('demo', applied.publishedContract!)).toBe('/staff/query')
     expect(formatCallAddress(null, 'demo', '/staff/query', 'POST', 'custom')).toBe('POST /staff/query')
+
+    const receiptBoth = normalizePublishResult({
+      ok: true,
+      blocked: false,
+      transport: 'both',
+      callUrls: ['POST https://api.example.com/staff', 'POST http://127.0.0.1:18080/staff'],
+      publishedRevisionId: 'online-r2',
+      publishedContract: { ...published, path: '/staff/query', transport: 'both' },
+    })
+    const appliedBoth = applyPublishReceiptToState(draft, receiptBoth)
+    expect(appliedBoth.transport).toBe('both')
+    expect(appliedBoth.callUrls).toEqual(['POST https://api.example.com/staff', 'POST http://127.0.0.1:18080/staff'])
+    expect(appliedBoth.publishedContract?.transport).toBe('both')
   })
 
   it('keeps explicit defaults in a published snapshot independent from outer route fields', () => {

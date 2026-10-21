@@ -145,4 +145,25 @@ describe('revision trial interactions', () => {
     expect(api.testRevision.mock.calls[2][2]).toBe('b')
     expect(api.testRevision.mock.calls[2][3].allowExternalCalls).toBe(false)
   })
+
+  it('displays snapshot transport in revision detail, defaulting to HTTPS when missing', async () => {
+    api.getRevision.mockImplementation(async (_a, _e, id) => ({
+      ...detail(id),
+      transport: id === 'a' ? 'both' : undefined,
+    }))
+    const { state } = mount()
+    await tick()
+
+    expect(state.detail.value?.transport).toBe('both')
+    expect(state.formatTransport(state.detail.value?.transport)).toBe('HTTPS 和 HTTP')
+
+    await state.selectRevision('b')
+    await tick()
+    expect(state.detail.value?.transport).toBeUndefined()
+    expect(state.formatTransport(state.detail.value?.transport)).toBe('HTTPS')
+
+    expect(state.formatTransport('http')).toBe('HTTP')
+    expect(state.formatTransport('https')).toBe('HTTPS')
+    expect(state.formatTransport(null)).toBe('HTTPS')
+  })
 })

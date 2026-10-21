@@ -21,7 +21,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Reject overload before MVC binding, custom-route lookup, body reads or any database operation. */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 1)
+@Order(Ordered.HIGHEST_PRECEDENCE + 2)
 public final class RequestAdmissionFilter extends OncePerRequestFilter {
     private final RequestAdmission admission;
     private final ObjectMapper json = new ObjectMapper();

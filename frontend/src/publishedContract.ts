@@ -1,4 +1,4 @@
-import type { ParamRow, ScriptTestResult, FlowFields, PathMode, HttpMethod } from './types'
+import type { ParamRow, ScriptTestResult, FlowFields, PathMode, HttpMethod, EndpointTransport } from './types'
 import { extractPlaceholderName, invokeRequestPath, readResultCodes, responseTemplateError } from './open/call'
 import { effectiveRequestPath } from './endpointRoute'
 
@@ -9,6 +9,7 @@ export interface PublishedContract extends FlowFields {
   path: string
   pathMode?: PathMode
   successHttpStatus?: number
+  transport?: EndpointTransport
   requestPath?: string
   contentType: string
   jsonExample: string

@@ -1,5 +1,6 @@
 package com.lingye.server.bootstrap.web;
 
+import com.lingye.server.contract.Platform;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,9 +15,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class InfraController {
     private final Path dataDir;
+    private final Platform platform;
 
-    public InfraController(Path lingyeDataDirectory) {
+    public InfraController(Path lingyeDataDirectory, Platform platform) {
         this.dataDir = lingyeDataDirectory;
+        this.platform = platform;
     }
 
     @GetMapping("/api/admin/infra/info")
@@ -33,5 +36,11 @@ public class InfraController {
         body.put("successHttpStatusRange", "200-299");
         body.put("successHttpStatusExcludes", List.of(204, 205));
         return body;
+    }
+
+    /** 管理路径。对外业务端口由门禁拒绝，不在这里区分通道。 */
+    @GetMapping("/api/admin/infra/transport")
+    public Map<String, Object> transport() {
+        return platform.publicTransport();
     }
 }

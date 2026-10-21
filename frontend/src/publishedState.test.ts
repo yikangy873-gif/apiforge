@@ -10,6 +10,7 @@ import {
   PublishCoordinator,
   publishedSnapshot,
   reconcileDraftBaseline,
+  savedRevisionIsLive,
 } from './publishedState'
 import type { Endpoint, EndpointInput, PublishResult } from './types'
 
@@ -926,5 +927,15 @@ describe('publishedState', () => {
       expect(pubState.form.name).toBe('本地名称A')
       expect(pubState.endpoint?.rowVersion).toBe(7)
     })
+  })
+})
+
+describe('savedRevisionIsLive', () => {
+  it('只在已发布且已保存修订等于线上修订时为真', () => {
+    expect(savedRevisionIsLive(null)).toBe(false)
+    expect(savedRevisionIsLive({ published: true, revisionId: 'r2', publishedRevisionId: 'r2' })).toBe(true)
+    expect(savedRevisionIsLive({ published: true, revisionId: 'r3', publishedRevisionId: 'r2' })).toBe(false)
+    expect(savedRevisionIsLive({ published: false, revisionId: 'r2', publishedRevisionId: 'r2' })).toBe(false)
+    expect(savedRevisionIsLive({ published: true, revisionId: undefined as unknown as string, publishedRevisionId: undefined })).toBe(false)
   })
 })

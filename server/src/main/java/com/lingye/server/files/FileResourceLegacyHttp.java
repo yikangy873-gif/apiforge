@@ -40,9 +40,11 @@ public final class FileResourceLegacyHttp {
         this.temporaryRoot = temporaryRoot;
     }
 
-    public boolean matches(String path) {
+    public static boolean matchesPath(String path) {
         return path != null && (path.equals("/api/files") || path.startsWith("/api/files/"));
     }
+
+    public boolean matches(String path) { return matchesPath(path); }
 
     public void handle(HttpExchange exchange, String requestId) throws IOException {
         String authorization = authorization(exchange);

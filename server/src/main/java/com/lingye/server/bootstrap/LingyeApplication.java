@@ -14,7 +14,7 @@ import org.springframework.context.annotation.Bean;
  * 只扫描 bootstrap 包，避免把 contract/Platform 等误装成 Bean。
  */
 @SpringBootApplication(scanBasePackages = {"com.lingye.server.bootstrap", "com.lingye.server.admin", "com.lingye.server.openapi", "com.lingye.server.sqlagent", "com.lingye.server.files"})
-@EnableConfigurationProperties(LingyeProperties.class)
+@EnableConfigurationProperties({LingyeProperties.class, LingyeHttpsProperties.class, LingyePublicHttpProperties.class})
 public class LingyeApplication {
 
     public static void main(String[] args) {

@@ -1,9 +1,13 @@
+import type { EndpointTransport } from './types'
+
 export type PathMode = 'prefixed' | 'custom'
+export type { EndpointTransport }
 
 export interface RouteConfig {
   pathMode?: PathMode
   path: string
   successHttpStatus?: number
+  transport?: EndpointTransport
 }
 
 export interface RouteView extends RouteConfig {
@@ -13,6 +17,8 @@ export interface RouteView extends RouteConfig {
 export const DEFAULT_PATH_MODE: PathMode = 'prefixed'
 export const DEFAULT_SUCCESS_HTTP_STATUS = 200
 export const COMMON_SUCCESS_HTTP_STATUSES = [200, 201, 202]
+export const DEFAULT_TRANSPORT: EndpointTransport = 'https'
+export const VALID_TRANSPORTS: readonly EndpointTransport[] = ['https', 'http', 'both']
 
 export const RESERVED_CUSTOM_PATH_PREFIXES: readonly string[] = [
   '/api/apps',
@@ -52,6 +58,31 @@ export const EXACT_RESERVED_PATHS: readonly string[] = [
  */
 export function validSuccessHttpStatus(value: unknown): boolean {
   return typeof value === 'number' && Number.isInteger(value) && value >= 200 && value <= 299 && value !== 204 && value !== 205
+}
+
+/**
+ * 校验发布协议必须是 https、http 或 both。
+ */
+export function isValidTransport(value: unknown): value is EndpointTransport {
+  return value === 'https' || value === 'http' || value === 'both'
+}
+
+/**
+ * 规范化发布协议：缺省或非有效值兜底为 https。
+ */
+export function validTransport(value: unknown): EndpointTransport {
+  return value === 'http' || value === 'both' ? value : 'https'
+}
+
+/**
+ * 返回发布协议错误提示；缺省 undefined 或 null 时返回 null（由默认 https 兜底）。
+ */
+export function transportError(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (!isValidTransport(value)) {
+    return '发布协议只能是 https、http 或 both'
+  }
+  return null
 }
 
 /**
@@ -162,7 +193,7 @@ export function customRequestPathError(path: string): string | null {
 }
 
 /** Shared guard for saved configuration and unsaved test drafts. Never coerce invalid values. */
-export function endpointRouteErrors(config: { pathMode?: unknown; path?: string; successHttpStatus?: unknown }): string[] {
+export function endpointRouteErrors(config: { pathMode?: unknown; path?: string; successHttpStatus?: unknown; transport?: unknown }): string[] {
   const errors: string[] = []
   if (config.pathMode !== undefined && config.pathMode !== 'prefixed' && config.pathMode !== 'custom') {
     errors.push('路径模式须为默认前缀或自定义完整路径')
@@ -173,6 +204,8 @@ export function endpointRouteErrors(config: { pathMode?: unknown; path?: string;
   }
   const statusError = successHttpStatusError(config.successHttpStatus)
   if (statusError) errors.push(statusError)
+  const tError = transportError(config.transport)
+  if (tError) errors.push(tError)
   return errors
 }
 

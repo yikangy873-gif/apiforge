@@ -275,6 +275,24 @@ export function formatCallAddress(
   return `${verb} /${text}`
 }
 
+/**
+ * 从 formatCallAddress 形式的字符串（METHOD URL 或 URL）中解析出绝对 http/https URL 的 origin。
+ * 不是绝对 http(s) URL 时返回 null。
+ */
+export function callAddressOrigin(address: string | null | undefined): string | null {
+  if (typeof address !== 'string' || !address.trim()) return null
+  const text = address.trim().replace(/^[A-Za-z]+\s+/, '').trim()
+  try {
+    const url = new URL(text)
+    if ((url.protocol === 'http:' || url.protocol === 'https:') && url.origin && url.origin !== 'null') {
+      return url.origin
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 /** 编辑框指纹与已保存不同：可测草稿，但不能推进发布门禁。 */
 export function isUnsavedDraft(formStamp: string, savedStamp: string): boolean {
   return formStamp !== savedStamp

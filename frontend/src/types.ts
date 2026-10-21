@@ -4,6 +4,19 @@ import type { PathMode, RouteConfig, RouteView } from './endpointRoute'
 export type { EndpointTestInput, PathMode, RouteConfig, RouteView }
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
 
+export type EndpointTransport = 'https' | 'http' | 'both'
+
+export interface TransportSchemeInfo {
+  enabled: boolean
+  port: number | null
+  baseUrl: string | null
+}
+
+export interface InfraTransportInfo {
+  https: TransportSchemeInfo
+  http: TransportSchemeInfo
+}
+
 export type ParamType = 'integer' | 'number' | 'string' | 'boolean' | 'null' | 'array' | 'json' | 'jsonb'
 
 export interface ParamRow {
@@ -60,6 +73,7 @@ export interface EndpointSummary {
   method: HttpMethod
   pathMode?: PathMode
   successHttpStatus?: number
+  transport?: EndpointTransport
   requestPath?: string
   datasourceId: string | null
   datasourceName: string
@@ -135,6 +149,7 @@ export interface Endpoint extends FlowFields {
   method: HttpMethod
   pathMode?: PathMode
   successHttpStatus?: number
+  transport?: EndpointTransport
   requestPath?: string
   contentType: 'application/json'
   datasourceId: string | null
@@ -166,6 +181,7 @@ export interface Endpoint extends FlowFields {
   published?: boolean
   publishedAt?: string | null
   callUrl?: string | null
+  callUrls?: string[]
   /** 草稿内容是否与已发布快照不同（后端为准）。 */
   draftDiffersFromPublished?: boolean
   willUnpublish?: boolean
@@ -198,6 +214,7 @@ export interface EndpointInput extends FlowFields {
   method: HttpMethod
   pathMode?: PathMode
   successHttpStatus?: number
+  transport?: EndpointTransport
   datasourceId: string | null
   jsonExample: string
   params: ParamRow[]
@@ -404,6 +421,7 @@ export interface ScriptTestRequest extends FlowFields {
   pathMode?: PathMode
   path?: string
   successHttpStatus?: number
+  transport?: EndpointTransport
   requestPath?: string
   method: HttpMethod
   datasourceId: string
@@ -432,10 +450,12 @@ export interface PublishResult {
   currentRevisionId?: string
   /** 发布成功时后端返回的正式调用地址，如 POST http://127.0.0.1:18080/api/open/... */
   callUrl?: string
+  callUrls?: string[]
   method?: string
   path?: string
   pathMode?: PathMode
   successHttpStatus?: number
+  transport?: EndpointTransport
   requestPath?: string
   revisionId?: string
   revisionNumber?: number | null
@@ -565,6 +585,7 @@ export interface RevisionSummary {
   path?: string | null
   pathMode?: PathMode
   successHttpStatus?: number
+  transport?: EndpointTransport
   requestPath?: string
   sqlPreview?: string | null
   published?: boolean
@@ -583,6 +604,7 @@ export interface RevisionDetail {
   path: string
   pathMode?: PathMode
   successHttpStatus?: number
+  transport?: EndpointTransport
   requestPath?: string
   contentType?: string
   datasourceId?: string | null

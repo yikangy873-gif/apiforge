@@ -2,11 +2,17 @@ package com.lingye.server.contract;
 
 import com.lingye.server.RuleException;
 import com.lingye.server.support.RequestIds;
+import com.lingye.server.http.HttpsSettings;
+import com.lingye.server.http.InvocationChannel;
+import com.lingye.server.http.PublicBusinessAccess;
+import com.lingye.server.http.PublicHttpSettings;
+import com.lingye.server.http.PublicListeners;
 import com.lingye.server.http.RequestAdmission;
 import com.lingye.server.http.HttpTransport;
 import com.lingye.server.http.ResponseIoGuard;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsServer;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
@@ -22,6 +28,10 @@ public final class ContractServer implements AutoCloseable {
     private final Platform platform;
     private final ObjectMapper mapper = new ObjectMapper();
     private HttpServer server;
+    private HttpsServer httpsServer;
+    private HttpServer publicHttpServer;
+    private final HttpsSettings https;
+    private final PublicHttpSettings publicHttp;
     private final com.lingye.server.metadata.MetadataService metadata;
     private final com.lingye.server.sqlagent.SqlAgentService sqlAgent;
     private final com.lingye.server.sqlagent.SqlAgentHttp sqlAgentHttp;
@@ -43,6 +53,19 @@ public final class ContractServer implements AutoCloseable {
 
     public ContractServer(Platform platform, RequestAdmission.Limits limits, com.lingye.server.sqlagent.SqlAgentSettings settings,
                           com.lingye.server.files.FileResourceProperties fileProperties) {
+        this(platform, limits, settings, fileProperties, HttpsSettings.configured(), PublicHttpSettings.configured());
+    }
+
+    public ContractServer(Platform platform, RequestAdmission.Limits limits, com.lingye.server.sqlagent.SqlAgentSettings settings,
+                          com.lingye.server.files.FileResourceProperties fileProperties, HttpsSettings https) {
+        this(platform, limits, settings, fileProperties, https, PublicHttpSettings.disabled());
+    }
+
+    public ContractServer(Platform platform, RequestAdmission.Limits limits, com.lingye.server.sqlagent.SqlAgentSettings settings,
+                          com.lingye.server.files.FileResourceProperties fileProperties, HttpsSettings https, PublicHttpSettings publicHttp) {
+        this.https = https;
+        this.publicHttp = publicHttp == null ? PublicHttpSettings.disabled() : publicHttp;
+        platform.configurePublicAccess(https, this.publicHttp, this::httpsBoundPort, this::httpBoundPort);
         var fileService = new com.lingye.server.files.FileResourceService(fileProperties, platform.dataDirectory());
         this.responseIo = new ResponseIoGuard(ResponseIoGuard.Settings.configured());
         this.fileHttp = new com.lingye.server.files.FileResourceLegacyHttp(fileService, responseIo);
@@ -65,7 +88,71 @@ public final class ContractServer implements AutoCloseable {
         server.start();
         int bound = server.getAddress().getPort();
         platform.setListenPort(bound);
+        HttpsServer secure = null;
+        HttpServer plain = null;
+        try {
+            PublicListeners.ensureDistinct(bound, https, this.publicHttp);
+            if (https.enabled()) {
+                secure = HttpsServer.create(new InetSocketAddress(https.bindAddress(), https.port()), 0);
+                secure.setExecutor(requests);
+                secure.setHttpsConfigurator(https.configurator());
+                secure.createContext("/", this::handleHttps);
+                secure.start();
+                httpsServer = secure;
+            }
+            if (this.publicHttp.enabled()) {
+                plain = HttpServer.create(new InetSocketAddress(this.publicHttp.bindAddress(), this.publicHttp.port()), 0);
+                plain.setExecutor(requests);
+                plain.createContext("/", this::handlePublicHttp);
+                plain.start();
+                publicHttpServer = plain;
+            }
+        } catch (IOException | RuntimeException error) {
+            // 对外端口没起来时不能留下已经 start 的本机 HTTP。这里只关套接字，完整清理仍由调用方 stop()。
+            if (plain != null) plain.stop(0);
+            if (secure != null) secure.stop(0);
+            server.stop(0);
+            server = null;
+            httpsServer = null;
+            publicHttpServer = null;
+            if (error instanceof IOException io) throw io;
+            if (error instanceof IllegalArgumentException invalid) throw invalid;
+            throw new IOException("对外监听启动失败", error);
+        }
         return bound;
+    }
+
+    private int httpsBoundPort() {
+        return httpsServer == null ? -1 : httpsServer.getAddress().getPort();
+    }
+
+    private int httpBoundPort() {
+        return publicHttpServer == null ? -1 : publicHttpServer.getAddress().getPort();
+    }
+
+    /** 实际绑定的对外 HTTPS 端口。未启用或尚未启动时失败，供测试读取随机端口。 */
+    public int httpsPort() {
+        if (httpsServer == null) throw new IllegalStateException("HTTPS 未启用");
+        return httpsServer.getAddress().getPort();
+    }
+
+    public String httpsUrl() {
+        return externalUrl("https", https.bind(), httpsPort());
+    }
+
+    /** 实际绑定的对外 HTTP 端口。未启用或尚未启动时失败，供测试读取随机端口。 */
+    public int publicHttpPort() {
+        if (publicHttpServer == null) throw new IllegalStateException("对外 HTTP 未启用");
+        return publicHttpServer.getAddress().getPort();
+    }
+
+    public String publicHttpUrl() {
+        return externalUrl("http", publicHttp.bind(), publicHttpPort());
+    }
+
+    private static String externalUrl(String scheme, String host, int port) {
+        if (host.indexOf(':') >= 0 && !host.startsWith("[")) host = "[" + host + "]";
+        return scheme + "://" + host + ":" + port;
     }
 
     public void stop() {
@@ -73,6 +160,8 @@ public final class ContractServer implements AutoCloseable {
         admission.stopAccepting();
         admission.awaitDrained(admission.limits().drainTimeout());
         responseIo.close();
+        if (publicHttpServer != null) publicHttpServer.stop(0);
+        if (httpsServer != null) httpsServer.stop(0);
         if (server != null) server.stop(0);
         requests.shutdownNow();
         try { requests.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS); }
@@ -92,6 +181,81 @@ public final class ContractServer implements AutoCloseable {
             }
             handleRequest(exchange);
         } finally { exchange.close(); }
+    }
+
+    /** 对外端口只接受已发布业务调用。管理、SQL Agent、文件和其它路径都不进入 route()。 */
+    private void handleHttps(HttpExchange exchange) throws IOException {
+        handlePublic(exchange, InvocationChannel.PUBLIC_HTTPS);
+    }
+
+    private void handlePublicHttp(HttpExchange exchange) throws IOException {
+        handlePublic(exchange, InvocationChannel.PUBLIC_HTTP);
+    }
+
+    private void handlePublic(HttpExchange exchange, InvocationChannel channel) throws IOException {
+        RequestAdmission.Lane lane = RequestAdmission.Lane.PUBLISHED;
+        try (RequestAdmission.Permit permit = admission.tryAcquire(lane)) {
+            if (permit == null) {
+                exchange.getResponseHeaders().set("Connection", "close");
+                write(exchange, 429, lane.busyBody(), resolveRequestId(exchange), true, true);
+                return;
+            }
+            servePublic(exchange, channel);
+        } finally { exchange.close(); }
+    }
+
+    private void servePublic(HttpExchange exchange, InvocationChannel channel) throws IOException {
+        String method = exchange.getRequestMethod();
+        String path = exchange.getRequestURI().getRawPath();
+        if (path == null || path.isBlank()) path = exchange.getRequestURI().getPath();
+        String query = exchange.getRequestURI().getRawQuery();
+        String requestId = resolveRequestId(exchange);
+        boolean allowed;
+        try {
+            allowed = PublicBusinessAccess.permitted(method, path, platform);
+        } catch (RuleException error) {
+            writeRule(exchange, error, requestId);
+            return;
+        } catch (RuntimeException error) {
+            write(exchange, 404, PublicBusinessAccess.notFoundBody(), requestId, true);
+            return;
+        }
+        if (!allowed) {
+            // HEAD 不能带内容长度，否则 JDK HttpServer 会告警；状态仍是 404。
+            if ("HEAD".equals(method)) {
+                exchange.getResponseHeaders().set(RequestIds.HEADER, requestId);
+                exchange.sendResponseHeaders(404, -1);
+                return;
+            }
+            write(exchange, 404, PublicBusinessAccess.notFoundBody(), requestId, true);
+            return;
+        }
+        try {
+            Map<String, Object> headers = com.lingye.server.http.InvocationRequestIdentity.headers(
+                    exchange.getRequestHeaders().keySet(), exchange.getRequestHeaders()::get);
+            Platform.InvocationResponse response = platform.openHttp(channel, method, path, read(exchange, false), query, headers, clientAddress(exchange), requestId);
+            boolean error = response.status() < 200 || response.status() >= 300;
+            write(exchange, response.status(), response.body(), requestId, error);
+        } catch (RuleException error) {
+            writeRule(exchange, error, requestId);
+        } catch (RuntimeException error) {
+            RuleException mapped = platform.classifyUnexpected(error);
+            platform.logError(mapped.errorId, error);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("message", mapped.getMessage());
+            body.put("errorId", mapped.errorId);
+            write(exchange, mapped.status, body, requestId, true);
+        }
+    }
+
+    private void writeRule(HttpExchange exchange, RuleException error, String requestId) throws IOException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", error.resolvedCode());
+        body.put("message", error.getMessage());
+        if (error.field != null) body.put("field", error.field);
+        if (error.errorId != null) body.put("errorId", error.errorId);
+        body.putAll(error.details);
+        write(exchange, error.status, body, requestId, true);
     }
 
     private void handleRequest(HttpExchange exchange) throws IOException {
@@ -158,6 +322,7 @@ public final class ContractServer implements AutoCloseable {
 
     private Object route(String method, String path, String query, String raw, String requestId) {
         JsonNode body = raw == null || raw.isBlank() ? mapper.createObjectNode() : readJson(raw);
+        if ("GET".equals(method) && "/api/admin/infra/transport".equals(path)) return platform.publicTransport();
         if ("POST".equals(method) && "/api/sql/tables".equals(path)) {
             if (!body.path("sql").isString()) throw RuleException.bad("sql 必须是字符串", "sql");
             return com.lingye.server.metadata.SqlTableReferences.analyze(body.path("sql").asString());

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { reactive } from 'vue'
-import { contractPayload, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from './publishedContract'
+import { contractPayload, requestExample, requestCurl, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from './publishedContract'
+import { callAddressOrigin } from './open/call'
 import type { RealScriptTest } from './types'
 
 const contract: PublishedContract = { revisionId: 'published-r1', method: 'POST', path: '/staff', contentType: 'application/json', jsonExample: '{"id":7}', params: [], responseShape: 'rows' }
@@ -100,5 +101,20 @@ describe('published response structure examples', () => {
     expect(responseStructureExample(value)).toContain('编码 structured')
     expect(structure(value).code).toBe('0000'); expect(structure(value).message).toBe('成功')
     expect(structure({ ...contract, successCode: 'anything' })).not.toHaveProperty('code')
+  })
+})
+
+describe('requestCurl origin resolution', () => {
+  it('formats curl with authoritative https origin resolved from call address', () => {
+    const origin = callAddressOrigin('POST https://api.example.com:18443/api/open/a/b')
+    expect(origin).toBe('https://api.example.com:18443')
+    const curl = requestCurl(contract, origin ?? '')
+    expect(curl).toContain("curl -X POST 'https://api.example.com:18443/staff'")
+  })
+
+  it('falls back to empty/default origin when call address has no origin', () => {
+    const origin = callAddressOrigin('POST /api/open/a/b') ?? ''
+    const curl = requestCurl(contract, origin)
+    expect(curl).toContain("curl -X POST '/staff'")
   })
 })

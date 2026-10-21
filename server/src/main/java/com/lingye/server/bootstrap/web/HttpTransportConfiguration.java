@@ -17,20 +17,23 @@ public final class HttpTransportConfiguration implements WebServerFactoryCustomi
 
     @Override public void customize(TomcatServletWebServerFactory factory) {
         factory.setProtocol(DeadlineHttp11NioProtocol.class.getName());
+        factory.addConnectorCustomizers(connector -> {
+            if (connector.getProtocolHandler() instanceof AbstractHttp11Protocol<?> protocol) apply(protocol);
+        });
+    }
+
+    /** 主 HTTP 连接器与对外 HTTPS 连接器使用同一组超时和连接上限。 */
+    public void apply(AbstractHttp11Protocol<?> protocol) {
         int seconds = setting("read-timeout-seconds", "readTimeoutSeconds", "READ_TIMEOUT_SECONDS", 10);
         int connections = setting("max-connections", "maxConnections", "MAX_CONNECTIONS", 256);
         int timeout = Math.multiplyExact(seconds, 1000);
-        factory.addConnectorCustomizers(connector -> {
-            if (connector.getProtocolHandler() instanceof AbstractHttp11Protocol<?> protocol) {
-                protocol.setConnectionTimeout(timeout);
-                protocol.setKeepAliveTimeout(timeout);
-                protocol.setDisableUploadTimeout(false);
-                protocol.setConnectionUploadTimeout(timeout);
-                protocol.setMaxConnections(connections);
-                // Do not add an implicit swallow after the filter's explicit bounded discard.
-                protocol.setMaxSwallowSize(0);
-            }
-        });
+        protocol.setConnectionTimeout(timeout);
+        protocol.setKeepAliveTimeout(timeout);
+        protocol.setDisableUploadTimeout(false);
+        protocol.setConnectionUploadTimeout(timeout);
+        protocol.setMaxConnections(connections);
+        // Do not add an implicit swallow after the filter's explicit bounded discard.
+        protocol.setMaxSwallowSize(0);
     }
 
     @Bean public ResponseIoGuard responseIoGuard() {

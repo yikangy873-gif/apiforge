@@ -2,6 +2,7 @@ package com.lingye.server.openapi;
 
 import com.lingye.server.bootstrap.web.RequestIdFilter;
 import com.lingye.server.contract.Platform;
+import com.lingye.server.http.InvocationChannel;
 import com.lingye.server.support.RequestIds;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
@@ -30,13 +31,17 @@ public class OpenInvokeController {
     public ResponseEntity<?> invoke(HttpServletRequest request) throws java.io.IOException {
         String rawPath = request.getRequestURI();
         byte[] bytes = request.getInputStream().readNBytes(1_000_001);
-        return respond(platform.openHttp(request.getMethod(), rawPath, new String(bytes, StandardCharsets.UTF_8), request.getQueryString(), headers(request), request.getRemoteAddr(), RequestIdFilter.current(request)), RequestIdFilter.current(request));
+        return respond(platform.openHttp(channel(request), request.getMethod(), rawPath, new String(bytes, StandardCharsets.UTF_8), request.getQueryString(), headers(request), request.getRemoteAddr(), RequestIdFilter.current(request)), RequestIdFilter.current(request));
     }
 
     /** 供 WorkflowContextBudgetTest 直接调用。只使用 getRequestURI，不解析原始报文。 */
     public ResponseEntity<?> invoke(HttpServletRequest request, JsonNode body) {
         String requestId = RequestIdFilter.current(request);
-        return respond(platform.openPrepared(request.getMethod(), request.getRequestURI(), body, request.getQueryString(), headers(request), request.getRemoteAddr(), requestId), requestId);
+        return respond(platform.openPrepared(channel(request), request.getMethod(), request.getRequestURI(), body, request.getQueryString(), headers(request), request.getRemoteAddr(), requestId), requestId);
+    }
+
+    private static InvocationChannel channel(HttpServletRequest request) {
+        return InvocationChannel.from(request.getAttribute(InvocationChannel.ATTRIBUTE));
     }
 
     static ResponseEntity<?> respond(Platform.InvocationResponse response, String requestId) {

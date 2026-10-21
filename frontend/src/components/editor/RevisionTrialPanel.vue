@@ -291,6 +291,12 @@ function panelDetailTitle(detail: { revisionNumber?: unknown; revisionId?: strin
   if (detail.currentDraft && !detail.published) return '草稿配置'
   return `${revisionVersion(detail.revisionNumber, detail.revisionId)} 版本配置`
 }
+
+function formatTransport(transport?: string | null): string {
+  if (transport === 'http') return 'HTTP'
+  if (transport === 'both') return 'HTTPS 和 HTTP'
+  return 'HTTPS'
+}
 </script>
 
 <template>
@@ -413,6 +419,10 @@ function panelDetailTitle(detail: { revisionNumber?: unknown; revisionId?: strin
             <div class="summary-item">
               <span class="item-label">成功 HTTP 状态码</span>
               <span class="status-val">{{ detail.successHttpStatus ?? 200 }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="item-label">发布协议</span>
+              <span class="status-val transport-val">{{ formatTransport(detail.transport) }}</span>
             </div>
           </div>
 

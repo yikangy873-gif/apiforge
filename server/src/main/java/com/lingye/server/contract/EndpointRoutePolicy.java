@@ -1,6 +1,7 @@
 package com.lingye.server.contract;
 
 import com.lingye.server.RuleException;
+import com.lingye.server.http.EndpointTransport;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 
@@ -25,6 +26,13 @@ public final class EndpointRoutePolicy {
     /** 缺省 prefixed + 200 必须是空串，避免改写既有配置指纹。 */
     public static String routeStamp(String mode, int status) {
         return PREFIXED.equals(mode) && status == 200 ? "" : "\nhttp-route:" + mode + ":" + status;
+    }
+
+    /** 默认 https 不追加任何内容，保证已有 published/tested stamp 逐字不变。 */
+    public static String routeStamp(String mode, int status, String transport) {
+        String route = routeStamp(mode, status);
+        String value = EndpointTransport.stored(transport);
+        return EndpointTransport.HTTPS.equals(value) ? route : route + "\nhttp-transport:" + value;
     }
 
     public static String mode(JsonNode body, String current) {

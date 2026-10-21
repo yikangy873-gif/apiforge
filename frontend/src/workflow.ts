@@ -143,6 +143,7 @@ export function testRequest(input: EndpointInput, payload: unknown, allowExterna
     pathMode: input.pathMode === undefined ? 'prefixed' : input.pathMode,
     path: input.path,
     successHttpStatus: input.successHttpStatus === undefined ? 200 : input.successHttpStatus,
+    transport: input.transport === undefined ? 'https' : input.transport,
     ...(typeof allowExternalCalls === 'boolean' ? { allowExternalCalls } : {}) }
 }
 

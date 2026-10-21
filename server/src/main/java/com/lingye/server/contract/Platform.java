@@ -89,6 +89,8 @@ public final class Platform implements AutoCloseable {
     private final Path errorLog;
     private final int callLogMax;
     private int listenPort = 18080;
+    /** 对外协议地址。复制出来的调用快照与主平台共用这一份，绑定端口可以在启动后填上。 */
+    private PublicAccess publicAccess = new PublicAccess();
     private Platform callOwner;
     private long executionStartedNanos;
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
@@ -194,7 +196,7 @@ public final class Platform implements AutoCloseable {
         this.requireIdempotencyKey = owner.requireIdempotencyKey;
         this.connections = owner.connections; this.versions = owner.versions; this.sessions = owner.sessions;
         this.pooledSessions = owner.pooledSessions;
-        this.listenPort = owner.listenPort; this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
+        this.listenPort = owner.listenPort; this.publicAccess = owner.publicAccess; this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
         this.executionStartedNanos = started;
         loadRoot(root);
     }
@@ -397,6 +399,38 @@ public final class Platform implements AutoCloseable {
     /** 实际监听端口，供 callUrl 使用；ContractServer.start 绑定后写入。 */
     public void setListenPort(int listenPort) {
         this.listenPort = listenPort;
+    }
+
+    /** 发布后展示的 HTTPS 调用地址前缀。空白恢复为端口回退规则。 */
+    public void setPublicBaseUrl(String publicBaseUrl) {
+        publicAccess.httpsBaseUrl = publicBaseUrl == null || publicBaseUrl.isBlank() ? null : publicBaseUrl;
+    }
+
+    /** 启动绑定之后写入。实际端口由 supplier 在生成 callUrl 时读取。 */
+    public void configurePublicAccess(com.lingye.server.http.HttpsSettings https, com.lingye.server.http.PublicHttpSettings http,
+                                      java.util.function.IntSupplier httpsPort, java.util.function.IntSupplier httpPort) {
+        publicAccess.httpsBaseUrl = https == null ? null : https.publicBaseUrl();
+        publicAccess.httpsEnabled = https != null && https.enabled();
+        publicAccess.httpsPort = httpsPort == null ? () -> -1 : httpsPort;
+        publicAccess.httpEnabled = http != null && http.enabled();
+        publicAccess.httpBaseUrl = publicAccess.httpEnabled && http != null ? http.publicBaseUrl() : null;
+        publicAccess.httpPort = httpPort == null ? () -> -1 : httpPort;
+    }
+
+    /** 管理接口看到的对外协议。未启用且未配置前缀时 baseUrl 为 null，不回落到本机地址。 */
+    public Map<String, Object> publicTransport() {
+        Map<String, Object> https = new LinkedHashMap<>();
+        https.put("enabled", publicAccess.httpsEnabled);
+        https.put("port", advertisedPort(publicAccess.httpsEnabled, publicAccess.httpsPort));
+        https.put("baseUrl", advertisedBase(true));
+        Map<String, Object> http = new LinkedHashMap<>();
+        http.put("enabled", publicAccess.httpEnabled);
+        http.put("port", advertisedPort(publicAccess.httpEnabled, publicAccess.httpPort));
+        http.put("baseUrl", advertisedBase(false));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("https", https);
+        body.put("http", http);
+        return body;
     }
 
     public interface SessionOpener {
@@ -1184,6 +1218,7 @@ public final class Platform implements AutoCloseable {
         Endpoint endpoint = testConfiguration(appId, id);
         String routeMode = EndpointRoutePolicy.mode(body, endpoint.pathMode);
         int routeStatus = EndpointRoutePolicy.status(body, endpoint.successHttpStatus);
+        String routeTransport = com.lingye.server.http.EndpointTransport.fromBody(body, endpoint.transport);
         if (body != null && (body.has("path") || body.has("pathMode"))) {
             String checkedPath = body.has("path") && !body.path("path").isNull() ? body.path("path").asString(endpoint.path) : endpoint.path;
             EndpointRoutePolicy.validatePath(routeMode, checkedPath);
@@ -1199,7 +1234,8 @@ public final class Platform implements AutoCloseable {
         int maxReturn = number(body, "maxReturnRows", endpoint.maxReturnRows, 1, 100_000, "返回条数");
         int maxAffected = number(body, "maxAffectedRows", endpoint.maxAffectedRows, 1, 100_000, "影响行数");
         Map<String, Object> payload = payload(body.path("payload"));
-        String datasourceId = text(body, "datasourceId", endpoint.datasourceId);
+        // 与保存共用规范化：空白串和 JSON null 都是未选数据源。留着 "" 会和已保存的 null 指纹不同，试跑被当成草稿。
+        String datasourceId = normalizedDatasourceId(body, endpoint.datasourceId);
         ResponseRenderer.Config response = responseConfig(body, endpoint);
         long sourceVersion = -1;
         Map<String, Object> result;
@@ -1230,7 +1266,7 @@ public final class Platform implements AutoCloseable {
         final Map<String, Object> completed = result;
         return catalogOperation(() -> {
         synchronized (this) {
-        String draftStamp = configStamp(method, endpoint.path, sql, timeout, maxReturn, maxAffected, endpoint.jsonExample, datasourceId, params) + "\n" + response + workflowStamp("script", null, null) + EndpointRoutePolicy.routeStamp(routeMode, routeStatus);
+        String draftStamp = configStamp(method, endpoint.path, sql, timeout, maxReturn, maxAffected, endpoint.jsonExample, datasourceId, params) + "\n" + response + workflowStamp("script", null, null) + EndpointRoutePolicy.routeStamp(routeMode, routeStatus, routeTransport);
         Endpoint current = requireEndpoint(appId, id);
         boolean matchesSaved = Objects.equals(current.revisionId, endpoint.revisionId)
                 && (pureScript("script", sql, response.responseScript()) || sources.stream().anyMatch(item -> item.id.equals(datasourceId) && item.configVersion == testedSourceVersion && "connected".equals(item.status)))
@@ -1334,6 +1370,7 @@ public final class Platform implements AutoCloseable {
         if (!ok) body.put("blockReasons", blockReasons);
         if (ok) {
             body.put("callUrl", callUrl);
+            body.put("callUrls", callAddresses(endpoint));
             body.put("method", endpoint.method);
             body.put("path", endpoint.path);
             body.put("publishedRevisionId", endpoint.publishedRevisionId);
@@ -1470,6 +1507,7 @@ public final class Platform implements AutoCloseable {
         view.put("rolledBackFromRevisionId", targetRev);
         view.put("rolledBackFromRevisionNumber", target.revisionNumber);
         view.put("callUrl", callUrl);
+        view.put("callUrls", callAddresses(next));
         view.put("message", "已回退并发布 v" + next.revisionNumber + "，接口缓存将在提交后刷新");
         return view;
     }
@@ -1521,6 +1559,7 @@ public final class Platform implements AutoCloseable {
         String mode = snap.mode == null || snap.mode.isBlank() ? "script" : snap.mode;
         String pathMode = snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode;
         int successStatus = snap.successHttpStatus == 0 ? 200 : snap.successHttpStatus;
+        String transport = com.lingye.server.http.EndpointTransport.stored(snap.transport);
         String appCode = requireApp(endpoint.appId).code;
         String frozenName = snap.frozenSource != null && snap.frozenSource.path("name").isString() ? snap.frozenSource.path("name").asString().trim() : "";
         String liveName = "";
@@ -1553,7 +1592,7 @@ public final class Platform implements AutoCloseable {
         }
         boolean published = endpoint.published && endpoint.publishedSnapshot != null && revisionId.equals(endpoint.publishedSnapshot.revisionId);
         return new RevisionTrial(snap.revisionId, snap.revisionNumber, published, revisionId.equals(endpoint.revisionId), mode, snap.method, snap.path,
-                pathMode, successStatus, EndpointRoutePolicy.requestPath(appCode, pathMode, snap.path),
+                pathMode, successStatus, transport, EndpointRoutePolicy.requestPath(appCode, pathMode, snap.path),
                 snap.contentType == null || snap.contentType.isBlank() ? "application/json" : snap.contentType,
                 snap.datasourceId, datasourceName.isEmpty() ? null : datasourceName, snap.jsonExample == null ? "" : snap.jsonExample,
                 snap.params == null ? List.of() : List.copyOf(snap.params),
@@ -1581,6 +1620,7 @@ public final class Platform implements AutoCloseable {
         row.put("path", trial.path);
         row.put("pathMode", trial.pathMode);
         row.put("successHttpStatus", trial.successHttpStatus);
+        row.put("transport", trial.transport);
         row.put("requestPath", trial.requestPath);
         row.put("contentType", trial.contentType);
         row.put("datasourceId", trial.datasourceId);
@@ -1732,12 +1772,12 @@ public final class Platform implements AutoCloseable {
         return openInvokeLocal(httpMethod,appCodeAndPath,body,clientAddress,queryString,headers,null);
     }
     private Object openInvokeLocal(String httpMethod,String appCodeAndPath,JsonNode body,String clientAddress,String queryString,Map<String,Object> headers,String requestId) {
-        return dispatch(httpMethod, "/api/open/" + appCodeAndPath, body, null, clientAddress, queryString, headers, requestId, null).body();
+        return dispatch(httpMethod, "/api/open/" + appCodeAndPath, body, null, clientAddress, queryString, headers, requestId, com.lingye.server.http.InvocationChannel.LOCAL, null).body();
     }
 
-    private InvocationResponse openHttpLocal(String httpMethod, String rawPath, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId, ExecutionAttempt attempt) {
+    private InvocationResponse openHttpLocal(String httpMethod, String rawPath, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId, com.lingye.server.http.InvocationChannel channel, ExecutionAttempt attempt) {
         try {
-            return dispatch(httpMethod, rawPath, null, rawBody, clientAddress, queryString, headers, requestId, attempt);
+            return dispatch(httpMethod, rawPath, null, rawBody, clientAddress, queryString, headers, requestId, channel, attempt);
         } catch (RuleException e) {
             RuleException err = e.errorId == null ? e.withErrorId() : e;
             Object shell = err.responseShell != null ? err.responseShell : failureShell(null, err);
@@ -1750,7 +1790,7 @@ public final class Platform implements AutoCloseable {
     }
 
     /** 同一次目录快照里按 method + 完整 requestPath 解析，成功和错误都只用这份发布快照。 */
-    private InvocationResponse dispatch(String httpMethod, String requestPath, JsonNode parsed, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId, ExecutionAttempt attempt) {
+    private InvocationResponse dispatch(String httpMethod, String requestPath, JsonNode parsed, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId, com.lingye.server.http.InvocationChannel channel, ExecutionAttempt attempt) {
         requestId = com.lingye.server.support.RequestIds.resolve(requestId);
         long started = System.currentTimeMillis();
         CallHit hit = new CallHit();
@@ -1759,7 +1799,7 @@ public final class Platform implements AutoCloseable {
         com.lingye.server.store.DurableCallLogStore.Reservation logReservation = null;
         InvocationEffects effects = new InvocationEffects(attempt);
         try {
-            resolveCall(hit, httpMethod, requestPath);
+            resolveCall(hit, httpMethod, requestPath, channel);
             PublishedSnapshot snap = hit.snap;
             validateBusinessMode(snap.mode, snap.sql, snap.responseScript);
             if (rawBody != null && rawBody.getBytes(StandardCharsets.UTF_8).length > 1_000_000) {
@@ -1862,21 +1902,13 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private synchronized void resolveCall(CallHit hit, String httpMethod, String requestPath) {
-        String key = EndpointRoutePolicy.routingKey(requestPath);
-        if (key == null) throw RuleException.coded(400, "没有这个接口");
-        hit.requestPath = key;
-        List<Endpoint> methodHits = new ArrayList<>();
-        Endpoint wrongMethod = null;
-        for (Endpoint item : endpoints) {
-            if (!item.published || item.publishedSnapshot == null) continue;
-            PublishedSnapshot snap = item.publishedSnapshot;
-            App app = requireApp(item.appId);
-            String path = EndpointRoutePolicy.requestPath(app.code, snap.pathMode, snap.path);
-            if (!key.equals(path)) continue;
-            if (snap.method.equalsIgnoreCase(httpMethod)) methodHits.add(item);
-            else if (wrongMethod == null) wrongMethod = item;
-        }
+    private synchronized void resolveCall(CallHit hit, String httpMethod, String requestPath, com.lingye.server.http.InvocationChannel channel) {
+        RouteChoice choice = choose(channel, httpMethod, requestPath);
+        if (choice.key == null || choice.denied) throw RuleException.coded(400, "没有这个接口");
+        hit.requestPath = choice.key;
+        List<Endpoint> methodHits = choice.methodHits;
+        Endpoint wrongMethod = choice.wrongMethod;
+        String key = choice.key;
         if (methodHits.size() > 1) throw RuleException.coded(400, "有多条已发布接口，不能确定调用哪一条。");
         if (methodHits.size() == 1) {
             Endpoint endpoint = methodHits.get(0);
@@ -1926,6 +1958,45 @@ public final class Platform implements AutoCloseable {
             throw RuleException.coded(400, "接口还没发布，不能调用。");
         }
         throw RuleException.coded(400, "没有这个接口");
+    }
+
+    /** 对外端口协议不符时，表现必须与“没有这个接口”相同，且不能先领取幂等键。 */
+    private synchronized boolean transportDenied(com.lingye.server.http.InvocationChannel channel, String httpMethod, String requestPath) {
+        return choose(channel, httpMethod, requestPath).denied;
+    }
+
+    private RouteChoice choose(com.lingye.server.http.InvocationChannel channel, String httpMethod, String requestPath) {
+        RouteChoice choice = new RouteChoice();
+        choice.key = EndpointRoutePolicy.routingKey(requestPath);
+        if (choice.key == null || httpMethod == null) return choice;
+        com.lingye.server.http.InvocationChannel lane = channel == null ? com.lingye.server.http.InvocationChannel.LOCAL : channel;
+        boolean methodDenied = false;
+        boolean hidden = false;
+        for (Endpoint item : endpoints) {
+            if (!item.published || item.publishedSnapshot == null) continue;
+            PublishedSnapshot snap = item.publishedSnapshot;
+            String path = EndpointRoutePolicy.requestPath(requireApp(item.appId).code, snap.pathMode, snap.path);
+            if (!choice.key.equals(path)) continue;
+            boolean allowed = lane.allows(snap.transport);
+            if (snap.method.equalsIgnoreCase(httpMethod)) {
+                if (allowed) choice.methodHits.add(item);
+                else methodDenied = true;
+            } else if (allowed) {
+                if (choice.wrongMethod == null) choice.wrongMethod = item;
+            } else hidden = true;
+        }
+        if (!choice.methodHits.isEmpty()) choice.denied = false;
+        else if (methodDenied) {
+            choice.denied = true;
+            choice.wrongMethod = null;
+        } else if (choice.wrongMethod != null) choice.denied = false;
+        else choice.denied = hidden;
+        return choice;
+    }
+
+    private InvocationResponse missingInterface() {
+        RuleException err = RuleException.coded(400, "没有这个接口");
+        return new InvocationResponse(err.status, failureShell(null, err));
     }
 
     private static App callApp(App app) {
@@ -2176,6 +2247,7 @@ public final class Platform implements AutoCloseable {
         endpoint.path = snap.path;
         endpoint.pathMode = snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode;
         endpoint.successHttpStatus = snap.successHttpStatus == 0 ? 200 : snap.successHttpStatus;
+        endpoint.transport = com.lingye.server.http.EndpointTransport.stored(snap.transport);
         endpoint.method = snap.method;
         endpoint.contentType = snap.contentType;
         endpoint.datasourceId = snap.datasourceId;
@@ -2212,6 +2284,7 @@ public final class Platform implements AutoCloseable {
         row.put("path", snap.path);
         row.put("pathMode", snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode);
         row.put("successHttpStatus", snap.successHttpStatus == 0 ? 200 : snap.successHttpStatus);
+        row.put("transport", com.lingye.server.http.EndpointTransport.stored(snap.transport));
         row.put("requestPath", EndpointRoutePolicy.requestPath(appCode, snap.pathMode, snap.path));
         row.put("sqlPreview", snap.sql == null ? "" : (snap.sql.length() > 120 ? snap.sql.substring(0, 120) + "…" : snap.sql));
         row.put("published", published);
@@ -2370,6 +2443,7 @@ public final class Platform implements AutoCloseable {
         snapshot.mode=endpoint.mode; snapshot.workflow=endpoint.workflow; snapshot.responseMapping=endpoint.responseMapping; snapshot.frozenWorkflow=endpoint.frozenWorkflow;
         snapshot.pathMode = endpoint.pathMode == null || endpoint.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : endpoint.pathMode;
         snapshot.successHttpStatus = endpoint.successHttpStatus == 0 ? 200 : endpoint.successHttpStatus;
+        snapshot.transport = com.lingye.server.http.EndpointTransport.stored(endpoint.transport);
         snapshot.revisionNumber = endpoint.revisionNumber;
         if (endpoint.datasourceId != null && !pureScript(endpoint.mode, endpoint.sql, endpoint.responseScript)) snapshot.frozenSource = mapper.valueToTree(sourceSnapshot(endpoint.datasourceId));
         return snapshot;
@@ -2710,12 +2784,13 @@ public final class Platform implements AutoCloseable {
         String path = body.path("path").asString(current == null ? "" : current.path).trim();
         String pathMode = EndpointRoutePolicy.mode(body, current == null ? EndpointRoutePolicy.PREFIXED : current.pathMode);
         int successHttpStatus = EndpointRoutePolicy.status(body, current == null ? 200 : current.successHttpStatus);
+        String transport = com.lingye.server.http.EndpointTransport.fromBody(body, current == null ? com.lingye.server.http.EndpointTransport.HTTPS : current.transport);
         EndpointRoutePolicy.validatePath(pathMode, path);
         String method = body.path("method").asString(current == null ? "POST" : current.method).trim().toUpperCase();
         if (!Set.of("GET", "POST", "PUT", "DELETE").contains(method)) throw RuleException.bad("方法只能是 GET、POST、PUT 或 DELETE", "method");
         String contentType = body.path("contentType").asString("application/json").trim();
         if (!contentType.equals("application/json")) throw RuleException.bad("内容类型只接受 application/json", "contentType");
-        String datasourceId = body.path("datasourceId").isNull() ? null : blankToNull(body.path("datasourceId").asString(current == null ? null : current.datasourceId));
+        String datasourceId = normalizedDatasourceId(body, current == null ? null : current.datasourceId);
         String sql = body.path("sql").asString(current == null ? "" : current.sql);
         if (!sql.isBlank()) ScriptPolicy.prepare(sql, method, null);
         List<Param> params = body.path("params").isArray() ? params(body.path("params")) : current == null ? List.of() : current.params;
@@ -2742,6 +2817,7 @@ public final class Platform implements AutoCloseable {
         }
         endpoint.pathMode = pathMode;
         endpoint.successHttpStatus = successHttpStatus;
+        endpoint.transport = transport;
         endpoint.responseScript = responseScript(body, current);
         if (com.lingye.server.transform.BusinessGroovy.supports(endpoint.responseScript)) {
             validateBusinessMode(endpoint.mode, sql, endpoint.responseScript);
@@ -2901,6 +2977,7 @@ public final class Platform implements AutoCloseable {
         int status = endpoint.successHttpStatus == 0 ? 200 : endpoint.successHttpStatus;
         view.put("pathMode", mode);
         view.put("successHttpStatus", status);
+        view.put("transport", com.lingye.server.http.EndpointTransport.stored(endpoint.transport));
         view.put("requestPath", EndpointRoutePolicy.requestPath(requireApp(endpoint.appId).code, mode, endpoint.path));
     }
 
@@ -3011,7 +3088,7 @@ public final class Platform implements AutoCloseable {
     private static boolean publishedConfigMatches(Endpoint endpoint) {
         PublishedSnapshot snap = endpoint.publishedSnapshot;
         return snap != null && configStamp(endpoint).equals(configStamp(snap.method, snap.path, snap.sql, snap.timeoutSec,
-                snap.maxReturnRows, snap.maxAffectedRows, snap.jsonExample, snap.datasourceId, snap.params) + "\n" + responseConfig(snap) + workflowStamp(snap.mode,snap.workflow,snap.responseMapping) + EndpointRoutePolicy.routeStamp(snap.pathMode, snap.successHttpStatus));
+                snap.maxReturnRows, snap.maxAffectedRows, snap.jsonExample, snap.datasourceId, snap.params) + "\n" + responseConfig(snap) + workflowStamp(snap.mode,snap.workflow,snap.responseMapping) + EndpointRoutePolicy.routeStamp(snap.pathMode, snap.successHttpStatus, snap.transport));
     }
 
     private static final ObjectMapper FINGERPRINT_JSON = new ObjectMapper();
@@ -3035,7 +3112,7 @@ public final class Platform implements AutoCloseable {
     }
 
     private static String configStamp(Endpoint endpoint) {
-        return configStamp(endpoint.method, endpoint.path, endpoint.sql, endpoint.timeoutSec, endpoint.maxReturnRows, endpoint.maxAffectedRows, endpoint.jsonExample, endpoint.datasourceId, endpoint.params) + "\n" + responseConfig(endpoint) + workflowStamp(endpoint.mode,endpoint.workflow,endpoint.responseMapping) + EndpointRoutePolicy.routeStamp(endpoint.pathMode, endpoint.successHttpStatus);
+        return configStamp(endpoint.method, endpoint.path, endpoint.sql, endpoint.timeoutSec, endpoint.maxReturnRows, endpoint.maxAffectedRows, endpoint.jsonExample, endpoint.datasourceId, endpoint.params) + "\n" + responseConfig(endpoint) + workflowStamp(endpoint.mode,endpoint.workflow,endpoint.responseMapping) + EndpointRoutePolicy.routeStamp(endpoint.pathMode, endpoint.successHttpStatus, endpoint.transport);
     }
 
     private static String configStamp(String method, String path, String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, String jsonExample, String datasourceId, List<Param> params) {
@@ -3054,13 +3131,71 @@ public final class Platform implements AutoCloseable {
     }
 
     private String buildCallUrl(Endpoint endpoint) {
+        return callAddresses(endpoint).get(0);
+    }
+
+    private List<String> callAddresses(Endpoint endpoint) {
         App app = requireApp(endpoint.appId);
         boolean live = endpoint.publishedSnapshot != null;
-        String method = live ? endpoint.publishedSnapshot.method : endpoint.method;
-        String mode = live ? endpoint.publishedSnapshot.pathMode : endpoint.pathMode;
-        String path = live ? endpoint.publishedSnapshot.path : endpoint.path;
-        return method + " http://127.0.0.1:" + listenPort + EndpointRoutePolicy.requestPath(app.code, mode, path);
+        PublishedSnapshot snap = endpoint.publishedSnapshot;
+        String method = live ? snap.method : endpoint.method;
+        String mode = live ? snap.pathMode : endpoint.pathMode;
+        String path = live ? snap.path : endpoint.path;
+        String transport = com.lingye.server.http.EndpointTransport.stored(live ? snap.transport : endpoint.transport);
+        String requestPath = EndpointRoutePolicy.requestPath(app.code, mode, path);
+        String https = protocolBase(true) + requestPath;
+        String http = protocolBase(false) + requestPath;
+        List<String> urls = new ArrayList<>();
+        if (com.lingye.server.http.EndpointTransport.HTTP.equals(transport)) urls.add(method + " " + http);
+        else {
+            urls.add(method + " " + https);
+            if (com.lingye.server.http.EndpointTransport.BOTH.equals(transport) && !https.equals(http)) urls.add(method + " " + http);
+        }
+        return urls;
     }
+
+    private String protocolBase(boolean https) {
+        if (https) {
+            if (publicAccess.httpsBaseUrl != null && !publicAccess.httpsBaseUrl.isBlank()) return publicAccess.httpsBaseUrl;
+            if (publicAccess.httpsEnabled) return "https://127.0.0.1:" + positivePort(publicAccess.httpsPort);
+            return localBase();
+        }
+        if (publicAccess.httpEnabled) {
+            if (publicAccess.httpBaseUrl != null && !publicAccess.httpBaseUrl.isBlank()) return publicAccess.httpBaseUrl;
+            return "http://127.0.0.1:" + positivePort(publicAccess.httpPort);
+        }
+        return localBase();
+    }
+
+    private String advertisedBase(boolean https) {
+        if (https) {
+            if (publicAccess.httpsBaseUrl != null && !publicAccess.httpsBaseUrl.isBlank()) return publicAccess.httpsBaseUrl;
+            if (!publicAccess.httpsEnabled) return null;
+            Integer port = advertisedPort(true, publicAccess.httpsPort);
+            return port == null ? null : "https://127.0.0.1:" + port;
+        }
+        if (!publicAccess.httpEnabled) return null;
+        if (publicAccess.httpBaseUrl != null && !publicAccess.httpBaseUrl.isBlank()) return publicAccess.httpBaseUrl;
+        Integer port = advertisedPort(true, publicAccess.httpPort);
+        return port == null ? null : "http://127.0.0.1:" + port;
+    }
+
+    private static Integer advertisedPort(boolean enabled, java.util.function.IntSupplier supplier) {
+        if (!enabled) return null;
+        try {
+            int port = supplier == null ? -1 : supplier.getAsInt();
+            return port > 0 ? port : null;
+        } catch (RuntimeException error) {
+            return null;
+        }
+    }
+
+    private int positivePort(java.util.function.IntSupplier supplier) {
+        Integer port = advertisedPort(true, supplier);
+        return port == null ? listenPort : port;
+    }
+
+    private String localBase() { return "http://127.0.0.1:" + listenPort; }
 
     private String publishedRoutePath(Endpoint endpoint) {
         if (endpoint == null || !endpoint.published || endpoint.publishedSnapshot == null) return null;
@@ -3182,6 +3317,7 @@ public final class Platform implements AutoCloseable {
         view.put("publishedContract", publishedContract(endpoint));
         view.put("draftDiffersFromPublished", endpoint.published && endpoint.publishedStamp != null && !publishedConfigMatches(endpoint));
         view.put("callUrl", endpoint.published ? buildCallUrl(endpoint) : null);
+        view.put("callUrls", endpoint.published ? callAddresses(endpoint) : null);
         view.put("rowVersion", endpoint.rowVersion);
         view.put("lastTest", endpoint.lastTest == null ? null : mapper.readTree(endpoint.lastTest));
         view.put("createdAt", endpoint.createdAt); view.put("updatedAt", endpoint.updatedAt);
@@ -3205,6 +3341,7 @@ public final class Platform implements AutoCloseable {
         contract.put("path", snapshot.path);
         contract.put("pathMode", snapshot.pathMode == null || snapshot.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snapshot.pathMode);
         contract.put("successHttpStatus", snapshot.successHttpStatus == 0 ? 200 : snapshot.successHttpStatus);
+        contract.put("transport", com.lingye.server.http.EndpointTransport.stored(snapshot.transport));
         contract.put("requestPath", EndpointRoutePolicy.requestPath(requireApp(endpoint.appId).code, snapshot.pathMode, snapshot.path));
         contract.put("contentType", snapshot.contentType);
         contract.put("jsonExample", snapshot.jsonExample);
@@ -3234,7 +3371,7 @@ public final class Platform implements AutoCloseable {
         copy.responseEncoding=current.responseEncoding;
         copy.successCode=current.successCode; copy.successMessage=current.successMessage;
         copy.failureCode=current.failureCode; copy.failureMessage=current.failureMessage;
-        copy.pathMode=current.pathMode; copy.successHttpStatus=current.successHttpStatus;
+        copy.pathMode=current.pathMode; copy.successHttpStatus=current.successHttpStatus; copy.transport=current.transport;
         return copy;
     }
 
@@ -3270,6 +3407,10 @@ public final class Platform implements AutoCloseable {
 
     private static String requiredName(JsonNode body, String label) { String name = body.path("name").asString("").trim(); if (!NAME.matcher(name).matches()) throw RuleException.bad(label + "只接受 1 到 40 个字母、数字、_、-", "name"); return name; }
     private static String text(JsonNode body, String field, String fallback) { return body.has(field) && !body.path(field).isNull() ? body.path(field).asString(fallback == null ? "" : fallback) : fallback; }
+    /** 缺省沿用当前值；JSON null 与空白串都视为未选数据源。保存和试跑必须共用，否则配置指纹对不上。 */
+    private static String normalizedDatasourceId(JsonNode body, String current) {
+        return body.path("datasourceId").isNull() ? null : blankToNull(body.path("datasourceId").asString(current));
+    }
     private static String blankToNull(String value) { return value == null || value.isBlank() ? null : value; }
     private static int number(JsonNode body, String field, int fallback, int min, int max, String label) { if (!body.has(field) || body.path(field).isNull()) return fallback; if (!body.path(field).isNumber()) throw RuleException.bad(label + "必须是整数", field); int value = body.path(field).asInt(); if (value < min || value > max) throw RuleException.bad(label + "超出允许范围", field); return value; }
     private static List<String> strings(Object value) { if (!(value instanceof List<?> list)) return List.of(); return list.stream().map(String::valueOf).toList(); }
@@ -3312,6 +3453,7 @@ public final class Platform implements AutoCloseable {
                 endpoint.publishedSnapshot.extensions = snap.extensions;
                 endpoint.publishedSnapshot.pathMode = snap.pathMode;
                 endpoint.publishedSnapshot.successHttpStatus = snap.successHttpStatus;
+                endpoint.publishedSnapshot.transport = snap.transport;
             }
             assignRevisionNumbers(endpoint);
             endpoints.add(endpoint);
@@ -3368,6 +3510,7 @@ public final class Platform implements AutoCloseable {
         endpoint.failureMessage = storedResult(node, "failureMessage", "失败");
         endpoint.pathMode = storedMode(node);
         endpoint.successHttpStatus = storedStatus(node);
+        endpoint.transport = com.lingye.server.http.EndpointTransport.stored(node);
         if (node.path("publishedSnapshot").isObject()) {
             endpoint.publishedSnapshot = readSnapshot(node.path("publishedSnapshot"));
         } else if (endpoint.published && endpoint.publishedStamp != null) {
@@ -3466,6 +3609,7 @@ public final class Platform implements AutoCloseable {
         row.put("path", snap.path);
         row.put("pathMode", snap.pathMode == null || snap.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : snap.pathMode);
         row.put("successHttpStatus", snap.successHttpStatus == 0 ? 200 : snap.successHttpStatus);
+        row.put("transport", com.lingye.server.http.EndpointTransport.stored(snap.transport));
         row.put("contentType", snap.contentType);
         row.put("datasourceId", snap.datasourceId);
         row.put("sql", snap.sql);
@@ -3512,6 +3656,7 @@ public final class Platform implements AutoCloseable {
         snapshot.mode=node.path("mode").asString("script"); snapshot.workflow=node.get("workflow"); snapshot.responseMapping=node.get("responseMapping"); snapshot.frozenWorkflow=node.get("frozenWorkflow");
         snapshot.pathMode = storedMode(node);
         snapshot.successHttpStatus = storedStatus(node);
+        snapshot.transport = com.lingye.server.http.EndpointTransport.stored(node);
         snapshot.revisionNumber = validRevisionNumber(node.get("revisionNumber"));
         snapshot.extensions = ((ObjectNode)node).deepCopy();
         if (node.path("frozenSource").isObject()) snapshot.frozenSource = ((ObjectNode) node.path("frozenSource")).deepCopy();
@@ -3716,20 +3861,50 @@ public final class Platform implements AutoCloseable {
     public Object openFailure(String appCodeAndPath, String reason) { return catalogRead(p -> p.openFailureLocal(appCodeAndPath, reason)); }
     public Object openFailure(String appCodeAndPath, String reason, String errorId) { return catalogRead(p -> p.openFailureLocal(appCodeAndPath, reason, errorId)); }
     public InvocationResponse openHttp(String method, String rawPath, String rawBody, String query, Map<String, Object> headers, String address, String requestId) {
-        return idempotentInvocation(method, rawPath, rawBody, query, headers,
-                attempt -> invocationOperation(method,rawPath,p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId, attempt)));
+        return openHttp(com.lingye.server.http.InvocationChannel.LOCAL, method, rawPath, rawBody, query, headers, address, requestId);
+    }
+    public InvocationResponse openHttp(com.lingye.server.http.InvocationChannel channel, String method, String rawPath, String rawBody, String query, Map<String, Object> headers, String address, String requestId) {
+        com.lingye.server.http.InvocationChannel lane = channel == null ? com.lingye.server.http.InvocationChannel.LOCAL : channel;
+        if (lane == com.lingye.server.http.InvocationChannel.LOCAL) {
+            return idempotentInvocation(method, rawPath, rawBody, query, headers,
+                    attempt -> invocationOperation(method, rawPath, p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId, lane, attempt)));
+        }
+        return invocationOperation(method, rawPath, p -> {
+            if (p.transportDenied(lane, method, rawPath)) return p.missingInterface();
+            return p.idempotentInvocation(method, rawPath, rawBody, query, headers,
+                    attempt -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId, lane, attempt));
+        });
     }
     public InvocationResponse openPrepared(String method, String rawPath, JsonNode body, String query, Map<String, Object> headers, String address, String requestId) {
-        return idempotentInvocation(method, rawPath, body == null ? "{}" : mapper.writeValueAsString(body), query, headers,
-                attempt -> invocationOperation(method,rawPath,p -> {
+        return openPrepared(com.lingye.server.http.InvocationChannel.LOCAL, method, rawPath, body, query, headers, address, requestId);
+    }
+    public InvocationResponse openPrepared(com.lingye.server.http.InvocationChannel channel, String method, String rawPath, JsonNode body, String query, Map<String, Object> headers, String address, String requestId) {
+        com.lingye.server.http.InvocationChannel lane = channel == null ? com.lingye.server.http.InvocationChannel.LOCAL : channel;
+        java.util.function.Function<ExecutionAttempt, InvocationResponse> invocation = attempt -> invocationOperation(method, rawPath, p -> {
             try {
-                return p.dispatch(method, rawPath, body == null ? p.mapper.createObjectNode() : body, null, address, query, headers, requestId, attempt);
+                return p.dispatch(method, rawPath, body == null ? p.mapper.createObjectNode() : body, null, address, query, headers, requestId, lane, attempt);
             } catch (RuleException e) {
                 RuleException err = e.errorId == null ? e.withErrorId() : e;
                 Object shell = err.responseShell != null ? err.responseShell : p.failureShell(null, err);
                 return new InvocationResponse(err.status, shell);
             }
-        }));
+        });
+        if (lane == com.lingye.server.http.InvocationChannel.LOCAL) {
+            return idempotentInvocation(method, rawPath, body == null ? "{}" : mapper.writeValueAsString(body), query, headers, invocation);
+        }
+        return invocationOperation(method, rawPath, p -> {
+            if (p.transportDenied(lane, method, rawPath)) return p.missingInterface();
+            return p.idempotentInvocation(method, rawPath, body == null ? "{}" : mapper.writeValueAsString(body), query, headers,
+                    attempt -> {
+                        try {
+                            return p.dispatch(method, rawPath, body == null ? p.mapper.createObjectNode() : body, null, address, query, headers, requestId, lane, attempt);
+                        } catch (RuleException e) {
+                            RuleException err = e.errorId == null ? e.withErrorId() : e;
+                            Object shell = err.responseShell != null ? err.responseShell : p.failureShell(null, err);
+                            return new InvocationResponse(err.status, shell);
+                        }
+                    });
+        });
     }
 
     private InvocationResponse idempotentInvocation(String method, String path, String body, String query,
@@ -3855,6 +4030,20 @@ public final class Platform implements AutoCloseable {
         Long revisionNumber;
         App app; Endpoint endpoint; PublishedSnapshot snap; String requestPath;
     }
+    private static final class RouteChoice {
+        String key;
+        final List<Endpoint> methodHits = new ArrayList<>();
+        Endpoint wrongMethod;
+        boolean denied;
+    }
+    private static final class PublicAccess {
+        volatile String httpsBaseUrl;
+        volatile boolean httpsEnabled;
+        volatile java.util.function.IntSupplier httpsPort = () -> -1;
+        volatile String httpBaseUrl;
+        volatile boolean httpEnabled;
+        volatile java.util.function.IntSupplier httpPort = () -> -1;
+    }
     private static final class PublishedMemory {
         final boolean published;
         final String publishedAt, publishedStamp, publishedRevisionId, updatedAt;
@@ -3897,7 +4086,7 @@ public final class Platform implements AutoCloseable {
         public ObjectNode testInput;
         public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
         private ObjectNode extensions;
-        public final String id; public final String appId; public String name; public String path; public String pathMode = EndpointRoutePolicy.PREFIXED; public int successHttpStatus = 200; public String method; public String contentType; public String datasourceId; public String jsonExample; public List<Param> params; public String sql; public int timeoutSec; public int maxReturnRows; public int maxAffectedRows; public String testStatus = "untested"; public String testedStamp; public String testedAt; public Long testedSourceVersion; public String testedRevisionId; public Long testedRevisionNumber; public String revisionId; public Long revisionNumber; public long revisionSeq; public List<String> outputFields = List.of(); public String lastTest; public boolean published; public String publishedAt; public String publishedStamp; public String publishedRevisionId; public Long publishedRevisionNumber; public PublishedSnapshot publishedSnapshot; public String responseScript = ""; public String responseEncoding = "legacy"; public String responseShape = "rows"; public String responseTemplate = ""; public String successCode = "0000"; public String successMessage = "成功"; public String failureCode = "9999"; public String failureMessage = "失败"; public String createdAt; public String updatedAt; public long rowVersion = 1L; public List<PublishedSnapshot> revisionHistory = new ArrayList<>();
+        public final String id; public final String appId; public String name; public String path; public String pathMode = EndpointRoutePolicy.PREFIXED; public int successHttpStatus = 200; public String transport = com.lingye.server.http.EndpointTransport.HTTPS; public String method; public String contentType; public String datasourceId; public String jsonExample; public List<Param> params; public String sql; public int timeoutSec; public int maxReturnRows; public int maxAffectedRows; public String testStatus = "untested"; public String testedStamp; public String testedAt; public Long testedSourceVersion; public String testedRevisionId; public Long testedRevisionNumber; public String revisionId; public Long revisionNumber; public long revisionSeq; public List<String> outputFields = List.of(); public String lastTest; public boolean published; public String publishedAt; public String publishedStamp; public String publishedRevisionId; public Long publishedRevisionNumber; public PublishedSnapshot publishedSnapshot; public String responseScript = ""; public String responseEncoding = "legacy"; public String responseShape = "rows"; public String responseTemplate = ""; public String successCode = "0000"; public String successMessage = "成功"; public String failureCode = "9999"; public String failureMessage = "失败"; public String createdAt; public String updatedAt; public long rowVersion = 1L; public List<PublishedSnapshot> revisionHistory = new ArrayList<>();
         Endpoint(String id, String appId, String name, String path, String method, String contentType, String datasourceId, String jsonExample, List<Param> params, String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, String createdAt) { this.id = id; this.appId = appId; this.name = name; this.path = path; this.method = method; this.contentType = contentType; this.datasourceId = datasourceId; this.jsonExample = jsonExample; this.params = params; this.sql = sql; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.createdAt = createdAt; this.updatedAt = createdAt; this.revisionId = java.util.UUID.randomUUID().toString(); this.rowVersion = 1L; this.revisionHistory = new ArrayList<>(); }
     }
 
@@ -3909,6 +4098,7 @@ public final class Platform implements AutoCloseable {
         public Long revisionNumber;
         public String pathMode = EndpointRoutePolicy.PREFIXED;
         public int successHttpStatus = 200;
+        public String transport = com.lingye.server.http.EndpointTransport.HTTPS;
         public String responseScript = ""; public final String revisionId; public final String stamp; public final String method; public final String path; public final String contentType; public final String datasourceId; public final String sql; public final List<Param> params; public final int timeoutSec; public final int maxReturnRows; public final int maxAffectedRows; public final String responseEncoding; public final String responseShape; public final String responseTemplate; public final String successCode; public final String successMessage; public final String failureCode; public final String failureMessage; public final String jsonExample;
         public PublishedSnapshot(String revisionId, String stamp, String method, String path, String contentType, String datasourceId, String sql, List<Param> params, int timeoutSec, int maxReturnRows, int maxAffectedRows, String responseShape, String responseTemplate, String successCode, String successMessage, String failureCode, String failureMessage, String jsonExample, String responseEncoding) {
             this.revisionId = revisionId; this.stamp = stamp; this.method = method; this.path = path; this.contentType = contentType; this.datasourceId = datasourceId; this.sql = sql; this.params = params; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.responseShape = responseShape; this.responseTemplate = responseTemplate; this.successCode = successCode; this.successMessage = successMessage; this.failureCode = failureCode; this.failureMessage = failureMessage; this.jsonExample = jsonExample; this.responseEncoding = responseEncoding;
@@ -3928,6 +4118,7 @@ public final class Platform implements AutoCloseable {
         final String path;
         final String pathMode;
         final int successHttpStatus;
+        final String transport;
         final String requestPath;
         final String contentType;
         final String datasourceId;
@@ -3955,7 +4146,7 @@ public final class Platform implements AutoCloseable {
         final ResponseRenderer.Config response;
 
         RevisionTrial(String revisionId, Long revisionNumber, boolean published, boolean currentDraft, String mode, String method, String path,
-                      String pathMode, int successHttpStatus, String requestPath, String contentType, String datasourceId, String datasourceName,
+                      String pathMode, int successHttpStatus, String transport, String requestPath, String contentType, String datasourceId, String datasourceName,
                       String jsonExample, List<Param> params, String responseEncoding, String responseShape, String responseTemplate, String responseScript,
                       String successCode, String successMessage, String failureCode, String failureMessage, String createdAt, String publishedAt,
                       String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, JsonNode plan, String planProblem, Source source, String sourceProblem) {
@@ -3968,6 +4159,7 @@ public final class Platform implements AutoCloseable {
             this.path = path;
             this.pathMode = pathMode;
             this.successHttpStatus = successHttpStatus;
+            this.transport = transport;
             this.requestPath = requestPath;
             this.contentType = contentType;
             this.datasourceId = datasourceId;

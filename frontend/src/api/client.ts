@@ -24,6 +24,8 @@ import type {
   EndpointInput,
   EndpointUpdateInput,
   EndpointSummary,
+  EndpointTransport,
+  InfraTransportInfo,
   PublishResult,
   RealScriptTest,
   RevisionSummary,
@@ -36,11 +38,12 @@ import type {
   SqlAnalysis,
   CallLogsResult,
   ListCallLogsParams,
+  TransportSchemeInfo,
 } from '../types'
 import type { PublishedContract } from '../publishedContract'
 import { extractEndpointCalls, normalizeCallLogsResult, normalizeCallLogPersistence } from '../open/call'
 import { validRevisionNumber } from '../revisionNumber'
-import { endpointRouteErrors, validSuccessHttpStatus } from '../endpointRoute'
+import { endpointRouteErrors, validSuccessHttpStatus, validTransport } from '../endpointRoute'
 
 function apiBase(): string {
   const configured = import.meta.env.VITE_API_BASE
@@ -324,6 +327,14 @@ export function normalizeEndpoint<T extends Partial<Endpoint>>(data: T): T {
   if (data.successHttpStatus === undefined) {
     data.successHttpStatus = 200
   }
+  if (data.transport === undefined || data.transport === null) {
+    data.transport = 'https'
+  } else {
+    data.transport = validTransport(data.transport)
+  }
+  if (Array.isArray(data.callUrls)) {
+    data.callUrls = data.callUrls.filter((x): x is string => typeof x === 'string')
+  }
   if (data.publishedContract && typeof data.publishedContract === 'object') {
     data.publishedContract.revisionNumber = validRevisionNumber(data.publishedContract.revisionNumber)
     if (data.publishedContract.pathMode === undefined) {
@@ -331,6 +342,11 @@ export function normalizeEndpoint<T extends Partial<Endpoint>>(data: T): T {
     }
     if (data.publishedContract.successHttpStatus === undefined) {
       data.publishedContract.successHttpStatus = 200
+    }
+    if (data.publishedContract.transport === undefined || data.publishedContract.transport === null) {
+      data.publishedContract.transport = 'https'
+    } else {
+      data.publishedContract.transport = validTransport(data.publishedContract.transport)
     }
   }
   return data
@@ -346,6 +362,7 @@ export function normalizeEndpointSummary(data: unknown): EndpointSummary | null 
     publishedRevisionNumber: validRevisionNumber(row.publishedRevisionNumber),
     pathMode: row.pathMode === 'custom' ? 'custom' : 'prefixed',
     successHttpStatus: validSuccessHttpStatus(row.successHttpStatus) ? (row.successHttpStatus as number) : 200,
+    transport: validTransport(row.transport),
     requestPath: typeof row.requestPath === 'string' ? row.requestPath : undefined,
   }
 }
@@ -362,6 +379,7 @@ export function normalizeRevisionSummary(data: unknown): RevisionSummary | null 
     path: typeof r.path === 'string' ? r.path : null,
     pathMode: r.pathMode === 'custom' ? 'custom' : 'prefixed',
     successHttpStatus: validSuccessHttpStatus(r.successHttpStatus) ? (r.successHttpStatus as number) : 200,
+    transport: validTransport(r.transport),
     requestPath: typeof r.requestPath === 'string' ? r.requestPath : undefined,
     sqlPreview: typeof r.sqlPreview === 'string' ? r.sqlPreview : null,
     published: Boolean(r.published),
@@ -476,6 +494,7 @@ export function normalizeRevisionDetail(data: unknown): RevisionDetail {
     path: typeof r.path === 'string' ? r.path : '',
     pathMode: r.pathMode === 'custom' ? 'custom' : 'prefixed',
     successHttpStatus: validSuccessHttpStatus(r.successHttpStatus) ? (r.successHttpStatus as number) : 200,
+    transport: validTransport(r.transport),
     requestPath: typeof r.requestPath === 'string' ? r.requestPath : undefined,
     contentType: typeof r.contentType === 'string' ? r.contentType : 'application/json',
     datasourceId: typeof r.datasourceId === 'string' ? r.datasourceId : null,
@@ -747,6 +766,7 @@ export function normalizePublishResult(data: unknown): PublishResult {
       successHttpStatus: validSuccessHttpStatus(rawContract.successHttpStatus)
         ? (rawContract.successHttpStatus as number)
         : (successHttpStatus ?? 200),
+      transport: validTransport(rawContract.transport),
       requestPath: typeof rawContract.requestPath === 'string' ? rawContract.requestPath : requestPath,
     }
   }
@@ -760,6 +780,10 @@ export function normalizePublishResult(data: unknown): PublishResult {
     expectedRevisionId,
     currentRevisionId,
     callUrl: typeof row.callUrl === 'string' ? row.callUrl : undefined,
+    callUrls: Array.isArray(row.callUrls)
+      ? row.callUrls.filter((x: unknown): x is string => typeof x === 'string')
+      : undefined,
+    transport: validTransport(row.transport),
     method: typeof row.method === 'string' ? row.method : undefined,
     path: typeof row.path === 'string' ? row.path : undefined,
     pathMode,
@@ -986,4 +1010,41 @@ export function refreshAllPublishedRouteCache(): Promise<RefreshAllPublishedRout
  */
 export function getPublishedRouteCacheStatus(): Promise<PublishedRouteCacheStatus> {
   return request<PublishedRouteCacheStatus>('GET', '/api/cache/published/status')
+}
+
+/**
+ * 规范化对外基础设施协议端口信息。
+ */
+export function normalizeTransportInfo(data: unknown): InfraTransportInfo | null {
+  if (!data || typeof data !== 'object') return null
+  const raw = data as Record<string, unknown>
+  const parseScheme = (obj: unknown): TransportSchemeInfo => {
+    if (!obj || typeof obj !== 'object') {
+      return { enabled: false, port: null, baseUrl: null }
+    }
+    const r = obj as Record<string, unknown>
+    return {
+      enabled: Boolean(r.enabled),
+      port: typeof r.port === 'number' && Number.isInteger(r.port) ? r.port : null,
+      baseUrl: typeof r.baseUrl === 'string' ? r.baseUrl : null,
+    }
+  }
+  return {
+    https: parseScheme(raw.https),
+    http: parseScheme(raw.http),
+  }
+}
+
+/**
+ * 读取基础设施传输协议（HTTPS / HTTP 端口与外网基址）配置。
+ * GET /api/admin/infra/transport
+ * 后端 404 或网络异常时静默返回 null，不打断业务流程。
+ */
+export async function fetchTransportInfo(): Promise<InfraTransportInfo | null> {
+  try {
+    const data = await request<unknown>('GET', '/api/admin/infra/transport', undefined, 2000)
+    return normalizeTransportInfo(data)
+  } catch {
+    return null
+  }
 }

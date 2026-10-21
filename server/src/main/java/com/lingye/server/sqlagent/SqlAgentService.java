@@ -351,7 +351,7 @@ public final class SqlAgentService implements AutoCloseable {
         require(!(body.has("refineTaskId") && body.has("previousTaskId")), "refineTaskId 与 previousTaskId 不能同时提供");
         if (body.has("refineTaskId")) text(body, "refineTaskId", 128);
         JsonNode draft = body.path("draft");
-        fields(draft, "mode", "method", "datasourceId", "rowVersion", "sourceRevision", "sql", "params", "jsonExample", "responseShape", "responseTemplate", "responseEncoding", "responseScript");
+        fields(draft, "mode", "method", "datasourceId", "rowVersion", "sourceRevision", "sql", "params", "jsonExample", "responseShape", "responseTemplate", "responseEncoding", "responseScript", "transport");
         require("script".equals(draft.path("mode").asString()), "SQL Agent 仅支持 SQL 脚本接口");
         require(Set.of("GET", "POST", "PUT", "DELETE").contains(draft.path("method").asString()), "method 必须为 GET、POST、PUT 或 DELETE");
         for (String name : List.of("sql", "jsonExample", "responseShape", "responseTemplate", "responseEncoding")) require(draft.path(name).isString(), "draft." + name + " 必须为字符串");

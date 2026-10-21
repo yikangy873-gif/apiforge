@@ -369,6 +369,123 @@ it('normalizes pathMode, successHttpStatus and requestPath across endpoint, summ
   expect(pub.publishedContract?.requestPath).toBe('/partner/orders')
 })
 
+it('normalizes transport defaulting to https and filters callUrls to only strings across publish receipt, endpoint and summaries', async () => {
+  const {
+    normalizePublishResult,
+    normalizeEndpoint,
+    normalizeEndpointSummary,
+    normalizeRevisionSummary,
+    normalizeRevisionDetail,
+  } = await import('./client')
+
+  // 1. Missing transport defaults to https, callUrls non-strings filtered
+  const pubDefault = normalizePublishResult({
+    ok: true,
+    callUrl: 'POST https://api.example.com:18443/orders',
+    callUrls: ['POST https://api.example.com:18443/orders', 123, null, undefined, {}],
+    publishedContract: {
+      revisionId: 'r-pub',
+      path: '/orders',
+    },
+  })
+  expect(pubDefault.transport).toBe('https')
+  expect(pubDefault.callUrls).toEqual(['POST https://api.example.com:18443/orders'])
+  expect(pubDefault.publishedContract?.transport).toBe('https')
+
+  // 2. Explicit transport preserved in receipt & callUrls with multiple strings preserved
+  const pubBoth = normalizePublishResult({
+    ok: true,
+    transport: 'both',
+    callUrl: 'POST https://api.example.com:18443/orders',
+    callUrls: [
+      'POST https://api.example.com:18443/orders',
+      'POST http://127.0.0.1:18080/orders',
+    ],
+    publishedContract: {
+      revisionId: 'r-pub-2',
+      path: '/orders',
+      transport: 'both',
+    },
+  })
+  expect(pubBoth.transport).toBe('both')
+  expect(pubBoth.callUrls).toEqual([
+    'POST https://api.example.com:18443/orders',
+    'POST http://127.0.0.1:18080/orders',
+  ])
+  expect(pubBoth.publishedContract?.transport).toBe('both')
+
+  // 3. Endpoint normalization
+  const epDefault = normalizeEndpoint({
+    id: 'ep-1',
+    name: 'test',
+    path: '/orders',
+    callUrls: ['POST https://...', 42, null] as any,
+    publishedContract: { revisionId: 'r1', path: '/orders' } as any,
+  } as any)
+  expect(epDefault.transport).toBe('https')
+  expect(epDefault.callUrls).toEqual(['POST https://...'])
+  expect(epDefault.publishedContract?.transport).toBe('https')
+
+  const epHttp = normalizeEndpoint({
+    id: 'ep-2',
+    name: 'test',
+    path: '/orders',
+    transport: 'http',
+    publishedContract: { revisionId: 'r2', path: '/orders', transport: 'http' } as any,
+  } as any)
+  expect(epHttp.transport).toBe('http')
+  expect(epHttp.publishedContract?.transport).toBe('http')
+
+  // 4. Summaries and detail
+  const epSum = normalizeEndpointSummary({ id: 'ep-1', name: 't', path: '/o' })
+  expect(epSum?.transport).toBe('https')
+
+  const revSum = normalizeRevisionSummary({ revisionId: 'rev-1', path: '/o' })
+  expect(revSum?.transport).toBe('https')
+
+  const revDetail = normalizeRevisionDetail({ revisionId: 'rev-1', method: 'GET', path: '/o', transport: 'both' })
+  expect(revDetail.transport).toBe('both')
+
+  const revDetailDefault = normalizeRevisionDetail({ revisionId: 'rev-2', method: 'POST', path: '/o' })
+  expect(revDetailDefault.transport).toBe('https')
+})
+
+it('fetchTransportInfo returns parsed data on success and null on failure or 404', async () => {
+  const { fetchTransportInfo, normalizeTransportInfo } = await import('./client')
+
+  // 1. Success parsing
+  const mockTransport = {
+    https: { enabled: true, port: 18443, baseUrl: 'https://api.example.com' },
+    http: { enabled: false, port: null, baseUrl: null },
+  }
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    return new Response(JSON.stringify(mockTransport), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }))
+  const info = await fetchTransportInfo()
+  expect(info).toEqual(mockTransport)
+
+  // 2. 404 Not Found returns null without throwing
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    return new Response('Not Found', { status: 404 })
+  }))
+  const notFound = await fetchTransportInfo()
+  expect(notFound).toBeNull()
+
+  // 3. Network error returns null without throwing
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    throw new TypeError('Failed to fetch')
+  }))
+  const networkErr = await fetchTransportInfo()
+  expect(networkErr).toBeNull()
+
+  // 4. normalizeTransportInfo handles invalid objects
+  expect(normalizeTransportInfo(null)).toBeNull()
+  expect(normalizeTransportInfo('invalid')).toBeNull()
+})
+
 it('listCallLogs sends query parameters correctly and normalizes response items and total', async () => {
   let capturedUrl: string | null = null
   let capturedMethod: string | null = null

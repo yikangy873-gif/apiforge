@@ -54,7 +54,7 @@ class ProofIsolationTest {
         var published=platform.getEndpoint(appId,endpointId);
         String oldRevision = (String) published.get("revisionId");
         var expectedContract=new LinkedHashMap<String,Object>();
-        for(String field:List.of("revisionId","revisionNumber","method","path","pathMode","successHttpStatus","requestPath","contentType","jsonExample","params","responseScript","responseEncoding","responseShape","responseTemplate","successCode","successMessage","failureCode","failureMessage"))
+        for(String field:List.of("revisionId","revisionNumber","method","path","pathMode","successHttpStatus","transport","requestPath","contentType","jsonExample","params","responseScript","responseEncoding","responseShape","responseTemplate","successCode","successMessage","failureCode","failureMessage"))
             expectedContract.put(field,published.get(field));
         assertEquals("", expectedContract.get("responseScript"));
         assertEquals(mapper.valueToTree(expectedContract),mapper.valueToTree(published.get("publishedContract")));

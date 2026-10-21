@@ -9,6 +9,7 @@ import {
 } from 'lucide-vue-next'
 import * as api from '../api/client'
 import { ApiError } from '../api/client'
+import type { InfraTransportInfo, EndpointTransport } from '../types'
 import CodeEditor from '../components/CodeEditor.vue'
 import TableContextPanel from '../components/editor/TableContextPanel.vue'
 import ParameterPanel from '../components/editor/ParameterPanel.vue'
@@ -30,12 +31,12 @@ import { readPathValue } from '../json/requestPath'
 import { scriptParams } from '../sql/analyze'
 import { statementStartLine, formatSql, formatGroovy } from '../editorText'
 import { endpointStamp, executionStamp } from '../stamp'
-import { publishedSnapshot, editorPrimaryAction, PublishCoordinator, configOf, reconcileDraftBaseline } from '../publishedState'
+import { publishedSnapshot, editorPrimaryAction, savedRevisionIsLive, PublishCoordinator, configOf, reconcileDraftBaseline } from '../publishedState'
 import { contractPayload, publishedRequestPath, requestCurl, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from '../publishedContract'
 import { reconcileSqlParams, resultIsCurrent, savedTestIsCurrent, saveThenTest, testRequest } from '../workflow'
 import { captureTestInput, computeCurrentTestInputStamp, computeTestInputStamp, restoreTestInput } from '../testInput'
 import { DEFAULT_RESULT_CODES, cellText, copyText, formatCallAddress,
-  responseTemplateError, isSuccessHttpStatus } from '../open/call'
+  callAddressOrigin, responseTemplateError, isSuccessHttpStatus } from '../open/call'
 import { COMMON_SUCCESS_HTTP_STATUSES, effectiveRequestPath, endpointRouteErrors, customRequestPathError, successHttpStatusError } from '../endpointRoute'
 import {
   validRevisionNumber,
@@ -545,6 +546,8 @@ const binds = computed(() => scriptParams(form.value.sql))
 const currentPayloadStamp = computed(() => requestInputStamp(testBody.value, form.value.mode === 'workflow' ? testHeaders.value : undefined, form.value.mode === 'workflow' && form.value.method === 'POST' ? testQuery.value : undefined))
 const expired = computed(() => !result.value && (resultHistorical.value ? dirty.value || endpoint.value?.testedRevisionId !== endpoint.value?.revisionId : dirty.value || !headerProblem.value || (form.value.method === 'POST' && !queryProblem.value) || resultStamp.value !== stamp.value || resultPayload.value !== currentPayloadStamp.value))
 const testedSaved = computed(() => !dirty.value && !expired.value && savedTestIsCurrent(endpoint.value))
+const alreadyLive = computed(() => !dirty.value && savedRevisionIsLive(endpoint.value))
+const ALREADY_LIVE_TITLE = '当前版本已是线上版本，无需重复发布'
 const sqlChanged = computed(() => executionStamp(form.value) !== savedExecutionStamp.value)
 const connected = computed(() => sources.value.filter(s => s.status === 'connected' || s.id === form.value.datasourceId))
 
@@ -552,6 +555,56 @@ const pathModeOptions: SelectOption[] = [
   { label: '默认前缀', value: 'prefixed' },
   { label: '自定义完整路径', value: 'custom' },
 ]
+
+const transportOptions: SelectOption[] = [
+  { label: 'HTTPS（默认）', value: 'https' },
+  { label: 'HTTP', value: 'http' },
+  { label: 'HTTPS 和 HTTP', value: 'both' },
+]
+
+const transportInfo = ref<InfraTransportInfo | null>(null)
+
+const transportWarning = computed<string | null>(() => {
+  if (!transportInfo.value) return null
+  const chosen = form.value.transport || 'https'
+  const httpsEnabled = transportInfo.value.https?.enabled
+  const httpEnabled = transportInfo.value.http?.enabled
+  if (chosen === 'https') {
+    if (!httpsEnabled) {
+      return '对外 HTTPS 端口未启用，外部调用方暂无法通过 HTTPS 访问；本机调用不受影响'
+    }
+    return null
+  }
+  if (chosen === 'http') {
+    if (!httpEnabled) {
+      return '对外 HTTP 端口未启用，外部调用方暂无法通过 HTTP 访问；本机调用不受影响'
+    }
+    return null
+  }
+  if (chosen === 'both') {
+    if (!httpsEnabled && !httpEnabled) {
+      return '对外 HTTPS 与 HTTP 端口均未启用，外部调用方暂无法访问；本机调用不受影响'
+    }
+    if (!httpsEnabled) {
+      return '对外 HTTPS 端口未启用，外部调用方暂无法通过 HTTPS 访问；本机调用不受影响'
+    }
+    if (!httpEnabled) {
+      return '对外 HTTP 端口未启用，外部调用方暂无法通过 HTTP 访问；本机调用不受影响'
+    }
+    return null
+  }
+  return null
+})
+
+function formatTransport(transport?: string | null): string {
+  if (transport === 'http') return 'HTTP'
+  if (transport === 'both') return 'HTTPS 和 HTTP'
+  return 'HTTPS'
+}
+
+function formatUrlOnly(addr: string): string {
+  return addr.replace(/^(GET|POST|PUT|PATCH|DELETE)\s+/i, '')
+}
 
 const datasourceOptions = computed(() => [
   { label: '未选数据源', value: null, desc: '未绑定数据源' },
@@ -609,11 +662,24 @@ const docRequest = computed(() => {
   if (!docContract.value) return ''
   return requestExample({ ...docContract.value, requestPath: docRequestPath.value })
 })
-const docCurl = computed(() => docContract.value ? requestCurl({ ...docContract.value, requestPath: docRequestPath.value }, typeof window === 'undefined' ? '' : window.location.origin) : '')
+const docCurl = computed(() => {
+  if (!docContract.value) return ''
+  const origin = callAddressOrigin(publishedAddress.value) ?? (typeof window === 'undefined' ? '' : window.location.origin)
+  return requestCurl({ ...docContract.value, requestPath: docRequestPath.value }, origin)
+})
 
 const docRealResponse = computed(() => {
   if (docMode.value === 'draft' && (dirty.value || expired.value)) return null
   return usableResponsePreview(result.value, { historical: resultHistorical.value, draft: resultDraft.value, revisionId: docContract.value?.revisionId })
+})
+
+const publishedAddresses = computed<string[]>(() => {
+  if (!publishedContract.value) return []
+  const rawUrls = endpoint.value?.callUrls
+  if (Array.isArray(rawUrls) && rawUrls.length > 1) {
+    return rawUrls.map(u => formatCallAddress(u, app.value?.code ?? '', publishedContract.value!.path, publishedContract.value!.method, publishedContract.value!.pathMode))
+  }
+  return publishedAddress.value ? [publishedAddress.value] : []
 })
 
 const publishedRequest = computed(() => publishedContract.value ? requestExample({ ...publishedContract.value, requestPath: publishedRequestPath(app.value?.code ?? '', publishedContract.value, publishedAddress.value) }) : '')
@@ -623,12 +689,16 @@ function runPrimaryAction() {
     notice.value = '发布结果暂未确认，请先点击「重新查询状态」核对线上版本，请勿重复发布。'
     return
   }
+  if (primaryAction.value === 'publish' && alreadyLive.value) {
+    notice.value = ALREADY_LIVE_TITLE + '。'
+    return
+  }
   return primaryAction.value === 'publish' ? publish() : primaryTest()
 }
 function showPublishedDocs() { docMode.value = 'published'; section.value = 'docs' }
 
 function blank(): EndpointInput {
-  return { mode:'script', name: '', path: '', pathMode: 'prefixed', successHttpStatus: 200, method: 'POST', datasourceId: null, jsonExample: '', params: [], sql: '', timeoutSec: 5, maxReturnRows: 1000, maxAffectedRows: 1, responseEncoding: 'structured', responseShape: 'array', responseTemplate: '', responseScript: DEFAULT_GROOVY_RESPONSE_SCRIPT, ...DEFAULT_RESULT_CODES }
+  return { mode:'script', name: '', path: '', pathMode: 'prefixed', successHttpStatus: 200, transport: 'https', method: 'POST', datasourceId: null, jsonExample: '', params: [], sql: '', timeoutSec: 5, maxReturnRows: 1000, maxAffectedRows: 1, responseEncoding: 'structured', responseShape: 'array', responseTemplate: '', responseScript: DEFAULT_GROOVY_RESPONSE_SCRIPT, ...DEFAULT_RESULT_CODES }
 }
 
 function snapshot(): EndpointInput { return JSON.parse(JSON.stringify(form.value)) }
@@ -643,7 +713,8 @@ function setPublished(ep: Endpoint, resetInput = false) {
   const contract = publishedSnapshot(ep)
   publishedContract.value = contract
   if (contract) {
-    publishedAddress.value = formatCallAddress(ep.callUrl ?? null, app.value?.code ?? '', contract.path, contract.method, contract.pathMode)
+    const firstAddr = ep.callUrls?.[0] ?? ep.callUrl ?? null
+    publishedAddress.value = formatCallAddress(firstAddr, app.value?.code ?? '', contract.path, contract.method, contract.pathMode)
   } else {
     publishedAddress.value = ''
   }
@@ -718,6 +789,9 @@ async function load() {
     app.value = a
     sources.value = s
     void refreshAssets()
+    void api.fetchTransportInfo().then(t => {
+      if (token === session) transportInfo.value = t
+    })
     if (route.name === 'endpoint-new') {
       panelGeneration.value++
       endpoint.value = null
@@ -1135,7 +1209,7 @@ const coordinator = new PublishCoordinator({
 })
 
 async function publish() {
-  if (busy.value || refreshStateBusy.value || publishUnconfirmed.value || dirty.value || !endpoint.value || !app.value) return
+  if (busy.value || refreshStateBusy.value || publishUnconfirmed.value || dirty.value || alreadyLive.value || !endpoint.value || !app.value) return
   errors.value = configErrors(snapshot(), true)
   if (errors.value.length) {
     errorModalOpen.value = true
@@ -1616,9 +1690,9 @@ defineExpose({
         <button
           type="button"
           class="btn btn-sm btn-primary-run"
-          :disabled="primaryAction !== 'publish' || !!busy || conflict || publishUnconfirmed || refreshStateBusy"
+          :disabled="primaryAction !== 'publish' || alreadyLive || !!busy || conflict || publishUnconfirmed || refreshStateBusy"
           @click="publish"
-          :title="primaryAction === 'publish' ? '发布当前已测试通过的草稿版本' : '请先测试通过后再发布'"
+          :title="alreadyLive ? ALREADY_LIVE_TITLE : primaryAction === 'publish' ? '发布当前已测试通过的草稿版本' : '请先测试通过后再发布'"
         >
           <Loader2 v-if="busy === 'publish'" :size="13" class="spin" />
           <Play v-else :size="13" />
@@ -1671,6 +1745,17 @@ defineExpose({
               <option v-for="status in COMMON_SUCCESS_HTTP_STATUSES" :key="status" :value="status" />
             </datalist>
           </label>
+          <label class="config-field transport-field">
+            <span class="field-title">发布协议</span>
+            <UiSelect
+              v-model="form.transport"
+              aria-label="发布协议"
+              :options="transportOptions"
+              size="sm"
+              align="left"
+              style="width: 100%"
+            />
+          </label>
           <label class="config-field ds-field" :class="{ 'has-error': hasError('数据源') }">
             <span class="field-title">{{ onlyGroovy ? '数据源（JDBC 时必选）' : '数据源' }}</span>
             <UiSelect
@@ -1693,6 +1778,7 @@ defineExpose({
           <span>完整请求地址：<code>{{ form.method }} {{ draftRequestPath || '（请填写调用路径）' }}</code></span>
           <span v-if="pathProblem" class="route-config-error">{{ pathProblem }}</span>
           <span v-if="statusProblem" class="route-config-error">{{ statusProblem }}</span>
+          <span v-if="transportWarning" class="route-config-warning">{{ transportWarning }}</span>
         </div>
 
         <!-- Row 2: Mode and Actions Subbar -->
@@ -1963,9 +2049,9 @@ defineExpose({
           <div class="aux-card-actions">
             <button
               class="btn btn-sm"
-              :disabled="!!busy || dirty || !endpoint || !testedSaved || conflict || publishUnconfirmed || refreshStateBusy"
+              :disabled="!!busy || dirty || !endpoint || !testedSaved || alreadyLive || conflict || publishUnconfirmed || refreshStateBusy"
               @click="publish"
-              title="发布当前已测试通过的草稿版本"
+              :title="alreadyLive ? ALREADY_LIVE_TITLE : '发布当前已测试通过的草稿版本'"
             >
               <Rocket :size="13" /> 发布当前草稿
             </button>
@@ -2034,7 +2120,19 @@ defineExpose({
         <!-- Calling Address Bar -->
         <div class="publish-address-section">
           <span class="field-title">线上调用地址 (URL)</span>
-          <div v-if="publishedAddress" class="endpoint-url-bar">
+          <div v-if="publishedAddresses.length > 1" class="endpoint-urls-list">
+            <div v-for="(addr, idx) in publishedAddresses" :key="idx" class="endpoint-url-bar">
+              <span class="method-tag" :class="publishedContract?.method.toLowerCase()">{{ publishedContract?.method }}</span>
+              <span class="endpoint-url-text">{{ formatUrlOnly(addr) }}</span>
+              <button class="btn ghost btn-xs" @click="copy(formatUrlOnly(addr))" title="复制接口调用地址（不含请求方法）">
+                <Copy :size="12" /> 复制地址
+              </button>
+              <button v-if="idx === 0 && publishedContract" class="btn ghost btn-xs" @click="showPublishedDocs" title="查看线上接口文档">
+                <FileText :size="12" /> 查看文档
+              </button>
+            </div>
+          </div>
+          <div v-else-if="publishedAddress" class="endpoint-url-bar">
             <span class="method-tag" :class="publishedContract?.method.toLowerCase()">{{ publishedContract?.method }}</span>
             <span class="endpoint-url-text">{{ publishedUrl }}</span>
             <button class="btn ghost btn-xs" @click="copy(publishedUrl)" title="复制接口调用地址（不含请求方法）">
@@ -2044,7 +2142,7 @@ defineExpose({
               <FileText :size="12" /> 查看文档
             </button>
           </div>
-          <p v-if="publishedContract" class="route-snapshot-meta">{{ publishedContract.pathMode === 'custom' ? '自定义完整路径' : '默认前缀' }} · 成功 HTTP {{ publishedContract.successHttpStatus ?? 200 }}</p>
+          <p v-if="publishedContract" class="route-snapshot-meta">{{ publishedContract.pathMode === 'custom' ? '自定义完整路径' : '默认前缀' }} · 成功 HTTP {{ publishedContract.successHttpStatus ?? 200 }} · 协议 {{ formatTransport(publishedContract.transport) }}</p>
           <div v-else class="empty-url-hint">
             <span>接口尚未发布，发布后将生成公网可调用的 API 地址。</span>
           </div>
@@ -2110,6 +2208,7 @@ defineExpose({
               <span class="doc-pill">{{ docContract.responseEncoding ?? 'legacy' }} 编码</span>
               <span class="doc-pill">{{ docContract.pathMode === 'custom' ? '自定义完整路径' : '默认前缀' }}</span>
               <span class="doc-pill">成功 HTTP {{ docContract.successHttpStatus ?? 200 }}</span>
+              <span class="doc-pill">协议 {{ formatTransport(docContract.transport) }}</span>
             </div>
           </div>
 
@@ -3029,7 +3128,7 @@ defineExpose({
 /* Row 1: Core Form Inputs */
 .config-row-main {
   display: grid;
-  grid-template-columns: 1.1fr 100px 2.4fr 140px 1.3fr;
+  grid-template-columns: 1.1fr 100px 2.2fr 130px 140px 1.2fr;
   gap: 12px;
   align-items: flex-end;
 }
@@ -3040,6 +3139,7 @@ defineExpose({
 .route-config-preview { display: flex; flex-wrap: wrap; gap: 4px 18px; color: #64748b; font-size: 11px; line-height: 1.6; }
 .route-config-preview code { overflow-wrap: anywhere; }
 .route-config-error { flex-basis: 100%; color: #b42318; }
+.route-config-warning { flex-basis: 100%; color: #b45309; }
 .route-snapshot-meta { display: block; margin: 6px 0 0; font-size: 11px; color: #64748b; }
 
 .config-field {
@@ -3937,6 +4037,12 @@ defineExpose({
   font-weight: 600;
   color: #475569;
   margin-bottom: 5px;
+}
+
+.endpoint-urls-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .endpoint-url-bar {
