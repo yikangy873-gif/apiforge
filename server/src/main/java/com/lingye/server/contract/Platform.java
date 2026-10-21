@@ -60,8 +60,8 @@ import tools.jackson.databind.node.ObjectNode;
  * 页面实际调用的目录。连接口令只进密文，任何查询视图都不带 password。
  */
 public final class Platform implements AutoCloseable {
-    private static final ZoneId TAIPEI = ZoneId.of("Asia/Taipei");
-    private static final DateTimeFormatter STAMP = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
+    static final ZoneId TAIPEI = ZoneId.of("Asia/Taipei");
+    static final DateTimeFormatter STAMP = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
     private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{N}_\\-]{1,40}");
     private static final Pattern PATH = Pattern.compile("/[A-Za-z0-9/_\\-]{0,120}");
     private static final TypeReference<LinkedHashMap<String, Object>> OBJECT_MAP = new TypeReference<>() {};
@@ -86,7 +86,7 @@ public final class Platform implements AutoCloseable {
     private final List<App> apps = new ArrayList<>();
     private final List<Source> sources = new ArrayList<>();
     private final List<Endpoint> endpoints = new ArrayList<>();
-    private final List<Proof> proofs = new ArrayList<>();
+    private final ConnectionProofs proofs = new ConnectionProofs();
     private final Path dataDir;
     private final com.lingye.server.store.DurableCallLogStore callLogs;
     private final Path errorLog;
@@ -367,7 +367,7 @@ public final class Platform implements AutoCloseable {
             PgConnections.requireSafe(source.host, source.port, source.database, source.schema, source.username);
             boolean temporaryTest = temporary && kind == SourceAdmission.Kind.TEST;
             var config = new com.lingye.server.datasource.BusinessDataSourcePool.PoolConfig(
-                PgConnections.jdbcUrl(source.host, source.port, source.database, parseOptions(source.options)),
+                PgConnections.jdbcUrl(source.host, source.port, source.database, DatasourceRules.parseOptions(source.options)),
                 source.username, password, source.schema,
                 kind == SourceAdmission.Kind.TEST ? (temporaryTest ? 1 : businessSettings.testPoolSize()) : businessSettings.maximumPoolSize(),
                 kind == SourceAdmission.Kind.TEST ? 0 : businessSettings.minimumIdle(), businessSettings.connectionWaitMs());
@@ -918,14 +918,14 @@ public final class Platform implements AutoCloseable {
         Instant started = Instant.now();
         ProbeCandidate candidate = catalogRead(current -> {
             Source source = existingId.isBlank() ? null : current.requireSource(existingId);
-            return new ProbeCandidate(current.draft(body, source), source == null ? null : source.configVersion);
+            return new ProbeCandidate(DatasourceRules.draft(body, source, current.secrets), source == null ? null : source.configVersion);
         });
-        Draft draft = candidate.draft;
-        String label = draft.name.isBlank() ? draft.host : draft.name;
+        DatasourceRules.Draft draft = candidate.draft;
+        String label = draft.name().isBlank() ? draft.host() : draft.name();
         ConnectionTester.Probe probe;
-        String admissionId = existingId.isBlank() ? "probe:" + fingerprint(draft) : existingId;
+        String admissionId = existingId.isBlank() ? "probe:" + DatasourceRules.fingerprint(draft) : existingId;
         try (var lease = sourceAdmission.acquire(admissionId, SourceAdmission.Kind.TEST, System.nanoTime() + 5_000_000_000L)) {
-            probe = connections.test(new ConnectionTester.Request(draft.host, draft.port, draft.database, draft.schema, draft.username, draft.password, parseOptions(draft.options)));
+            probe = connections.test(new ConnectionTester.Request(draft.host(), draft.port(), draft.database(), draft.schema(), draft.username(), draft.password(), DatasourceRules.parseOptions(draft.options())));
         }
         if (!probe.ok() || !probe.live()) {
             note("datasource.test", label, "failed");
@@ -939,20 +939,19 @@ public final class Platform implements AutoCloseable {
         }
         synchronized (this) {
             // Proofs that began before an explicit invalidation cannot reactivate that configuration.
-            proofs.add(new Proof(fingerprint(draft), started));
-            while (proofs.size() > 256) proofs.remove(0);
+            proofs.record(draft, started);
         }
         note("datasource.test", label, "connected");
         return Map.of("ok", true);
     }
 
-    private record ProbeCandidate(Draft draft, Long revision) {}
+    private record ProbeCandidate(DatasourceRules.Draft draft, Long revision) {}
 
     private synchronized Map<String, Object> createSourceLocal(JsonNode body) {
-        Draft draft = draft(body, null);
+        DatasourceRules.Draft draft = DatasourceRules.draft(body, null, secrets);
         Source source = new Source(id(), draft, now());
-        source.passwordCipher = secrets.encrypt(draft.password);
-        applyProof(source, draft);
+        source.passwordCipher = secrets.encrypt(draft.password());
+        proofs.apply(source, draft, TAIPEI, STAMP);
         sources.add(source);
         note("datasource.create", source.name, source.status);
         save();
@@ -964,29 +963,29 @@ public final class Platform implements AutoCloseable {
         Source source = sourceSnapshot(id);
         requireCurrentRowVersion(body, source.rowVersion);
         long updatedVersion = nextRowVersion(source.rowVersion);
-        Draft draft = draft(body, source);
-        boolean materialChanged = changed(source, draft);
+        DatasourceRules.Draft draft = DatasourceRules.draft(body, source, secrets);
+        boolean materialChanged = DatasourceRules.changed(source, draft, secrets);
         if (materialChanged) source.configVersion++;
         source.rowVersion = updatedVersion;
-        source.name = draft.name;
-        source.dbType = draft.dbType;
-        source.host = draft.host;
-        source.port = draft.port;
-        source.database = draft.database;
-        source.schema = draft.schema;
-        source.username = draft.username;
-        source.options = draft.options;
-        source.passwordCipher = secrets.encrypt(draft.password);
+        source.name = draft.name();
+        source.dbType = draft.dbType();
+        source.host = draft.host();
+        source.port = draft.port();
+        source.database = draft.database();
+        source.schema = draft.schema();
+        source.username = draft.username();
+        source.options = draft.options();
+        source.passwordCipher = secrets.encrypt(draft.password());
         source.updatedAt = now();
         if (!materialChanged) {
-            Proof proof = proofAfter(draft, source.invalidatedAt);
+            ConnectionProofs.Proof proof = proofs.after(draft, source.invalidatedAt);
             if (proof != null) {
                 source.status = "connected";
                 source.connectedAt = now();
                 source.forceStale = false;
             } else if (source.forceStale) source.status = "stale";
         } else {
-            Proof proof = proofAfter(draft, source.invalidatedAt);
+            ConnectionProofs.Proof proof = proofs.after(draft, source.invalidatedAt);
             if (proof == null) {
                 boolean hadSuccess = source.connectedAt != null || "connected".equals(source.status) || source.forceStale;
                 source.status = hadSuccess ? "stale" : "untested";
@@ -2253,7 +2252,7 @@ public final class Platform implements AutoCloseable {
     }
 
     /** JSON catalogs written before editing versions existed inherit their previous stable version. */
-    private static long storedRowVersion(JsonNode node, long fallback) {
+    static long storedRowVersion(JsonNode node, long fallback) {
         JsonNode value = node.get("rowVersion");
         return value == null || value.isNull() ? Math.max(1L, fallback) : validRowVersion(value);
     }
@@ -2947,80 +2946,6 @@ public final class Platform implements AutoCloseable {
         return List.copyOf(params);
     }
 
-    private void applyProof(Source source, Draft draft) {
-        Proof proof = proofAfter(draft, source.invalidatedAt);
-        if (proof == null) source.status = "untested";
-        else {
-            source.status = "connected";
-            source.connectedAt = STAMP.format(proof.at.atZone(TAIPEI));
-            source.forceStale = false;
-        }
-    }
-
-    private Proof proofAfter(Draft draft, Instant after) {
-        String fingerprint = fingerprint(draft);
-        Proof found = null;
-        for (Proof proof : proofs) {
-            if (!proof.fingerprint.equals(fingerprint)) continue;
-            if (after != null && !proof.at.isAfter(after)) continue;
-            found = proof;
-        }
-        return found;
-    }
-
-    private boolean changed(Source source, Draft draft) {
-        boolean passwordSame = draft.password.equals(secrets.decrypt(source.passwordCipher));
-        return !source.host.equals(draft.host) || source.port != draft.port || !source.database.equals(draft.database) || !source.schema.equals(draft.schema) || !source.username.equals(draft.username) || !source.options.equals(draft.options) || !source.dbType.equals(draft.dbType) || !passwordSame;
-    }
-
-    private Draft draft(JsonNode body, Source current) {
-        String name = requiredName(body, "数据源名称");
-        String dbType = body.path("dbType").asString("postgresql").trim().toLowerCase();
-        if (!dbType.equals("postgresql")) throw RuleException.bad("这一版只接 PostgreSQL", "dbType");
-        String host = body.path("host").asString(current == null ? "" : current.host).trim();
-        int port = body.path("port").isNumber() ? body.path("port").asInt() : current == null ? 5432 : current.port;
-        String database = body.path("database").asString(current == null ? "" : current.database).trim();
-        String schema = body.path("schema").asString(current == null ? "public" : current.schema).trim();
-        String username = body.path("username").asString(current == null ? "" : current.username).trim();
-        boolean passwordGiven = body.path("password").isString() && !body.path("password").asString().isEmpty();
-        String password = passwordGiven ? body.path("password").asString() : current == null ? "" : secrets.decrypt(current.passwordCipher);
-        if (password.isBlank()) throw RuleException.bad("口令不能为空", "password");
-        String options = body.path("options").isString() || body.path("options").isMissingNode() || body.path("options").isNull() ? body.path("options").asString("") : throwOptions();
-        PgConnections.requireSafe(host, port, database, schema, username);
-        parseOptions(options);
-        return new Draft(name, dbType, host, port, database, schema, username, password, options.trim());
-    }
-
-    private static String throwOptions() { throw RuleException.bad("选项要写成 key=value", "options"); }
-
-    private static Map<String, String> parseOptions(String raw) {
-        Map<String, String> options = new LinkedHashMap<>();
-        if (raw == null || raw.isBlank()) return options;
-        for (String part : raw.split("[,;\\n]")) {
-            String item = part.trim();
-            if (item.isEmpty()) continue;
-            int eq = item.indexOf('=');
-            if (eq <= 0) throw RuleException.bad("选项要写成 key=value", "options");
-            String key = item.substring(0, eq).trim();
-            String value = item.substring(eq + 1).trim();
-            if (!Set.of("sslmode", "connectTimeout", "socketTimeout", "ApplicationName", "tcpKeepAlive").contains(key)) {
-                throw RuleException.bad("不接受这个连接选项", "options");
-            }
-            options.put(key, value);
-        }
-        return options;
-    }
-
-    private static String fingerprint(Draft draft) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            String material = String.join("\n", draft.dbType, draft.host, String.valueOf(draft.port), draft.database, draft.schema, draft.username, draft.password, draft.options);
-            return Base64.getEncoder().encodeToString(digest.digest(material.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
     private static boolean publishedConfigMatches(Endpoint endpoint) {
         PublishedSnapshot snap = endpoint.publishedSnapshot;
         return snap != null && ConfigFingerprint.of(endpoint).equals(ConfigFingerprint.of(snap));
@@ -3056,16 +2981,7 @@ public final class Platform implements AutoCloseable {
         return view;
     }
 
-    private Map<String, Object> sourceView(Source source) {
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("rowVersion", source.rowVersion);
-        view.put("id", source.id); view.put("name", source.name); view.put("dbType", source.dbType);
-        view.put("host", source.host); view.put("port", source.port); view.put("database", source.database);
-        view.put("schema", source.schema); view.put("username", source.username); view.put("options", source.options);
-        view.put("status", source.status); view.put("connectedAt", source.connectedAt); view.put("references", referenceViews(source));
-        view.put("createdAt", source.createdAt); view.put("updatedAt", source.updatedAt);
-        return view;
-    }
+    private Map<String, Object> sourceView(Source source) { return DatasourceRules.view(source, referenceViews(source)); }
 
     private List<Map<String, Object>> referenceViews(Source source) {
         List<Map<String, Object>> refs = new ArrayList<>();
@@ -3220,17 +3136,7 @@ public final class Platform implements AutoCloseable {
         return copy;
     }
 
-    private synchronized Source sourceSnapshot(String id) {
-        Source current = requireSource(id);
-        Source copy = new Source(current.id,current.name,current.dbType,current.host,current.port,current.database,current.schema,
-                current.username,current.options,current.status,current.connectedAt,current.createdAt,current.updatedAt);
-        copy.passwordCipher = current.passwordCipher;
-        copy.configVersion = current.configVersion;
-        copy.rowVersion = current.rowVersion;
-        copy.forceStale = current.forceStale;
-        copy.invalidatedAt = current.invalidatedAt;
-        return copy;
-    }
+    private synchronized Source sourceSnapshot(String id) { return DatasourceRules.copy(requireSource(id)); }
 
     /** Detached authoritative credentials; auxiliary reads never hold the full catalog transaction or monitor. */
     public com.lingye.server.metadata.MetadataSource metadataSource(String id) {
@@ -3238,7 +3144,7 @@ public final class Platform implements AutoCloseable {
         if (!"PostgreSQL".equalsIgnoreCase(source.dbType)) throw RuleException.bad("表结构读取只支持 PostgreSQL");
         return new com.lingye.server.metadata.MetadataSource(source.id, source.configVersion,
                 source.host, source.port, source.database, source.schema, source.username,
-                secrets.decrypt(source.passwordCipher), parseOptions(source.options));
+                secrets.decrypt(source.passwordCipher), DatasourceRules.parseOptions(source.options));
     }
 
     private Source requireSource(String id) { return sources.stream().filter(source -> source.id.equals(id)).findFirst().orElseThrow(() -> RuleException.notFound("数据源不存在")); }
@@ -3250,7 +3156,7 @@ public final class Platform implements AutoCloseable {
         return code;
     }
 
-    private static String requiredName(JsonNode body, String label) { String name = body.path("name").asString("").trim(); if (!NAME.matcher(name).matches()) throw RuleException.bad(label + "只接受 1 到 40 个字母、数字、_、-", "name"); return name; }
+    static String requiredName(JsonNode body, String label) { String name = body.path("name").asString("").trim(); if (!NAME.matcher(name).matches()) throw RuleException.bad(label + "只接受 1 到 40 个字母、数字、_、-", "name"); return name; }
     private static List<String> strings(Object value) { if (!(value instanceof List<?> list)) return List.of(); return list.stream().map(String::valueOf).toList(); }
     private static String now() { return STAMP.format(Instant.now().atZone(TAIPEI)); }
     private static String id() { return java.util.UUID.randomUUID().toString(); }
@@ -3298,15 +3204,7 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private Source sourceNode(JsonNode node) {
-            Source source = new Source(node.path("id").asString(), node.path("name").asString(), node.path("dbType").asString(), node.path("host").asString(), node.path("port").asInt(), node.path("database").asString(), node.path("schema").asString(), node.path("username").asString(), node.path("options").asString(""), node.path("status").asString(), node.path("connectedAt").isNull() ? null : node.path("connectedAt").asString(), node.path("createdAt").asString(), node.path("updatedAt").asString());
-            source.passwordCipher = node.path("passwordCipher").asString();
-            source.forceStale = node.path("forceStale").asBoolean(false);
-            source.configVersion = node.path("configVersion").asLong(1);
-            source.rowVersion = storedRowVersion(node, source.configVersion);
-            source.invalidatedAt = node.path("invalidatedAt").isNull() || node.path("invalidatedAt").asString().isBlank() ? null : Instant.parse(node.path("invalidatedAt").asString());
-        return source;
-    }
+    private Source sourceNode(JsonNode node) { return DatasourceRules.fromNode(node); }
 
     private Endpoint endpointNode(JsonNode node) {
         List<Param> params = params(node.path("params"), false);
@@ -3821,7 +3719,7 @@ public final class Platform implements AutoCloseable {
 
     public static final class Source {
         public final String id; public String name; public String dbType; public String host; public int port; public String database; public String schema; public String username; public String options; public long configVersion = 1; public long rowVersion = 1L; public String passwordCipher = ""; public String status = "untested"; public boolean forceStale; public Instant invalidatedAt; public String connectedAt; public final String createdAt; public String updatedAt;
-        Source(String id, Draft draft, String now) { this(id, draft.name, draft.dbType, draft.host, draft.port, draft.database, draft.schema, draft.username, draft.options, "untested", null, now, now); }
+        Source(String id, DatasourceRules.Draft draft, String now) { this(id, draft.name(), draft.dbType(), draft.host(), draft.port(), draft.database(), draft.schema(), draft.username(), draft.options(), "untested", null, now, now); }
         Source(String id, String name, String dbType, String host, int port, String database, String schema, String username, String options, String status, String connectedAt, String createdAt, String updatedAt) { this.id = id; this.name = name; this.dbType = dbType; this.host = host; this.port = port; this.database = database; this.schema = schema; this.username = username; this.options = options; this.status = status; this.connectedAt = connectedAt; this.createdAt = createdAt; this.updatedAt = updatedAt; }
     }
 
@@ -3851,8 +3749,6 @@ public final class Platform implements AutoCloseable {
             return text + "]";
         }
     }
-    private record Draft(String name, String dbType, String host, int port, String database, String schema, String username, String password, String options) {}
-    private record Proof(String fingerprint, Instant at) {}
     /** 只在 Java 传输层使用，禁止写进业务响应。 */
     public record InvocationResponse(int status, Object body) {}
     private static final class CallHit {
