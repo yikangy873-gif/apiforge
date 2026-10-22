@@ -48,6 +48,14 @@ const emit = defineEmits<{
   (e: 'update:composerText', val: string): void
 }>()
 
+/** 任务失败原因已作为助手消息出现在对话里时，不再重复一条红色横幅；带重试按钮的连接类错误仍显示横幅。 */
+const showTaskErrorBanner = computed(() => {
+  if (!props.taskError) return false
+  if (props.canRetryPending || props.canRetryPolling) return true
+  const last = props.messages[props.messages.length - 1]
+  return !(last?.role === 'assistant' && (last as ChatMessageAssistant).status === 'failed' && last.content === props.taskError)
+})
+
 const isComposing = ref(false)
 const showRequirements = ref(false)
 const showRequestCard = ref(false)
@@ -328,7 +336,7 @@ function getDisplayChangeSummary(msg: ChatMessageAssistant): string[] {
       </div>
 
       <!-- Task Error Banner -->
-      <div v-if="taskError" class="task-error-box" role="alert">
+      <div v-if="showTaskErrorBanner" class="task-error-box" role="alert">
         <AlertCircle :size="16" />
         <div class="error-info">
           <div class="error-text">{{ taskError }}</div>

@@ -80,7 +80,7 @@ public final class SqlJoinPlan {
         require(new HashSet<>(ordered).equals(mappings.keySet()), "QUERY_PLAN_INVALID", "计划必须完整映射响应行中的全部字段，不得遗漏或新增");
         JsonNode row = SqlPlanResponse.sampleRow(context);
         if (row != null) for (String name : ordered) {
-            JsonNode value = row.path(name); String actual = type(mappings.get(name).metadata().path("type").asString()).valueType();
+            JsonNode value = row.path(name); String actual = outputType(mappings.get(name).metadata().path("type").asString()).valueType();
             if (!value.isNull() && !(value.isNumber() && Set.of("integer", "number").contains(actual)) && !scalarType(value).equals(actual))
                 return clarification(context, "返回示例字段类型与所选数据库列不一致，请确认映射或调整示例；程序不会擅自转换业务值");
         }
@@ -98,14 +98,15 @@ public final class SqlJoinPlan {
         var response = proposal.putObject("responseContract").put("shape", "array"); var responseFields = response.putArray("fields");
         var outputFields = proposal.putArray("outputFields"); var projections = new ArrayList<String>();
         for (String name : ordered) {
-            Source source = mappings.get(name); projections.add(reference(source, aliases) + " AS " + quote(name));
-            outputFields.add(name); responseFields.addObject().put("name", name).put("valueType", type(source.metadata().path("type").asString()).valueType());
+            Source source = mappings.get(name); String raw = source.metadata().path("type").asString();
+            projections.add(outputExpression(reference(source, aliases), raw) + " AS " + quote(name));
+            outputFields.add(name); responseFields.addObject().put("name", name).put("valueType", outputType(raw).valueType());
         }
         var predicates = new ArrayList<String>(); var parameterNames = new HashSet<String>();
         for (var entry : paths.entrySet()) {
             String path = entry.getKey(), name = path.replace('.', '_'); Source source = filters.get(path);
             require(safeName(name) && parameterNames.add(name), "QUERY_PLAN_INVALID", "请求路径不能生成唯一安全参数名，请调整路径");
-            String valueType = scalarType(entry.getValue()); DbType db = type(source.metadata().path("type").asString());
+            String valueType = scalarType(entry.getValue()); DbType db = conditionType(source.name(), source.metadata().path("type").asString(), "查询条件");
             String bind = ":" + name;
             if (!valueType.equals(db.valueType())) {
                 require(valueType.equals("string") || valueType.equals("integer") && db.valueType().equals("number"), "QUERY_PLAN_INVALID", "请求参数类型不能安全映射数据库列");
@@ -189,7 +190,8 @@ public final class SqlJoinPlan {
     }
 
     private static boolean compatible(Source left, Source right) {
-        String a = type(left.metadata().path("type").asString()).valueType(), b = type(right.metadata().path("type").asString()).valueType();
+        String a = conditionType(left.name(), left.metadata().path("type").asString(), "关联条件").valueType();
+        String b = conditionType(right.name(), right.metadata().path("type").asString(), "关联条件").valueType();
         return a.equals(b) || Set.of("integer", "number").contains(a) && Set.of("integer", "number").contains(b);
     }
 

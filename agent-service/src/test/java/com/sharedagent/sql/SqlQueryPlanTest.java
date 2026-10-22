@@ -138,4 +138,36 @@ class SqlQueryPlanTest {
         assertEquals("string",out.path("proposal").path("parameters").get(0).path("valueType").asString());
         assertTrue(new SqlProposalValidator().validate(c,out).isEmpty());
     }
+    static ObjectNode withUnsupportedColumn() {
+        var c=context();
+        ((ObjectNode)c.path("tables").get(0)).withArray("columns").addObject().put("name","updated_at").put("type","timestamp with time zone")
+            .put("nullable",true).put("primaryKey",false).put("unique",false);
+        c.withObject("examples").put("responseJson","{\"code\":200,\"success\":true,\"data\":{\"resultCode\":\"0\",\"resultMessage\":\"处理成功\",\"info\":[{\"staffName\":\"示例\",\"staffCode\":\"DEMO\",\"staffId\":42,\"updatedAt\":\"2026-10-22 10:00:00+08\"}]},\"msg\":\"操作成功\"}");
+        return c;
+    }
+    @Test void unsupportedColumnTypesAreReturnedAsTextInsteadOfFailingTheQuery() {
+        var c=withUnsupportedColumn();var p=plan();p.withArray("fields").addObject().put("column","updated_at").put("outputField","updatedAt");
+        var result=compile(c,p);assertEquals("proposed",result.path("status").asString());
+        var proposal=result.path("proposal");
+        assertTrue(proposal.path("sql").asString().contains("CAST(\"updated_at\" AS pg_catalog.text) AS \"updatedAt\""),proposal.path("sql").asString());
+        assertTrue(proposal.path("sql").asString().contains("\"staff_name\" AS \"staffName\""),"支持的类型不加转换");
+        assertEquals("string",proposal.path("responseContract").path("fields").get(3).path("valueType").asString());
+        assertEquals(java.util.List.of(),new SqlProposalValidator().validate(c,result),"文本输出要能通过 SQL 静态校验");
+    }
+    @Test void unsupportedColumnUsedAsFilterNamesTheColumnAndType() {
+        var c=withUnsupportedColumn();c.withObject("examples").put("requestJson","{\"updatedAt\":\"2026-10-22\"}");
+        var p=plan();p.withArray("fields").addObject().put("column","updated_at").put("outputField","updatedAt");
+        p.putArray("filters").addObject().put("column","updated_at").put("requestPath","updatedAt");
+        var error=assertThrows(ModelException.class,()->compile(c,p));
+        assertEquals("QUERY_PLAN_INVALID",error.code());
+        assertEquals("列 updated_at（类型 timestamp with time zone）暂不支持作为查询条件，请换一个字段",error.getMessage());
+    }
+    @Test void onlyWholeColumnToTextCastIsAllowedInOutput() {
+        var c=context();
+        assertDoesNotThrow(()->new SqlAstValidator(c).validate("SELECT CAST(\"phone\" AS pg_catalog.text) AS \"p\" FROM \"ids_busi\".\"bfm_staff\" WHERE \"staff_id\" = :id"));
+        for(String sql:java.util.List.of(
+                "SELECT CAST(\"phone\" AS pg_catalog.int8) AS \"p\" FROM \"ids_busi\".\"bfm_staff\" WHERE \"staff_id\" = :id",
+                "SELECT \"phone\" AS \"p\" FROM \"ids_busi\".\"bfm_staff\" WHERE CAST(\"phone\" AS pg_catalog.text) = :id"))
+            assertThrows(RuntimeException.class,()->new SqlAstValidator(c).validate(sql),sql);
+    }
 }

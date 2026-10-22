@@ -111,14 +111,14 @@ public final class SqlQueryPlan {
         require(new HashSet<>(ordered).equals(byField.keySet()),"QUERY_PLAN_INVALID","计划必须完整映射响应行的全部字段，不得遗漏或新增");
         var sample=SqlPlanResponse.sampleRow(c);
         if(sample!=null)for(String name:ordered) {
-            var value=sample.path(name);String actual=type(columns.get(byField.get(name)).path("type").asString()).valueType();
+            var value=sample.path(name);String actual=outputType(columns.get(byField.get(name)).path("type").asString()).valueType();
             if(!value.isNull() && !(value.isNumber() && Set.of("integer","number").contains(actual)) && !scalarType(value).equals(actual))
                 return clarification(c,"返回示例的字段类型与所选数据库列类型不一致，请确认字段映射或调整返回示例；程序不会擅自转换业务值。");
         }
         var out=base(c,"proposed");var p=out.putObject("proposal");
         var parameters=p.putArray("parameters");var response=p.putObject("responseContract").put("shape","array");var fields=response.putArray("fields");var outputFields=p.putArray("outputFields");
         var projections=new ArrayList<String>();
-        for(String name:ordered){String col=byField.get(name);projections.add(quote(col)+" AS "+quote(name));outputFields.add(name);fields.addObject().put("name",name).put("valueType",type(columns.get(col).path("type").asString()).valueType());}
+        for(String name:ordered){String col=byField.get(name),raw=columns.get(col).path("type").asString();projections.add(outputExpression(quote(col),raw)+" AS "+quote(name));outputFields.add(name);fields.addObject().put("name",name).put("valueType",outputType(raw).valueType());}
         var filters=new LinkedHashMap<String,String>();
         for(var filter:plan.path("filters")){
             String path=filter.path("requestPath").asString(),col=filter.path("column").asString();
@@ -131,7 +131,7 @@ public final class SqlQueryPlan {
         for(var entry:paths.entrySet()){
             String path=entry.getKey(),col=filters.get(path),name=path.replace('.','_');
             require(safeName(name)&&names.add(name),"QUERY_PLAN_INVALID","请求路径不能生成唯一安全参数名，请调整路径");
-            String valueType=scalarType(entry.getValue());DbType db=type(columns.get(col).path("type").asString());
+            String valueType=scalarType(entry.getValue());DbType db=conditionType(col,columns.get(col).path("type").asString(),"查询条件");
             String bind=":"+name;
             if(!db.valueType().equals(valueType)) {
                 require(valueType.equals("string")||valueType.equals("integer")&&db.valueType().equals("number"),"QUERY_PLAN_INVALID","请求参数类型不能安全映射数据库列，请明确类型");
@@ -174,6 +174,16 @@ public final class SqlQueryPlan {
                 throw fail("QUERY_PLAN_INVALID","数据库列类型不在当前确定性编译支持范围内");
             }
         };
+    }
+    /** 列类型能否被编译器精确识别。 */
+    static boolean supported(String raw){try{type(raw);return true;}catch(ValidationFailure e){return false;}}
+    /** 输出列：识别不了的类型（如 timestamptz、json、数组）整体按文本返回，查询照常生成。 */
+    static DbType outputType(String raw){return supported(raw)?type(raw):new DbType("string","text");}
+    static String outputExpression(String reference,String raw){return supported(raw)?reference:"CAST("+reference+" AS pg_catalog.text)";}
+    /** 作为查询或关联条件的列必须能精确比较；识别不了的类型点名列和类型，便于用户换字段。 */
+    static DbType conditionType(String column,String raw,String usage){
+        if(!supported(raw))throw fail("QUERY_PLAN_INVALID","列 "+column+"（类型 "+raw+"）暂不支持作为"+usage+"，请换一个字段");
+        return type(raw);
     }
     static String scalarType(JsonNode n){return n.isString()?"string":n.isIntegralNumber()?"integer":n.isNumber()?"number":n.isBoolean()?"boolean":"null";}
     static Map<String,JsonNode> requestPaths(JsonNode c){var request=SqlExampleContract.parse(c).request();return request==null?new LinkedHashMap<>():SqlExampleContract.requestPaths(request,"",new LinkedHashMap<>());}

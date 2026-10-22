@@ -106,7 +106,7 @@ final class SqlAstValidator {
         Expr projection = Expr.empty();
         for (SelectItem<?> item : plain.getSelectItems()) {
             guard(item, "expression", "alias");
-            Expr info = expression(item.getExpression(), scope, depth + 1);
+            Expr info = projection(item.getExpression(), scope, depth + 1);
             String name = alias(item.getAlias());
             if (name == null && item.getExpression() instanceof Column col) name = identifier(col.getColumnName());
             require(name != null && !name.isBlank(), "OUTPUT_ALIAS", "计算输出必须提供显式别名");
@@ -190,6 +190,18 @@ final class SqlAstValidator {
             scope.add("alias:" + alias, new Source(++sourceSequence, new LinkedHashSet<>(query.columns), Set.of(), query.atMostOne));
         } else throw fail("UNVERIFIED_FROM", "尚未验证 FROM 节点 " + from.getClass().getSimpleName());
     }
+    /** 输出项允许把真实列整体转成文本（编译器对识别不了的列类型这样返回）；其他转换仍只允许命名参数。 */
+    private Expr projection(Expression expression, Scope scope, int depth) {
+        if (expression instanceof CastExpression cast && cast.getLeftExpression() instanceof Column && cast.getColDataType() != null
+                && (cast.keyword == null || "CAST".equalsIgnoreCase(cast.keyword))
+                && "pg_catalog.text".equalsIgnoreCase(cast.getColDataType().getDataType())) {
+            guard(cast, "keyword", "leftExpression", "colDataType", "isImplicitCast");
+            guard(cast.getColDataType(), "dataType");
+            return expression(cast.getLeftExpression(), scope, depth + 1);
+        }
+        return expression(expression, scope, depth);
+    }
+
     private Expr expression(Expression expression, Scope scope, int depth) {
         if (expression == null) return Expr.empty();
         budget(depth);

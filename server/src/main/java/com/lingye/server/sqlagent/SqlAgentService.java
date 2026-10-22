@@ -388,17 +388,29 @@ public final class SqlAgentService implements AutoCloseable {
         // Explicit projection prevents accidental server-only context or credentials from reaching the browser.
         for (String key : List.of("id", "agentId", "contractVersion", "artifactType", "status", "createdAt", "updatedAt", "deadline", "expiresAt", "modelProfileId", "modelVersion", "sourceRevision", "contextDigest", "round", "errorCode", "result", "validation"))
             if (remote.has(key)) result.set(key, remote.path(key).deepCopy());
-        if (remote.hasNonNull("errorMessage")) result.put("errorMessage", safeTaskFailure(remote));
+        if (remote.hasNonNull("errorMessage")) result.put("errorMessage", safeTaskFailure(remote, snapshot));
         result.set("contextTables", snapshot.prepared.contextTables);
         if (snapshot.cancelled) { result.put("status", "cancelled"); result.remove("result"); }
         return result;
     }
-    private static String safeTaskFailure(ObjectNode remote) {
+    /** 编译器点名列的原因；只有列名与类型都出自本次发给 Agent 的表结构时，才把具体原因转给页面。 */
+    private static final java.util.regex.Pattern NAMED_COLUMN = java.util.regex.Pattern.compile(
+            "列 ([A-Za-z_][A-Za-z0-9_$]{0,62})（类型 ([A-Za-z0-9 _(),.\\[\\]]{1,64})）暂不支持作为(查询条件|关联条件)，请换一个字段");
+    private static final String PLAN_INVALID = "生成的查询计划未通过校验，请核对所选表、请求和返回 JSON 后重新生成。你的输入已保留。";
+    static String planFailure(String message, JsonNode contextTables) {
+        var matcher = NAMED_COLUMN.matcher(message == null ? "" : message);
+        if (!matcher.matches()) return PLAN_INVALID;
+        for (JsonNode table : contextTables) for (JsonNode column : table.path("columns"))
+            if (matcher.group(1).equals(column.path("name").asString()) && matcher.group(2).equals(column.path("type").asString()))
+                return "列 " + matcher.group(1) + "（类型 " + matcher.group(2) + "）暂不支持作为" + matcher.group(3) + "，请换一个字段后重新生成。你的输入已保留。";
+        return PLAN_INVALID;
+    }
+    private static String safeTaskFailure(ObjectNode remote, Snapshot snapshot) {
         switch (remote.path("errorCode").asString()) {
             case "MODEL_TIMEOUT": return "模型响应超时，你的输入已保留，请稍后重新生成。";
             case "MODEL_INCOMPLETE": return "模型输出未完成或被截断，你的输入已保留，请重新生成。";
             case "MODEL_TRANSPORT_ERROR": return "模型连接中断，你的输入已保留，请稍后重试。";
-            case "QUERY_PLAN_INVALID": return "生成的查询计划未通过校验，请核对所选表、请求和返回 JSON 后重新生成。你的输入已保留。";
+            case "QUERY_PLAN_INVALID": return planFailure(remote.path("errorMessage").asString(), snapshot.prepared.request.path("context").path("tables"));
             case "QUERY_PLAN_UNSUPPORTED": return "当前查询计划暂不支持这类需求，请简化为受支持的查询，或在工作台手动配置。你的输入已保留。";
             default: break;
         }
@@ -408,7 +420,7 @@ public final class SqlAgentService implements AutoCloseable {
             // Only fixed local messages cross this boundary; upstream messages may contain private context.
             for (JsonNode diagnostic : remote.path("diagnostics")) {
                 switch (diagnostic.path("code").asString()) {
-                    case "QUERY_PLAN_INVALID": return "生成的查询计划未通过校验，请核对所选表、请求和返回 JSON 后重新生成。你的输入已保留。";
+                    case "QUERY_PLAN_INVALID": return PLAN_INVALID;
                     case "QUERY_PLAN_UNSUPPORTED": return "当前查询计划暂不支持这类需求，请简化为受支持的查询，或在工作台手动配置。你的输入已保留。";
                     case "GROOVY_SYNTAX": return "生成的 Groovy 返回脚本语法无效，请重新生成完整脚本，检查括号和引号是否闭合。";
                     case "GROOVY_UNSUPPORTED": return "生成的 Groovy 返回脚本含不支持的语法，请按受限数据转换规则重新生成。";

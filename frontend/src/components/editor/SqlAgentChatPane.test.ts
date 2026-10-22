@@ -205,6 +205,14 @@ describe('SqlAgentChatPane keyboard and composition behavior', () => {
     expect(emitted.filter(e => e.event === 'retryPolling')).toHaveLength(0)
   })
 
+  it('does not repeat a terminal failure as a banner once it is shown in the conversation', () => {
+    const reason = '列 updated_at（类型 timestamp with time zone）暂不支持作为查询条件，请换一个字段后重新生成。你的输入已保留。'
+    const failed = { id: 'a1', role: 'assistant', content: reason, timestamp: 1, status: 'failed', taskId: 't1' }
+    expect(mountPane({ taskError: reason, taskErrorCode: 'QUERY_PLAN_INVALID', messages: [failed] }).state.showTaskErrorBanner.value).toBe(false)
+    expect(mountPane({ taskError: '轮询网络异常', canRetryPolling: true, messages: [failed] }).state.showTaskErrorBanner.value).toBe(true)
+    expect(mountPane({ taskError: '创建失败 (503)', messages: [] }).state.showTaskErrorBanner.value).toBe(true)
+  })
+
   it('isolates role classes to message-user/message-assistant to avoid colliding with global .user', () => {
     // 1. Template isolation: ensure :class="`message-${msg.role}`" is used, NOT :class="msg.role"
     expect(descriptor.template?.content).toContain(':class="`message-${msg.role}`"')
