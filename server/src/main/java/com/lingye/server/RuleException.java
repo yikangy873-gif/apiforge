@@ -97,16 +97,19 @@ public final class RuleException extends RuntimeException {
         return copy;
     }
 
-    /** 对齐 03-接口契约错误码。 */
+    /** 对齐 03-接口契约错误码；正式调用的对外口径见 docs/设计/2026-10-22-对外调用错误规范.md。 */
     public String resolvedCode() {
         if (code != null && !code.isBlank()) return code;
         if (details.containsKey("blockReasons")) return "PUBLISH_BLOCKED";
         return switch (status) {
             case 404 -> "NOT_FOUND";
+            case 405 -> "METHOD_NOT_ALLOWED";
             case 409 -> "VERSION_CONFLICT";
+            case 413 -> "PAYLOAD_TOO_LARGE";
+            case 429 -> "BUSY";
             case 503 -> "DATASOURCE_UNAVAILABLE";
-            case 504 -> "VALIDATION";
-            default -> "VALIDATION";
+            case 504 -> "TIMEOUT";
+            default -> status >= 500 ? "INTERNAL" : "VALIDATION";
         };
     }
 }

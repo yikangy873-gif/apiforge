@@ -36,7 +36,7 @@ class RouteCacheRecoveryTest {
         try (var coordinator = new RouteCacheRecoveryCoordinator(repo, restarted)) {
             assertTrue(coordinator.recoverNow().cacheReady());
             assertEquals(2, restarted.resolve("/current").path("version").asInt());
-            assertEquals(400, assertThrows(RuleException.class, () -> restarted.resolve("/old")).status);
+            assertEquals(404, assertThrows(RuleException.class, () -> restarted.resolve("/old")).status);
             assertNull(repo.intent); assertFalse(restarted.recoveryPending());
         }
     }

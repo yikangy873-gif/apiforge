@@ -47,8 +47,8 @@ class TransportRedisCacheTest {
             long logs = ((Number) platform.listCallLogs(null, null, null, "20", "0").get("total")).longValue();
             var hidden = platform.openHttp(InvocationChannel.PUBLIC_HTTP, "POST", "/api/open/cache/echo", "{\"n\":1}", null,
                     Map.of("Idempotency-Key", "cache-key-0001"), "127.0.0.1", "cache-hidden");
-            assertEquals(400, hidden.status(), String.valueOf(hidden.body()));
-            assertEquals("VALIDATION", json.valueToTree(hidden.body()).path("code").asString());
+            assertEquals(404, hidden.status(), String.valueOf(hidden.body()));
+            assertEquals("NOT_FOUND", json.valueToTree(hidden.body()).path("code").asString());
             assertEquals("没有这个接口", json.valueToTree(hidden.body()).path("message").asString());
             assertEquals(logs, ((Number) platform.listCallLogs(null, null, null, "20", "0").get("total")).longValue());
             assertEquals("not_found", String.valueOf(platform.invocationStatus(json.valueToTree(Map.of(

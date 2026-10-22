@@ -97,12 +97,12 @@ class PublishedRouteCacheTest {
     }
 
     @Test
-    void cacheMissIsUnavailableButUnknownPathRemains400(@TempDir Path temp) {
+    void cacheMissIsUnavailableButUnknownPathIsNotFound(@TempDir Path temp) {
         InMemoryPublishedRouteCacheStore store = new InMemoryPublishedRouteCacheStore();
         PublishedRouteCache cache = new PublishedRouteCache(config(), SecretBox.load(temp), JSON, store);
         cache.refreshAfterCommit("/known", () -> JSON.createObjectNode().put("schemaVersion", 2));
         RuleException missing = assertThrows(RuleException.class, () -> cache.resolve("/known-missing"));
-        assertEquals(400, missing.status);
+        assertEquals(404, missing.status);
         cache.invalidateAfterCommit("/known");
         RuleException unavailable = assertThrows(RuleException.class, () -> cache.resolve("/known"));
         assertEquals(503, unavailable.status);

@@ -3,6 +3,7 @@ package com.lingye.server.contract;
 import com.lingye.server.RuleException;
 import com.lingye.server.contract.Platform.InvocationResponse;
 import com.lingye.server.engine.ParamBinder;
+import com.lingye.server.http.PublicBusinessAccess;
 import com.lingye.server.idempotency.ExecutionAttempt;
 import com.lingye.server.sql.ExecutionReport;
 import com.lingye.server.sql.ParameterPolicy;
@@ -143,7 +144,7 @@ final class InvocationService {
             PublishedSnapshot snap = hit.snap;
             Platform.validateBusinessMode(snap.mode, snap.sql, snap.responseScript);
             if (rawBody != null && rawBody.getBytes(StandardCharsets.UTF_8).length > 1_000_000) {
-                throw RuleException.bad("请求过大");
+                throw RuleException.coded(413, "请求过大");
             }
             JsonNode node = parsed != null ? parsed : parseCallBody(rawBody);
             if ("workflow".equals(snap.mode)) {
@@ -156,7 +157,7 @@ final class InvocationService {
             boolean pure = Platform.pureScript(snap.mode, snap.sql, snap.responseScript);
             Source source = null;
             if (!pure) {
-                if (snap.datasourceId == null || snap.datasourceId.isBlank()) throw RuleException.coded(400, "请先选择数据源");
+                if (snap.datasourceId == null || snap.datasourceId.isBlank()) throw misconfigured("请先选择数据源");
                 source = snap.frozenSource != null ? platform.sourceNode(snap.frozenSource) : platform.sourceSnapshot(snap.datasourceId);
                 if (!"connected".equals(Platform.activeStatus(source))) throw RuleException.coded(503, "数据库不可用：数据源还没连接成功");
             }
@@ -165,7 +166,7 @@ final class InvocationService {
                 logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
                 long deadline = platform.execution.operationDeadline(snap.timeoutSec);
                 var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(Platform.payload(node), rawQuery(queryString), safeHeaders, ExecutionResults.workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), platform.execution.publishedSession(source, snap.timeoutSec, deadline, attempt), true, snap.responseEncoding, deadline);
-                if (!result.ok()) throw new RuleException("TIMEOUT".equals(result.code()) ? 504 : "unknown".equals(result.transactionStatus()) ? 500 : 400, result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
+                if (!result.ok()) throw new RuleException(workflowStatus(result.code(), result.transactionStatus()), result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
                 recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), Platform.shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, result.body(), logReservation);
                 return new InvocationResponse(snap.successHttpStatus, result.body());
             }
@@ -246,12 +247,12 @@ final class InvocationService {
     void resolveCall(CallHit hit, String httpMethod, String requestPath, com.lingye.server.http.InvocationChannel channel) {
         synchronized (platform) {
             PublishedRoutes.Choice choice = choose(channel, httpMethod, requestPath);
-            if (choice.key == null || choice.denied) throw RuleException.coded(400, "没有这个接口");
+            if (choice.key == null || choice.denied) throw notFound();
             hit.requestPath = choice.key;
             List<Endpoint> methodHits = choice.methodHits;
             Endpoint wrongMethod = choice.wrongMethod;
             String key = choice.key;
-            if (methodHits.size() > 1) throw RuleException.coded(400, "有多条已发布接口，不能确定调用哪一条。");
+            if (methodHits.size() > 1) throw misconfigured("有多条已发布接口，不能确定调用哪一条。");
             if (methodHits.size() == 1) {
                 Endpoint endpoint = methodHits.get(0);
                 PublishedSnapshot snap = endpoint.publishedSnapshot;
@@ -261,7 +262,7 @@ final class InvocationService {
                 String fullPath = EndpointRoutePolicy.requestPath(hit.app.code, snap.pathMode, snap.path);
                 hit.requestPath = fullPath;
                 if (snap.stamp == null || !snap.stamp.equals(endpoint.publishedStamp)) {
-                    throw RuleException.coded(400, "接口发布快照不一致，请重新发布。");
+                    throw misconfigured("接口发布快照不一致，请重新发布。");
                 }
                 hit.recordable = true;
                 hit.appId = hit.app.id;
@@ -281,7 +282,7 @@ final class InvocationService {
                 hit.endpoint = wrongMethod;
                 hit.snap = snap;
                 hit.requestPath = EndpointRoutePolicy.requestPath(hit.app.code, snap.pathMode, snap.path);
-                throw RuleException.coded(400, "这个接口要用 " + snap.method + " 调用。");
+                throw RuleException.coded(405, "这个接口要用 " + snap.method + " 调用。");
             }
             boolean missingSnap = false;
             Endpoint unpublished = null;
@@ -293,13 +294,13 @@ final class InvocationService {
                 if (item.published && item.publishedSnapshot == null) missingSnap = true;
                 else if (!item.published && unpublished == null) unpublished = item;
             }
-            if (missingSnap) throw RuleException.coded(400, "接口发布快照缺失，请重新发布。");
+            if (missingSnap) throw misconfigured("接口发布快照缺失，请重新发布。");
             if (unpublished != null) {
                 hit.app = callApp(platform.requireApp(unpublished.appId));
                 hit.endpoint = unpublished;
-                throw RuleException.coded(400, "接口还没发布，不能调用。");
+                throw RuleException.coded(404, "接口还没发布，不能调用。");
             }
-            throw RuleException.coded(400, "没有这个接口");
+            throw notFound();
         }
     }
 
@@ -312,8 +313,29 @@ final class InvocationService {
         return PublishedRoutes.choose(state.endpoints, appId -> platform.requireApp(appId).code, channel, httpMethod, requestPath);
     }
 
+    /** 不存在、未发布与发布协议不符对外一律 404，调用方据此判断地址或协议不对。 */
+    static RuleException notFound() {
+        return RuleException.coded(404, PublicBusinessAccess.NOT_FOUND_MESSAGE);
+    }
+
+    /** 已发布配置自身有问题，调用方无法通过修改请求解决。 */
+    static RuleException misconfigured(String message) {
+        return new RuleException(500, message, null, null, null, RuleException.newErrorId(), "ENDPOINT_MISCONFIGURED");
+    }
+
+    /** 流程失败码到状态码：业务断言与参数问题仍是 400，执行、连接、超时与结果未知按服务端故障返回。 */
+    static int workflowStatus(String code, String transactionStatus) {
+        if ("unknown".equals(transactionStatus)) return 500;
+        return switch (code == null ? "" : code) {
+            case "TIMEOUT" -> 504;
+            case "DATASOURCE_UNAVAILABLE" -> 503;
+            case "EXECUTION_FAILED", "UNKNOWN", "INTERNAL" -> 500;
+            default -> 400;
+        };
+    }
+
     InvocationResponse missingInterface() {
-        RuleException err = RuleException.coded(400, "没有这个接口");
+        RuleException err = notFound();
         return new InvocationResponse(err.status, failureShell(null, err));
     }
 

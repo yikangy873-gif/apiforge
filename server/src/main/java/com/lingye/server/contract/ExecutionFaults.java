@@ -32,7 +32,7 @@ final class ExecutionFaults {
     }
 
     static RuleException forReport(ExecutionReport report) {
-        if ("未知".equals(report.outcome())) return RuleException.coded(500, "结果未知，没有自动重试。");
+        if ("未知".equals(report.outcome())) return failed(500, "结果未知，没有自动重试。", "TRANSACTION_UNKNOWN");
         if (resultBudgetLimit(report.limit()))
             return RuleException.limit(report.limit(), sanitizeClientMessage(report.error())).withErrorId();
         if (report.limit() != null) {
@@ -40,15 +40,19 @@ final class ExecutionFaults {
                 case "超时" -> timeout();
                 case "返回条数" -> RuleException.coded(400, report.error());
                 case "影响行数" -> RuleException.coded(400, "超过的是写入影响行数");
-                default -> RuleException.coded(500, report.error() == null || report.error().isBlank() ? "调用失败，已回滚" : sanitizeClientMessage(report.error()));
+                default -> failed(500, report.error() == null || report.error().isBlank() ? "调用失败，已回滚" : sanitizeClientMessage(report.error()), "EXECUTION_FAILED");
             };
         }
         String err = report.error() == null ? "" : report.error();
         if (err.contains("连接中断") || err.contains("连接失败") || err.contains("数据库连接")) {
             return RuleException.coded(503, "数据库连接失败");
         }
-        if (looksLikeSyntax(err)) return RuleException.coded(500, "SQL 语法错误");
-        if (err.isBlank()) return RuleException.coded(500, "SQL 执行失败");
-        return RuleException.coded(500, sanitizeClientMessage(err));
+        if (looksLikeSyntax(err)) return failed(500, "SQL 语法错误", "EXECUTION_FAILED");
+        if (err.isBlank()) return failed(500, "SQL 执行失败", "EXECUTION_FAILED");
+        return failed(500, sanitizeClientMessage(err), "EXECUTION_FAILED");
+    }
+
+    private static RuleException failed(int status, String message, String code) {
+        return new RuleException(status, message, null, null, null, RuleException.newErrorId(), code);
     }
 }

@@ -120,7 +120,7 @@ class CustomRouteHttpTest {
                 assertEquals(1, json.readTree(got.body()).path("rows").get(0).path("kind").asInt());
                 assertEquals(2, json.readTree(posted.body()).path("rows").get(0).path("kind").asInt());
                 HttpResponse<String> wrong = call(port, "GET", "/api/open/partner/plain", null);
-                assertEquals(400, wrong.statusCode(), wrong.body());
+                assertEquals(405, wrong.statusCode(), wrong.body());
                 assertTrue(wrong.body().contains("POST"), wrong.body());
                 HttpResponse<String> encoded = call(port, "POST", "/partner/orders%2Fhidden", "{}");
                 assertTrue(encoded.statusCode() >= 400, encoded.statusCode() + " " + encoded.body());
@@ -133,7 +133,7 @@ class CustomRouteHttpTest {
                 assertEquals("OLD", json.readTree(missing.body()).path("code").asString());
                 for (String path : List.of("/ops/probe", "/api/open/partner/need")) {
                     HttpResponse<String> tooLarge = call(port, "POST", path, "{\"large\":\"" + "x".repeat(1_000_001) + "\"}");
-                    assertEquals(400, tooLarge.statusCode(), tooLarge.body());
+                    assertEquals(413, tooLarge.statusCode(), tooLarge.body());
                     assertEquals(path.equals("/ops/probe") ? "PROBE" : "OLD", json.readTree(tooLarge.body()).path("code").asString());
                     assertFalse(json.readTree(tooLarge.body()).path("requestId").asString().isBlank());
                     assertTrue(json.readTree(tooLarge.body()).path("message").asString().contains("请求过大"));

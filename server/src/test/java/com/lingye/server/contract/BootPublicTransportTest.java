@@ -52,11 +52,11 @@ class BootPublicTransportTest {
             int httpPort = boot.getBean(PublicHttpConnector.class).port();
             assertTrue(httpsPort > 0 && httpPort > 0);
             HttpResponse<String> httpsOnHttp = post(plain, "http://127.0.0.1:" + httpPort + "/api/open/gate/https", "{}");
-            assertEquals(400, httpsOnHttp.statusCode(), httpsOnHttp.body());
-            assertEquals("VALIDATION", json.readTree(httpsOnHttp.body()).path("code").asString());
+            assertEquals(404, httpsOnHttp.statusCode(), httpsOnHttp.body());
+            assertEquals("NOT_FOUND", json.readTree(httpsOnHttp.body()).path("code").asString());
             assertEquals("没有这个接口", json.readTree(httpsOnHttp.body()).path("message").asString());
             HttpResponse<String> httpOnHttps = post(secure, "https://127.0.0.1:" + httpsPort + "/api/open/gate/http", "{}");
-            assertEquals(400, httpOnHttps.statusCode(), httpOnHttps.body());
+            assertEquals(404, httpOnHttps.statusCode(), httpOnHttps.body());
             assertEquals("没有这个接口", json.readTree(httpOnHttps.body()).path("message").asString());
             assertEquals(200, post(secure, "https://127.0.0.1:" + httpsPort + "/api/open/gate/https", "{}").statusCode());
             assertEquals(200, post(plain, "http://127.0.0.1:" + httpPort + "/api/open/gate/http", "{}").statusCode());

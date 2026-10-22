@@ -60,7 +60,7 @@ class TransportPostgresTest {
                 var allowed = reloaded.openHttp(InvocationChannel.PUBLIC_HTTPS, "POST", "/api/open/pgapp/https", "{}", null, Map.of(), "127.0.0.1", "pg-https");
                 assertEquals(200, allowed.status(), String.valueOf(allowed.body()));
                 var hidden = reloaded.openHttp(InvocationChannel.PUBLIC_HTTP, "POST", "/api/open/pgapp/https", "{}", null, Map.of(), "127.0.0.1", "pg-http");
-                assertEquals(400, hidden.status(), String.valueOf(hidden.body()));
+                assertEquals(404, hidden.status(), String.valueOf(hidden.body()));
                 assertEquals("没有这个接口", json.valueToTree(hidden.body()).path("message").asString());
                 var httpCall = reloaded.openHttp(InvocationChannel.PUBLIC_HTTP, "POST", "/api/open/pgapp/http", "{}", null, Map.of(), "127.0.0.1", "pg-only-http");
                 assertEquals(200, httpCall.status(), String.valueOf(httpCall.body()));

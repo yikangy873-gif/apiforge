@@ -42,7 +42,7 @@ class RedisRouteCacheRecoveryTest {
                 try (var coordinator = new RouteCacheRecoveryCoordinator(new RouteCacheRecoveryTest.MemoryRepository(),cache)) {
                     assertTrue(coordinator.recoverNow().cacheReady());
                     assertEquals(1,cache.resolve("/current").path("version").asInt());
-                    assertEquals(400,assertThrows(RuleException.class,()->cache.resolve("/old")).status);
+                    assertEquals(404,assertThrows(RuleException.class,()->cache.resolve("/old")).status);
                     for(int i=0;i<80;i++) cache.cleanupNamespaces();
                     assertTrue(scanAll(store,"isolated:"+old+":*").isEmpty());
                     assertEquals(1,scanAll(store,"isolated:namespace:*").size());

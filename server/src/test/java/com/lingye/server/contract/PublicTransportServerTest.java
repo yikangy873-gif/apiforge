@@ -63,7 +63,7 @@ class PublicTransportServerTest {
             for (String path : List.of("/api/open/gate/https", "/api/open/gate/http", "/api/open/gate/both"))
                 assertEquals(200, post(plain, "http://127.0.0.1:" + local + path, "{}", null).statusCode(), path);
             HttpResponse<String> wrongMethod = send(secure, "https://127.0.0.1:" + httpsPort + "/api/open/gate/https", "GET", null, null);
-            assertEquals(400, wrongMethod.statusCode(), wrongMethod.body());
+            assertEquals(405, wrongMethod.statusCode(), wrongMethod.body());
             assertTrue(wrongMethod.body().contains("这个接口要用 POST 调用"), wrongMethod.body());
             assertSameMiss(missing, send(plain, "http://127.0.0.1:" + httpPort + "/api/open/gate/https", "GET", null, null));
             for (String path : List.of("/api/apps", "/api/admin/infra/transport", "/api/admin/call-logs", "/actuator/health", "/", "/error")) {
@@ -104,17 +104,17 @@ class PublicTransportServerTest {
             assertEquals("https", json.valueToTree(platform.getEndpoint(app, id).get("publishedContract")).path("transport").asString());
             assertEquals(true, platform.getEndpoint(app, id).get("draftDiffersFromPublished"));
             assertEquals(200, post(secure, "https://127.0.0.1:" + httpsPort + "/api/open/gate/echo", "{}", null).statusCode());
-            assertEquals(400, post(plain, "http://127.0.0.1:" + httpPort + "/api/open/gate/echo", "{}", null).statusCode());
+            assertEquals(404, post(plain, "http://127.0.0.1:" + httpPort + "/api/open/gate/echo", "{}", null).statusCode());
             assertEquals("passed", String.valueOf(platform.testEndpoint(app, id, json.createObjectNode()).get("outcome")));
             assertEquals(Boolean.TRUE, platform.publish(app, id).get("ok"));
-            assertEquals(400, post(secure, "https://127.0.0.1:" + httpsPort + "/api/open/gate/echo", "{}", null).statusCode());
+            assertEquals(404, post(secure, "https://127.0.0.1:" + httpsPort + "/api/open/gate/echo", "{}", null).statusCode());
             assertEquals(200, post(plain, "http://127.0.0.1:" + httpPort + "/api/open/gate/echo", "{}", null).statusCode());
             Map<String, Object> rolled = platform.rollbackAndPublish(app, id, json.valueToTree(Map.of(
                     "revisionId", first, "rowVersion", ((Number) platform.getEndpoint(app, id).get("rowVersion")).longValue())));
             assertEquals(Boolean.TRUE, rolled.get("ok"), rolled.toString());
             assertEquals("https", json.valueToTree(platform.getEndpoint(app, id).get("publishedContract")).path("transport").asString());
             assertEquals(200, post(secure, "https://127.0.0.1:" + httpsPort + "/api/open/gate/echo", "{}", null).statusCode());
-            assertEquals(400, post(plain, "http://127.0.0.1:" + httpPort + "/api/open/gate/echo", "{}", null).statusCode());
+            assertEquals(404, post(plain, "http://127.0.0.1:" + httpPort + "/api/open/gate/echo", "{}", null).statusCode());
         }
     }
 
@@ -194,9 +194,9 @@ class PublicTransportServerTest {
     }
 
     private void assertMiss(HttpResponse<String> response) throws Exception {
-        assertEquals(400, response.statusCode(), response.body());
+        assertEquals(404, response.statusCode(), response.body());
         JsonNode body = json.readTree(response.body());
-        assertEquals("VALIDATION", body.path("code").asString(), response.body());
+        assertEquals("NOT_FOUND", body.path("code").asString(), response.body());
         assertEquals("没有这个接口", body.path("message").asString(), response.body());
         assertFalse(body.path("requestId").asString().isBlank(), response.body());
         assertFalse(body.has("field"), response.body());

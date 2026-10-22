@@ -43,12 +43,12 @@ class IdempotencyRejectionHttpTest {
                 int bootPort = ((WebServerApplicationContext) boot).getWebServer().getPort();
                 String missing = "/api/open/rel/ok";
                 var mainMissing = send(http, mainPort, "POST", missing, "release-key-0001", "{}");
-                assertEquals(400, mainMissing.statusCode(), mainMissing.body());
-                assertEquals("VALIDATION", json.readTree(mainMissing.body()).path("code").asString());
+                assertEquals(404, mainMissing.statusCode(), mainMissing.body());
+                assertEquals("NOT_FOUND", json.readTree(mainMissing.body()).path("code").asString());
                 assertEquals("没有这个接口", json.readTree(mainMissing.body()).path("message").asString());
                 assertEquals("not_found", status(http, mainPort, "POST", missing, "release-key-0001").path("state").asString());
                 var bootMissing = send(http, bootPort, "POST", missing, "release-key-0001", "{}");
-                assertEquals(400, bootMissing.statusCode(), bootMissing.body());
+                assertEquals(404, bootMissing.statusCode(), bootMissing.body());
                 assertEquals("没有这个接口", json.readTree(bootMissing.body()).path("message").asString());
                 assertEquals("not_found", status(http, bootPort, "POST", missing, "release-key-0001").path("state").asString());
 

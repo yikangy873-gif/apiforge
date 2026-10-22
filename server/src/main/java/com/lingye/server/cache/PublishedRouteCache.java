@@ -71,7 +71,7 @@ public final class PublishedRouteCache implements AutoCloseable {
             Optional<String> payload = store.get(routeKey(namespace, hash));
             if (payload.isEmpty()) {
                 misses.incrementAndGet();
-                if (!store.get(knownKey(namespace, hash)).isPresent()) throw RuleException.bad("没有这个接口");
+                if (!store.get(knownKey(namespace, hash)).isPresent()) throw RuleException.notFound("没有这个接口");
                 markRecoveryRequired();
                 throw unavailable("已发布接口缓存缺失，等待自动恢复", null);
             }

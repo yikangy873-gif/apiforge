@@ -252,9 +252,8 @@ class AppEndpointDeletionPostgresTest {
 
         void assertRouteRemoved(String path) throws Exception {
             assertFalse(platform.hasPublishedRoute("POST", path));
-            // Public invocation retains its existing 400 contract for an unknown route.
-            JsonNode error = JSON.readTree(response("POST", path, 400).body());
-            assertEquals("VALIDATION", error.path("code").asString());
+            JsonNode error = JSON.readTree(response("POST", path, 404).body());
+            assertEquals("NOT_FOUND", error.path("code").asString());
             assertEquals("没有这个接口", error.path("message").asString());
         }
 

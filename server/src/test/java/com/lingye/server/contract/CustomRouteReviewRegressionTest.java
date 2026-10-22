@@ -58,11 +58,11 @@ class CustomRouteReviewRegressionTest {
             String endpoint = fixture.publish("/body/limit", true, false, 202);
             String oversized = "{\"large\":\"" + "x".repeat(1_000_001) + "\"}";
             var response = fixture.platform.openHttp("POST", "/body/limit", oversized, null, Map.of(), "local", "too-large");
-            assertEquals(400, response.status());
+            assertEquals(413, response.status());
             assertEquals("LIVE_FAILURE", json.valueToTree(response.body()).path("code").asString());
             assertTrue(json.valueToTree(response.body()).path("message").asString().contains("请求过大"));
             var row = json.valueToTree(fixture.platform.listCalls(fixture.app, endpoint, 1, 0).get("items")).get(0);
-            assertEquals(400, row.path("httpStatus").asInt());
+            assertEquals(413, row.path("httpStatus").asInt());
             assertEquals("LIVE_FAILURE", row.path("resultCode").asString());
         }
     }
