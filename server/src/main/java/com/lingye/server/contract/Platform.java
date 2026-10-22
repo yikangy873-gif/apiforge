@@ -84,6 +84,8 @@ public final class Platform implements AutoCloseable {
     final ScriptExecution execution;
     /** 测试、试跑与修订查看编排。 */
     final EndpointTests tests;
+    /** 正式调用、调用日志与调用幂等编排。 */
+    final InvocationService invocation;
     /** 请求视图专用：指回主实例（调用日志、幂等等归主实例所有）与本次请求开始时刻；主实例上为空。 */
     Platform callOwner;
     long executionStartedNanos;
@@ -117,6 +119,7 @@ public final class Platform implements AutoCloseable {
         this.endpointAdmin = new EndpointAdmin(this);
         this.execution = new ScriptExecution(this);
         this.tests = new EndpointTests(this);
+        this.invocation = new InvocationService(this);
         services.repository = repository;
         services.businessSettings = businessSettings;
         services.sourceAdmission = new SourceAdmission(businessSettings.admission());
@@ -195,6 +198,7 @@ public final class Platform implements AutoCloseable {
         this.endpointAdmin = new EndpointAdmin(this);
         this.execution = new ScriptExecution(this);
         this.tests = new EndpointTests(this);
+        this.invocation = new InvocationService(this);
         this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
         this.executionStartedNanos = started;
         store.loadRoot(root);
@@ -398,38 +402,8 @@ public final class Platform implements AutoCloseable {
         catch (NumberFormatException error) { return java.time.Duration.ZERO; }
     }
 
-    private void recordOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId, Object responseBody, com.lingye.server.store.DurableCallLogStore.Reservation reservation) {
-        if (hit == null || !hit.recordable) return;
-        if (callOwner != null) {
-            callOwner.recordOpenCall(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody, reservation);
-            return;
-        }
-        Map<String, Object> row = openCallRow(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody);
-        services.callLogs.append(row, reservation);
-    }
 
-    private Map<String, Object> openCallRow(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId, Object responseBody) {
-        return hit.logRow(clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody, services.mapper);
-    }
 
-    private com.lingye.server.store.DurableCallLogStore.Reservation reserveOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String requestId) {
-        PublishedSnapshot snap = hit.snap;
-        String success = shown(snap.successCode, "0000");
-        String failure = shown(snap.failureCode, "9999");
-        String fallback = services.mapper.writeValueAsBytes(success).length >= services.mapper.writeValueAsBytes(failure).length ? success : failure;
-        Map<String, Object> skeleton = openCallRow(hit, clientAddress, requestParams, "unknown", fallback, 500,
-                Long.MAX_VALUE, Integer.MAX_VALUE, null, "00000000000000000000000000000000", requestId, null);
-        long allowance;
-        // Masking a shortest sensitive key (pwd) can grow its one-byte value by four
-        // bytes, at most half the original JSON size. Existing Map/List code extraction
-        // adds at most one space per list element, also at most half its JSON size.
-        // Reserve 1.5 responses for each copy, plus bounded diagnostic/envelope slack.
-        try { allowance = Math.addExact(Math.multiplyExact(3, ResponseBudget.configured().maxBytes()), 64L * 1024); }
-        catch (ArithmeticException tooLarge) { allowance = Long.MAX_VALUE; }
-        var reservation = services.callLogs.reserve(skeleton, allowance);
-        if (reservation == null) throw new RuleException(429, "调用日志繁忙，请稍后重试", null, null, null, null, "CALL_LOG_BUSY");
-        return reservation;
-    }
 
     static Map<String, Object> maskParams(Map<String, Object> payload) {
         Object masked = maskValue(payload == null ? Map.of() : payload);
@@ -461,24 +435,38 @@ public final class Platform implements AutoCloseable {
         return lower.contains("password") || lower.contains("pwd") || lower.contains("token") || lower.contains("secret");
     }
 
-    private static int countOf(ExecutionReport report, List<Map<String, Object>> rows) {
-        if (rows != null && !rows.isEmpty()) return rows.size();
-        int affected = 0;
-        boolean any = false;
-        for (ExecutionReport.Step step : report.steps()) {
-            if (step.affected() != null) {
-                any = true;
-                affected += step.affected();
-            }
-        }
-        return any ? affected : 0;
-    }
 
-    private static String codeOf(Object presented, String fallback) {
-        if (presented instanceof ObjectNode object && object.has("code") && !object.path("code").isNull()) return object.path("code").asString();
-        if (presented instanceof Map<?, ?> map && map.get("code") != null) return String.valueOf(map.get("code"));
-        return fallback;
-    }
+
+    private Object openInvokeLocal(String httpMethod, String appCodeAndPath, JsonNode body) { return invocation.openInvoke(httpMethod, appCodeAndPath, body); }
+
+    private Object openInvokeLocal(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress) { return invocation.openInvoke(httpMethod, appCodeAndPath, body, clientAddress); }
+
+    private Object openInvokeLocal(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress, String queryString) { return invocation.openInvoke(httpMethod, appCodeAndPath, body, clientAddress, queryString); }
+
+    private Object openInvokeLocal(String httpMethod,String appCodeAndPath,JsonNode body,String clientAddress,String queryString,Map<String,Object> headers) { return invocation.openInvoke(httpMethod, appCodeAndPath, body, clientAddress, queryString, headers); }
+
+    private Object openInvokeLocal(String httpMethod,String appCodeAndPath,JsonNode body,String clientAddress,String queryString,Map<String,Object> headers,String requestId) { return invocation.openInvoke(httpMethod, appCodeAndPath, body, clientAddress, queryString, headers, requestId); }
+
+    private InvocationResponse openHttpLocal(String httpMethod, String rawPath, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId, com.lingye.server.http.InvocationChannel channel, ExecutionAttempt attempt) { return invocation.openHttp(httpMethod, rawPath, rawBody, clientAddress, queryString, headers, requestId, channel, attempt); }
+
+    private InvocationResponse dispatch(String httpMethod, String requestPath, JsonNode parsed, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId, com.lingye.server.http.InvocationChannel channel, ExecutionAttempt attempt) { return invocation.dispatch(httpMethod, requestPath, parsed, rawBody, clientAddress, queryString, headers, requestId, channel, attempt); }
+
+    private synchronized boolean transportDenied(com.lingye.server.http.InvocationChannel channel, String httpMethod, String requestPath) { return invocation.transportDenied(channel, httpMethod, requestPath); }
+
+    private InvocationResponse missingInterface() { return invocation.missingInterface(); }
+
+    private Object failureShell(PublishedSnapshot snap, RuleException error) { return invocation.failureShell(snap, error); }
+
+    private synchronized boolean publishedHit(String httpMethod, String rawPath) { return invocation.publishedHit(httpMethod, rawPath); }
+
+    private Object openFailureLocal(String appCodeAndPath, String reason) { return invocation.openFailure(appCodeAndPath, reason); }
+
+    private Object openFailureLocal(String appCodeAndPath, String reason, String errorId) { return invocation.openFailure(appCodeAndPath, reason, errorId); }
+
+    private InvocationResponse idempotentInvocation(String method, String path, String body, String query,
+            Map<String, Object> headers, java.util.function.Function<ExecutionAttempt, InvocationResponse> invocation) { return this.invocation.idempotentInvocation(method, path, body, query, headers, invocation); }
+
+    private com.lingye.server.idempotency.InvocationIdempotency invocationIdempotency() { return invocation.invocationIdempotency(); }
 
     void note(String action, String name, String status) {
         String line = action + " " + name + " " + status;
@@ -590,266 +578,18 @@ public final class Platform implements AutoCloseable {
 
 
 
-    /** 已发布接口的正式调用。请求体就是业务 JSON，不是测试用的 payload 包裹。成功才提交。外形只影响成功时的正文。 */
-    private Object openInvokeLocal(String httpMethod, String appCodeAndPath, JsonNode body) {
-        return openInvokeLocal(httpMethod, appCodeAndPath, body, null, null);
-    }
 
-    private Object openInvokeLocal(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress) {
-        return openInvokeLocal(httpMethod, appCodeAndPath, body, clientAddress, null);
-    }
 
-    /**
-     * @param queryString GET 时从 query 绑定同名参数（契约 03 §3）；POST 等仍用 body。
-     */
-    private Object openInvokeLocal(String httpMethod, String appCodeAndPath, JsonNode body, String clientAddress, String queryString) {
-        return openInvokeLocal(httpMethod,appCodeAndPath,body,clientAddress,queryString,Map.of());
-    }
-    private Object openInvokeLocal(String httpMethod,String appCodeAndPath,JsonNode body,String clientAddress,String queryString,Map<String,Object> headers) {
-        return openInvokeLocal(httpMethod,appCodeAndPath,body,clientAddress,queryString,headers,null);
-    }
-    private Object openInvokeLocal(String httpMethod,String appCodeAndPath,JsonNode body,String clientAddress,String queryString,Map<String,Object> headers,String requestId) {
-        return dispatch(httpMethod, "/api/open/" + appCodeAndPath, body, null, clientAddress, queryString, headers, requestId, com.lingye.server.http.InvocationChannel.LOCAL, null).body();
-    }
 
-    private InvocationResponse openHttpLocal(String httpMethod, String rawPath, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId, com.lingye.server.http.InvocationChannel channel, ExecutionAttempt attempt) {
-        try {
-            return dispatch(httpMethod, rawPath, null, rawBody, clientAddress, queryString, headers, requestId, channel, attempt);
-        } catch (RuleException e) {
-            RuleException err = e.errorId == null ? e.withErrorId() : e;
-            Object shell = err.responseShell != null ? err.responseShell : failureShell(null, err);
-            return new InvocationResponse(err.status, shell);
-        } catch (RuntimeException e) {
-            RuleException mapped = classifyUnexpected(e);
-            logError(mapped.errorId, e);
-            return new InvocationResponse(mapped.status, failureShell(null, mapped));
-        }
-    }
 
-    /** 同一次目录快照里按 method + 完整 requestPath 解析，成功和错误都只用这份发布快照。 */
-    private InvocationResponse dispatch(String httpMethod, String requestPath, JsonNode parsed, String rawBody, String clientAddress, String queryString, Map<String, Object> headers, String requestId, com.lingye.server.http.InvocationChannel channel, ExecutionAttempt attempt) {
-        requestId = com.lingye.server.support.RequestIds.resolve(requestId);
-        long started = System.currentTimeMillis();
-        CallHit hit = new CallHit();
-        hit.requestPath = requestPath;
-        Map<String, Object> requestParams = Map.of();
-        com.lingye.server.store.DurableCallLogStore.Reservation logReservation = null;
-        InvocationEffects effects = new InvocationEffects(attempt);
-        try {
-            resolveCall(hit, httpMethod, requestPath, channel);
-            PublishedSnapshot snap = hit.snap;
-            validateBusinessMode(snap.mode, snap.sql, snap.responseScript);
-            if (rawBody != null && rawBody.getBytes(StandardCharsets.UTF_8).length > 1_000_000) {
-                throw RuleException.bad("请求过大");
-            }
-            JsonNode node = parsed != null ? parsed : parseCallBody(rawBody);
-            if ("workflow".equals(snap.mode)) {
-                // 数据源和执行失败前记下 body 与 query。引擎仍接收原始 payload 与 query，不记录 headers。
-                Map<String, Object> captured = new LinkedHashMap<>();
-                captured.put("body", payload(node));
-                captured.put("query", rawQuery(queryString));
-                requestParams = maskParams(captured);
-            }
-            boolean pure = pureScript(snap.mode, snap.sql, snap.responseScript);
-            Source source = null;
-            if (!pure) {
-                if (snap.datasourceId == null || snap.datasourceId.isBlank()) throw RuleException.coded(400, "请先选择数据源");
-                source = snap.frozenSource != null ? sourceNode(snap.frozenSource) : sourceSnapshot(snap.datasourceId);
-                if (!"connected".equals(activeStatus(source))) throw RuleException.coded(503, "数据库不可用：数据源还没连接成功");
-            }
-            Map<String, Object> safeHeaders = headers == null ? Map.of() : headers;
-            if ("workflow".equals(snap.mode)) {
-                logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
-                long deadline = operationDeadline(snap.timeoutSec);
-                var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(payload(node), rawQuery(queryString), safeHeaders, ExecutionResults.workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), publishedSession(source, snap.timeoutSec, deadline, attempt), true, snap.responseEncoding, deadline);
-                if (!result.ok()) throw new RuleException("TIMEOUT".equals(result.code()) ? 504 : "unknown".equals(result.transactionStatus()) ? 500 : 400, result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
-                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, result.body(), logReservation);
-                return new InvocationResponse(snap.successHttpStatus, result.body());
-            }
-            Map<String, Object> payload;
-            if ("GET".equalsIgnoreCase(httpMethod)) payload = ParamBinder.payloadFromQuery(snap.params, queryString);
-            else payload = payload(node);
-            requestParams = maskParams(payload);
-            Map<String, Object> values = ParamBinder.bind(snap.params, payload);
-            logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
-            long deadline = operationDeadline(snap.timeoutSec);
-            var runtime = effects.observe(scriptRuntime(ExecutionResults.requestContext("GET".equalsIgnoreCase(httpMethod) ? Map.of() : payload(node), rawQuery(queryString), safeHeaders), values, deadline, true, httpMethod));
-            if (com.lingye.server.transform.BusinessGroovy.supports(snap.responseScript)) {
-                var business = businessExecution(source, snap.method, snap.timeoutSec, snap.maxReturnRows,
-                        snap.maxAffectedRows, deadline, true, attempt);
-                effects.database = business;
-                Object presented = renderBusiness(snap.responseScript, runtime, business, snap.method, attempt);
-                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")),
-                        snap.successHttpStatus, System.currentTimeMillis() - started, business.affectedRows(), null, null,
-                        requestId, presented, logReservation);
-                return new InvocationResponse(snap.successHttpStatus, presented);
-            }
-            if (pure) {
-                ParameterPolicy.validate(snap.sql, snap.method, snap.params);
-                Object presented = services.renderer.render(snap.responseConfig(), List.of(), runtime);
-                recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, presented, logReservation);
-                return new InvocationResponse(snap.successHttpStatus, presented);
-            }
-            try {
-                ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(snap.sql, snap.method, services.secrets.decrypt(source.passwordCipher));
-                requireReliableAffectedCount(prepared);
-                ParameterPolicy.validate(snap.sql, snap.method, snap.params);
-                try (SqlSession session = publishedSession(source, snap.timeoutSec, deadline, attempt)) {
-                    session.setResponseEncoding(snap.responseEncoding);
-                    Object[] rendered = new Object[1];
-                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> rendered[0] = services.renderer.render(snap.responseConfig(), ResultSelector.select(r).rows(), runtime), deadline);
-                    if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw ExecutionFaults.forReport(report);
-                    List<Map<String, Object>> rows = ResultSelector.select(report).rows();
-                    Object presented = rendered[0];
-                    recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null, requestId, presented, logReservation);
-                    note("endpoint.invoke", hit.endpoint.name, "ok");
-                    return new InvocationResponse(snap.successHttpStatus, presented);
-                }
-            } catch (RuleException e) {
-                throw e.errorId == null ? e.withErrorId() : e;
-            } catch (RuntimeException e) {
-                RuleException mapped = classifyUnexpected(e);
-                logError(mapped.errorId, e);
-                throw mapped;
-            }
-        } catch (RuntimeException error) {
-            RuleException mapped = error instanceof RuleException rule ? rule : classifyUnexpected(error);
-            if (!(error instanceof RuleException)) logError(mapped.errorId, error);
-            RuleException err = mapped.errorId == null ? mapped.withErrorId() : mapped;
-            Map<String, Object> executionEffects = effects.snapshot();
-            if (!executionEffects.isEmpty()) err.details.put("executionEffects", executionEffects);
-            if ("CALL_LOG_BUSY".equals(err.resolvedCode())) err.responseShell = failureShell(null, err);
-            else if (err.responseShell == null) err.responseShell = failureShell(hit.snap, err);
-            if (!executionEffects.isEmpty() && services.mapper.valueToTree(err.responseShell) instanceof ObjectNode errorBody) {
-                errorBody.set("executionEffects", services.mapper.valueToTree(executionEffects));
-                err.responseShell = errorBody;
-            }
-            err.responseShell = com.lingye.server.support.RequestIds.attach(err.responseShell, requestId);
-            // No transaction began. As with HTTP-lane refusals, do not make overload
-            // rejection wait for durable business-journal I/O while holding an HTTP slot.
-            if (sourceBusy(err) || "CALL_LOG_BUSY".equals(err.resolvedCode())) throw err;
-            String outcome = effects.unknown() || "unknown".equals(err.outcome) || "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
-            if (hit.recordable) {
-                recordOpenCall(hit, clientAddress, requestParams, outcome, codeOf(err.responseShell, hit.snap == null ? null : shown(hit.snap.failureCode, "9999")), err.status, System.currentTimeMillis() - started, null, err.getMessage(), err.errorId, requestId, err.responseShell, logReservation);
-            }
-            if (hit.endpoint != null) note("endpoint.invoke", hit.endpoint.name, outcome);
-            throw err;
-        } finally {
-            if (logReservation != null) logReservation.close();
-        }
-    }
 
-    private synchronized void resolveCall(CallHit hit, String httpMethod, String requestPath, com.lingye.server.http.InvocationChannel channel) {
-        PublishedRoutes.Choice choice = choose(channel, httpMethod, requestPath);
-        if (choice.key == null || choice.denied) throw RuleException.coded(400, "没有这个接口");
-        hit.requestPath = choice.key;
-        List<Endpoint> methodHits = choice.methodHits;
-        Endpoint wrongMethod = choice.wrongMethod;
-        String key = choice.key;
-        if (methodHits.size() > 1) throw RuleException.coded(400, "有多条已发布接口，不能确定调用哪一条。");
-        if (methodHits.size() == 1) {
-            Endpoint endpoint = methodHits.get(0);
-            PublishedSnapshot snap = endpoint.publishedSnapshot;
-            hit.app = callApp(requireApp(endpoint.appId));
-            hit.endpoint = endpoint;
-            hit.snap = snap;
-            String fullPath = EndpointRoutePolicy.requestPath(hit.app.code, snap.pathMode, snap.path);
-            hit.requestPath = fullPath;
-            if (snap.stamp == null || !snap.stamp.equals(endpoint.publishedStamp)) {
-                throw RuleException.coded(400, "接口发布快照不一致，请重新发布。");
-            }
-            hit.recordable = true;
-            hit.appId = hit.app.id;
-            hit.appCode = hit.app.code;
-            hit.appName = hit.app.name;
-            hit.endpointId = endpoint.id;
-            hit.endpointName = endpoint.name;
-            hit.method = snap.method;
-            hit.path = fullPath;
-            hit.revisionId = snap.revisionId;
-            hit.revisionNumber = snap.revisionNumber;
-            return;
-        }
-        if (wrongMethod != null) {
-            PublishedSnapshot snap = wrongMethod.publishedSnapshot;
-            hit.app = callApp(requireApp(wrongMethod.appId));
-            hit.endpoint = wrongMethod;
-            hit.snap = snap;
-            hit.requestPath = EndpointRoutePolicy.requestPath(hit.app.code, snap.pathMode, snap.path);
-            throw RuleException.coded(400, "这个接口要用 " + snap.method + " 调用。");
-        }
-        boolean missingSnap = false;
-        Endpoint unpublished = null;
-        for (Endpoint item : state.endpoints) {
-            App app = requireApp(item.appId);
-            String draftPath = EndpointRoutePolicy.requestPath(app.code, item.pathMode, item.path);
-            String publishedPath = item.publishedSnapshot == null ? null : EndpointRoutePolicy.requestPath(app.code, item.publishedSnapshot.pathMode, item.publishedSnapshot.path);
-            if (!key.equals(draftPath) && !key.equals(publishedPath)) continue;
-            if (item.published && item.publishedSnapshot == null) missingSnap = true;
-            else if (!item.published && unpublished == null) unpublished = item;
-        }
-        if (missingSnap) throw RuleException.coded(400, "接口发布快照缺失，请重新发布。");
-        if (unpublished != null) {
-            hit.app = callApp(requireApp(unpublished.appId));
-            hit.endpoint = unpublished;
-            throw RuleException.coded(400, "接口还没发布，不能调用。");
-        }
-        throw RuleException.coded(400, "没有这个接口");
-    }
 
-    /** 对外端口协议不符时，表现必须与“没有这个接口”相同，且不能先领取幂等键。 */
-    private synchronized boolean transportDenied(com.lingye.server.http.InvocationChannel channel, String httpMethod, String requestPath) {
-        return choose(channel, httpMethod, requestPath).denied;
-    }
 
-    private PublishedRoutes.Choice choose(com.lingye.server.http.InvocationChannel channel, String httpMethod, String requestPath) {
-        return PublishedRoutes.choose(state.endpoints, appId -> requireApp(appId).code, channel, httpMethod, requestPath);
-    }
 
-    private InvocationResponse missingInterface() {
-        RuleException err = RuleException.coded(400, "没有这个接口");
-        return new InvocationResponse(err.status, failureShell(null, err));
-    }
 
-    private static App callApp(App app) {
-        App copy = new App(app.id, app.name, app.code, app.createdAt, app.updatedAt);
-        copy.rowVersion = app.rowVersion;
-        return copy;
-    }
 
-    private JsonNode parseCallBody(String raw) {
-        if (raw == null || raw.isBlank()) return services.mapper.createObjectNode();
-        try {
-            JsonNode node = services.mapper.readTree(raw);
-            if (!node.isObject()) throw RuleException.coded(400, "无法按 JSON 解析");
-            return node;
-        } catch (RuleException e) {
-            throw e;
-        } catch (RuntimeException e) {
-            throw RuleException.coded(400, "无法按 JSON 解析");
-        }
-    }
 
-    private Object failureShell(PublishedSnapshot snap, RuleException error) {
-        if (snap != null) {
-            try {
-                Object wrapped = services.renderer.failure(snap.responseConfig(), error.getMessage(), error.errorId);
-                if (wrapped != null) return wrapped;
-            } catch (RuntimeException ignored) {
-            }
-        }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("code", error.resolvedCode());
-        body.put("message", error.getMessage());
-        if (error.field != null) body.put("field", error.field);
-        if (error.errorId != null) body.put("errorId", error.errorId);
-        body.putAll(error.details);
-        return body;
-    }
 
-    private synchronized boolean publishedHit(String httpMethod, String rawPath) {
-        return PublishedRoutes.exists(state.endpoints, appId -> requireApp(appId).code, httpMethod, rawPath);
-    }
 
 
     public RuleException classifyUnexpected(Throwable error) {
@@ -890,28 +630,8 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private Object openFailureLocal(String appCodeAndPath, String reason) {
-        return openFailure(appCodeAndPath, reason, null);
-    }
 
-    private Object openFailureLocal(String appCodeAndPath, String reason, String errorId) {
-        Endpoint endpoint = publishedEndpoint(appCodeAndPath);
-        if (endpoint == null || endpoint.publishedSnapshot == null) return null;
-        ResponseRenderer.Config config = endpoint.publishedSnapshot.responseConfig();
-        try { return services.renderer.failure(config, reason, errorId); }
-        catch (RuntimeException e) { return null; }
-    }
 
-    private Endpoint publishedEndpoint(String appCodeAndPath) {
-        int slash = appCodeAndPath.indexOf('/');
-        if (slash <= 0 || slash == appCodeAndPath.length() - 1) return null;
-        String code = appCodeAndPath.substring(0, slash);
-        String endpointPath = appCodeAndPath.substring(slash);
-        App app = state.apps.stream().filter(item -> item.code.equals(code)).findFirst().orElse(null);
-        if (app == null) return null;
-        List<Endpoint> live = state.endpoints.stream().filter(item -> item.appId.equals(app.id) && item.published && item.publishedSnapshot != null && item.publishedSnapshot.path.equals(endpointPath)).toList();
-        return live.size() == 1 ? live.get(0) : null;
-    }
 
     static String shown(String value, String fallback) { return value == null || value.isBlank() ? fallback : value; }
 
@@ -1251,10 +971,6 @@ public final class Platform implements AutoCloseable {
         Source source=p.sourceSnapshot(r.path("datasourceId").asString());if(!"connected".equals(source.status))throw RuleException.bad("数据源还没连接成功");
         return p.execute(source,r.path("sql").asString(),"POST",WorkflowEngine.parameters(r.path("params")),payload(body.path("payload")),5,1000,1000,new ResponseRenderer.Config("rows","","0000","成功","9999","失败","structured"));
     });}
-    private static Map<String,Object> rawQuery(String query) {
-        Map<String,Object> result=new LinkedHashMap<>();if(query==null||query.isBlank())return result;
-        for(String pair:query.split("&")){String[] kv=pair.split("=",2);String key=java.net.URLDecoder.decode(kv[0],StandardCharsets.UTF_8);if(result.containsKey(key))throw RuleException.bad("查询参数不可重复："+key);result.put(key,java.net.URLDecoder.decode(kv.length==2?kv[1]:"",StandardCharsets.UTF_8));}return result;
-    }
 
     public Map<String,Object> testEndpoint(String appId,String id,JsonNode body,String requestId) {return executionOperation(p->p.testEndpointLocal(appId,id,body,requestId));}
     public Object openInvoke(String method,String path,JsonNode body,String address,String query,Map<String,Object> headers,String requestId) {return invocationOperation(method,"/api/open/"+path,p->p.openInvokeLocal(method,path,body,address,query,headers,requestId));}
@@ -1311,48 +1027,7 @@ public final class Platform implements AutoCloseable {
         });
     }
 
-    private InvocationResponse idempotentInvocation(String method, String path, String body, String query,
-            Map<String, Object> headers, java.util.function.Function<ExecutionAttempt, InvocationResponse> invocation) {
-        try {
-            var identity = com.lingye.server.http.InvocationRequestIdentity.prepare(method, path, body, query, headers, services.requireIdempotencyKey);
-            if (identity == null) return invocation.apply(null);
-            var result = invocationIdempotency().execute(identity.scope(), identity.key(), identity.fingerprint(), attempt -> {
-                InvocationResponse response;
-                try { response = invocation.apply(attempt); }
-                catch (RuleException error) {
-                    RuleException numbered = error.withErrorId();
-                    response = new InvocationResponse(error.status,
-                            numbered.responseShell == null ? failureShell(null, numbered) : numbered.responseShell);
-                }
-                ResponseBudget.configured().check(services.mapper, response.body());
-                return new com.lingye.server.idempotency.InvocationIdempotency.StoredResponse(
-                        response.status(), services.mapper.writeValueAsString(response.body()));
-            });
-            return new InvocationResponse(result.status(), services.mapper.readTree(result.body()));
-        } catch (RuleException error) {
-            RuleException numbered = error.withErrorId();
-            return new InvocationResponse(numbered.status,
-                    numbered.responseShell == null ? failureShell(null, numbered) : numbered.responseShell);
-        }
-    }
 
-    private com.lingye.server.idempotency.InvocationIdempotency invocationIdempotency() {
-        var current = services.invocationIdempotency.get();
-        if (current != null) return current;
-        synchronized (services.invocationIdempotency) {
-            current = services.invocationIdempotency.get();
-            if (current == null) {
-                var limits = com.lingye.server.idempotency.IdempotencyLimits.configured();
-                com.lingye.server.idempotency.InvocationIdempotencyStore store =
-                        services.repository instanceof com.lingye.server.store.PostgresCatalogRepository postgres
-                        ? new com.lingye.server.idempotency.PostgresInvocationIdempotencyStore(postgres.maintenanceDataSource(), limits)
-                        : new com.lingye.server.idempotency.FileInvocationIdempotencyStore(services.dataDir.resolve("invocation-idempotency"), limits);
-                current = new com.lingye.server.idempotency.InvocationIdempotency(store, services.secrets, limits);
-                services.invocationIdempotency.set(current);
-            }
-            return current;
-        }
-    }
 
     /** Read-only status in the existing local management security boundary; never returns response data. */
     public Map<String, Object> invocationStatus(JsonNode request, Map<String, Object> headers) {
