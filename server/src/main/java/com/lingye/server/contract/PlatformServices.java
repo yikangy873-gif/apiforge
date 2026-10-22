@@ -36,6 +36,10 @@ final class PlatformServices {
     com.lingye.server.transform.GroovyHttpClient groovyHttp;
     String groovyRuntimeId;
     com.lingye.server.store.DurableCallLogStore callLogs;
+    /** 调用日志写入 PostgreSQL 的后台组件；未启用 LINGYE_CALL_LOG_STORE=postgres 时为 null。 */
+    com.lingye.server.calllog.CallLogDatabase callLogDatabase;
+    /** 受信代理名单（LINGYE_TRUSTED_PROXIES），用于取真实客户端 IP。 */
+    com.lingye.server.http.TrustedProxies trustedProxies;
     CallLogQueries callLogQueries;
     /** 对外协议地址：绑定端口可在启动后填上，请求视图读到的是同一份。 */
     final CallAddresses addresses = new CallAddresses();

@@ -1,0 +1,168 @@
+package com.lingye.server.calllog;
+
+import com.lingye.server.contract.Platform;
+import com.lingye.server.http.InvocationChannel;
+import com.lingye.server.support.IsolatedPostgres;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** 正式调用经真实链路写入 call_log：来源入口、真实客户端 IP、User-Agent、traceparent、执行方式与平台错误码。 */
+class CallLogDatabaseInvocationTest {
+    private static final List<String> PROPERTIES = List.of("lingye.callLog.store", "lingye.callLog.dbUrl", "lingye.callLog.dbUser",
+            "lingye.callLog.dbPassword", "lingye.callLog.instance", "lingye.callLog.onBufferFull", "lingye.callLog.spoolMaxBytes",
+            "lingye.trustedProxies");
+    private final ObjectMapper json = new ObjectMapper();
+
+    @AfterEach void clear() { PROPERTIES.forEach(System::clearProperty); }
+
+    /** 每个用例结束后，写库相关的后台线程（发送、缓冲写入、连接池）都必须已退出。 */
+    @org.junit.jupiter.api.AfterEach void noCallLogThreadsLeft() throws InterruptedException {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        java.util.List<String> alive;
+        do {
+            alive = Thread.getAllStackTraces().keySet().stream().filter(Thread::isAlive).map(Thread::getName)
+                    .filter(name -> name.startsWith("lingye-call-log")).toList();
+            if (alive.isEmpty()) return;
+            Thread.sleep(50);
+        } while (System.nanoTime() < deadline);
+        fail("call-log threads still running: " + alive);
+    }
+
+    private static void enable(IsolatedPostgres pg) {
+        System.setProperty("lingye.callLog.store", "postgres");
+        System.setProperty("lingye.callLog.dbUrl", pg.url());
+        System.setProperty("lingye.callLog.dbUser", "lingye");
+        System.setProperty("lingye.callLog.dbPassword", "fixture-password");
+        System.setProperty("lingye.callLog.instance", "node-a");
+        System.setProperty("lingye.trustedProxies", "10.0.0.0/24");
+    }
+
+    private String publish(Platform platform) {
+        String app = (String) platform.createApp(json.valueToTree(Map.of("name", "日志", "code", "logs"))).get("id");
+        ObjectNode body = json.createObjectNode().put("name", "echo").put("path", "/echo").put("method", "POST").put("sql", "")
+                .put("responseScript", """
+                        class Handler {
+                            def invoke(Map params, String currentEnv) {
+                                if (params.fail) throw new IllegalArgumentException('参数不对')
+                                return [ok: true]
+                            }
+                        }
+                        """);
+        String id = (String) platform.createEndpoint(app, body).get("id");
+        assertEquals("passed", String.valueOf(platform.testEndpoint(app, id, json.createObjectNode()).get("outcome")));
+        assertEquals(Boolean.TRUE, platform.publish(app, id).get("ok"));
+        return id;
+    }
+
+    @Test void publishedCallsReachTheDatabaseWithRequestFacts(@TempDir Path dir) throws Exception {
+        try (IsolatedPostgres pg = new IsolatedPostgres(dir.resolve("pg"))) {
+            enable(pg);
+            Platform platform = Platform.open(dir.resolve("catalog"));
+            try {
+                String endpoint = publish(platform);
+                Map<String, Object> viaNginx = Map.of("x-forwarded-for", "6.6.6.6, 198.51.100.7", "user-agent", "partner-client/2.1",
+                        "traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+                assertEquals(200, platform.openHttp(InvocationChannel.PUBLIC_HTTPS, "POST", "/api/open/logs/echo", "{}", null, viaNginx, "10.0.0.5", "via-nginx").status());
+                // 直连地址不在受信名单：伪造的 X-Forwarded-For 无效。
+                assertEquals(200, platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{}", null,
+                        Map.of("x-forwarded-for", "1.1.1.1"), "203.0.113.9", "direct").status());
+                assertEquals(400, platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{\"fail\":true}", null, Map.of(), "127.0.0.1", "failed").status());
+
+                CallLogDatabase database = callLogDatabase(platform);
+                assertTrue(database.awaitShipped(Duration.ofSeconds(30)), String.valueOf(database.status()));
+                Map<?, ?> persistence = (Map<?, ?>) platform.listCallLogs(null, null, null, "20", "0").get("persistence");
+                assertEquals(true, ((Map<?, ?>) persistence.get("database")).get("ready"));
+
+                try (Connection c = pg.connection(); Statement s = c.createStatement(); ResultSet r = s.executeQuery(
+                        "SELECT request_id, channel, client_ip, peer_address, user_agent, trace_id, mode, datasource_id, outcome, http_status, "
+                                + "error_code, endpoint_id, server_instance, request_bytes FROM call_log.invocation ORDER BY called_at")) {
+                    assertTrue(r.next());
+                    assertEquals("via-nginx", r.getString(1));
+                    assertEquals("public_https", r.getString(2));
+                    assertEquals("198.51.100.7", r.getString(3));
+                    assertEquals("10.0.0.5", r.getString(4));
+                    assertEquals("partner-client/2.1", r.getString(5));
+                    assertEquals("4bf92f3577b34da6a3ce929d0e0e4736", r.getString(6));
+                    assertEquals("groovy", r.getString(7));
+                    assertNull(r.getString(8));
+                    assertEquals("success", r.getString(9));
+                    assertEquals(200, r.getInt(10));
+                    assertNull(r.getString(11));
+                    assertEquals(endpoint, r.getString(12));
+                    assertEquals("node-a", r.getString(13));
+                    assertEquals(2, r.getInt(14));
+                    assertTrue(r.next());
+                    assertEquals("direct", r.getString(1));
+                    assertEquals("local", r.getString(2));
+                    assertEquals("203.0.113.9", r.getString(3));
+                    assertEquals("203.0.113.9", r.getString(4));
+                    assertTrue(r.next());
+                    assertEquals("failed", r.getString(1));
+                    assertEquals("failed", r.getString(9));
+                    assertEquals(400, r.getInt(10));
+                    assertEquals("VALIDATION", r.getString(11));
+                    assertFalse(r.next());
+                }
+                // 文件日志里也带上了新字段，页面的“客户端”显示真实 IP。
+                JsonNode logs = json.valueToTree(platform.listCallLogs(null, null, null, "20", "0").get("items"));
+                JsonNode nginxRow = null;
+                for (JsonNode item : logs) if ("via-nginx".equals(item.path("requestId").asString())) nginxRow = item;
+                assertNotNull(nginxRow, logs.toString());
+                assertEquals("198.51.100.7", nginxRow.path("clientAddress").asString());
+                assertEquals("public_https", nginxRow.path("channel").asString());
+            } finally {
+                platform.close();
+            }
+        }
+    }
+
+    @Test void rejectModeRefusesCallsOnlyWhileTheBufferIsFull(@TempDir Path dir) throws Exception {
+        try (IsolatedPostgres pg = new IsolatedPostgres(dir.resolve("pg"))) {
+            enable(pg);
+            System.setProperty("lingye.callLog.onBufferFull", "reject");
+            System.setProperty("lingye.callLog.spoolMaxBytes", String.valueOf(1 << 20));
+            Platform platform = Platform.open(dir.resolve("catalog"));
+            try {
+                publish(platform);
+                assertEquals(200, platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{}", null, Map.of(), "127.0.0.1", "ok").status());
+                CallLogDatabase database = callLogDatabase(platform);
+                assertTrue(database.awaitShipped(Duration.ofSeconds(30)));
+                pg.stop();
+                String big = "{\"pad\":\"" + "x".repeat(200_000) + "\"}";
+                int status = 200;
+                for (int i = 0; i < 20 && status == 200; i++)
+                    status = platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", big, null, Map.of(), "127.0.0.1", "fill-" + i).status();
+                assertEquals(429, status);
+                var refused = platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{}", null, Map.of(), "127.0.0.1", "refused");
+                assertEquals(429, refused.status());
+                assertEquals("CALL_LOG_BUSY", json.valueToTree(refused.body()).path("code").asString());
+                pg.start();
+                assertTrue(database.awaitShipped(Duration.ofSeconds(60)), String.valueOf(database.status()));
+                assertEquals(200, platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{}", null, Map.of(), "127.0.0.1", "again").status());
+            } finally {
+                platform.close();
+            }
+        }
+    }
+
+    private static CallLogDatabase callLogDatabase(Platform platform) throws Exception {
+        var servicesField = Platform.class.getDeclaredField("services");
+        servicesField.setAccessible(true);
+        Object services = servicesField.get(platform);
+        var field = services.getClass().getDeclaredField("callLogDatabase");
+        field.setAccessible(true);
+        return (CallLogDatabase) field.get(services);
+    }
+}

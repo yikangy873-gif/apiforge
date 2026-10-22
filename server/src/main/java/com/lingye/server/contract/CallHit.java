@@ -17,6 +17,20 @@ final class CallHit {
     String revisionId;
     Long revisionNumber;
     App app; Endpoint endpoint; PublishedSnapshot snap; String requestPath;
+    /** 请求来源与执行结果的补充信息（docs/设计/2026-10-22-调用日志存储方案.md 第 5 节），按调用过程逐步填入。 */
+    String channel;
+    String clientIp;
+    String peerAddress;
+    String userAgent;
+    String traceId;
+    Integer requestBytes;
+    String mode;
+    String datasourceId;
+    Integer returnedRows;
+    Long affectedRows;
+    String transactionStatus;
+    Integer externalCalls;
+    String errorCode;
 
     /** 调用日志记录：请求参数与响应正文落盘前递归脱敏；JSON null 与缺少 responseBody 的旧记录不同。 */
     Map<String, Object> logRow(String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus,
@@ -34,15 +48,29 @@ final class CallHit {
         row.put("path", path);
         row.put("revisionId", revisionId);
         row.put("revisionNumber", revisionNumber);
-        row.put("clientAddress", clientAddress == null ? "" : clientAddress);
+        // clientAddress 保持页面原有含义“客户端”，经受信代理转发时为真实客户端 IP。
+        row.put("clientAddress", clientIp != null ? clientIp : clientAddress == null ? "" : clientAddress);
+        row.put("clientIp", clientIp != null ? clientIp : clientAddress);
+        row.put("peerAddress", peerAddress != null ? peerAddress : clientAddress);
+        row.put("channel", channel);
+        row.put("userAgent", userAgent);
+        row.put("traceId", traceId);
+        row.put("requestBytes", requestBytes);
+        row.put("mode", mode);
+        row.put("datasourceId", datasourceId);
         row.put("requestParams", Platform.maskParams(requestParams));
         row.put("outcome", outcome);
         row.put("resultCode", resultCode);
         row.put("httpStatus", httpStatus);
         row.put("durationMs", durationMs);
         row.put("rowCount", rowCount);
+        row.put("returnedRows", returnedRows);
+        row.put("affectedRows", affectedRows);
+        row.put("transactionStatus", transactionStatus);
+        row.put("externalCalls", externalCalls);
         row.put("errorMessage", errorMessage);
         row.put("errorId", errorId);
+        row.put("errorCode", "success".equals(outcome) ? null : errorCode);
         row.put("requestId", com.lingye.server.support.RequestIds.resolve(requestId));
         row.put("test", false);
         row.put("source", "published");

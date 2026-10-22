@@ -16,10 +16,15 @@ import tools.jackson.databind.ObjectMapper;
 final class CallLogQueries {
     private final DurableCallLogStore callLogs;
     private final ObjectMapper mapper;
+    private final java.util.function.Supplier<Map<String, Object>> databaseStatus;
 
-    CallLogQueries(DurableCallLogStore callLogs, ObjectMapper mapper) {
+    CallLogQueries(DurableCallLogStore callLogs, ObjectMapper mapper) { this(callLogs, mapper, null); }
+
+    /** @param databaseStatus 调用日志写库状态；未启用写库时为 null。 */
+    CallLogQueries(DurableCallLogStore callLogs, ObjectMapper mapper, java.util.function.Supplier<Map<String, Object>> databaseStatus) {
         this.callLogs = callLogs;
         this.mapper = mapper;
+        this.databaseStatus = databaseStatus;
     }
 
     /** 接口详情的调用记录（流式，供 HTTP 直接序列化）。 */
@@ -254,7 +259,12 @@ final class CallLogQueries {
             body.put("total", page.total());
             body.put("items", items);
         }
-        body.put("persistence", callLogs.status());
+        Map<String, Object> persistence = callLogs.status();
+        if (databaseStatus != null) {
+            persistence = new LinkedHashMap<>(persistence);
+            persistence.put("database", databaseStatus.get());
+        }
+        body.put("persistence", persistence);
         return body;
     }
 

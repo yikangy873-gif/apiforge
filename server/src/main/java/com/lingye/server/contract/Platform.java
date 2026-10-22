@@ -108,6 +108,7 @@ public final class Platform implements AutoCloseable {
         services.pools = new com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry(businessSettings.sourceRevisionCapacity(), businessSettings.testRevisionCapacity());
         if (repository != null) repository.retain();
         com.lingye.server.store.DurableCallLogStore initializedCallLogs = null;
+        com.lingye.server.calllog.CallLogDatabase initializedCallLogDatabase = null;
         PublishedRouteCache initializedRouteCache = null;
         com.lingye.server.cache.RouteCacheRecoveryCoordinator initializedRecovery = null;
         com.lingye.server.transform.GroovyHttpClient initializedHttp = null;
@@ -146,13 +147,20 @@ public final class Platform implements AutoCloseable {
             services.sessions = sessions;
             services.callLogs = new com.lingye.server.store.DurableCallLogStore(dataDir, services.callLogMax, callLogRetention());
             initializedCallLogs = services.callLogs;
-            services.callLogQueries = new CallLogQueries(services.callLogs, services.mapper);
+            services.trustedProxies = com.lingye.server.http.TrustedProxies.configured();
+            // 重启时把本地文件里最近的记录补发一遍（写库按主键去重），覆盖上次进程退出前尚未落入发送缓冲的记录。
+            services.callLogDatabase = com.lingye.server.calllog.CallLogDatabase.startIfConfigured(dataDir, services.mapper,
+                    () -> services.callLogs.query(row -> true, services.callLogMax, 0).items());
+            initializedCallLogDatabase = services.callLogDatabase;
+            services.callLogQueries = new CallLogQueries(services.callLogs, services.mapper,
+                    services.callLogDatabase == null ? null : services.callLogDatabase::status);
             if (repository == null) load();
             else try (var transaction = repository.beginRead()) { store.loadRoot(transaction.read()); transaction.commit(); }
             if (services.routeRecovery != null) services.routeRecovery.start();
         } catch (RuleException e) {
             try { if (initializedRecovery != null) initializedRecovery.close(); } catch (Exception shutdown) { e.addSuppressed(shutdown); }
             if (initializedHttp != null) initializedHttp.close();
+            if (initializedCallLogDatabase != null) initializedCallLogDatabase.close();
             if (initializedCallLogs != null) initializedCallLogs.close();
             try { if (initializedRouteCache != null) initializedRouteCache.close(); } catch (Exception ignored) {}
             if (repository != null) repository.release();
@@ -160,6 +168,7 @@ public final class Platform implements AutoCloseable {
         } catch (Exception e) {
             try { if (initializedRecovery != null) initializedRecovery.close(); } catch (Exception shutdown) { e.addSuppressed(shutdown); }
             if (initializedHttp != null) initializedHttp.close();
+            if (initializedCallLogDatabase != null) initializedCallLogDatabase.close();
             if (initializedCallLogs != null) initializedCallLogs.close();
             try { if (initializedRouteCache != null) initializedRouteCache.close(); } catch (Exception ignored) {}
             if (repository != null) repository.release();
@@ -215,6 +224,8 @@ public final class Platform implements AutoCloseable {
                     services.sourceAdmission.close();
                     try { services.pools.closeAll(); }
                     finally {
+                        try { if (services.callLogDatabase != null) services.callLogDatabase.close(); }
+                        catch (RuntimeException ignored) { /* 未写入数据库的记录留在本地缓冲，下次启动补写 */ }
                         try { services.callLogs.close(); }
                         finally { try { services.routeCache.close(); } finally { if (services.repository != null) services.repository.release(); } }
                     }

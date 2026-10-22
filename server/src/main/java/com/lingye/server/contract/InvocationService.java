@@ -48,6 +48,7 @@ final class InvocationService {
         }
         Map<String, Object> row = openCallRow(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody);
         services.callLogs.append(row, reservation);
+        if (services.callLogDatabase != null) services.callLogDatabase.offer(row);
     }
 
     Map<String, Object> openCallRow(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId, Object responseBody) {
@@ -55,6 +56,8 @@ final class InvocationService {
     }
 
     com.lingye.server.store.DurableCallLogStore.Reservation reserveOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String requestId) {
+        if (services.callLogDatabase != null && services.callLogDatabase.rejecting())
+            throw new RuleException(429, "调用日志繁忙，请稍后重试", null, null, null, null, "CALL_LOG_BUSY");
         PublishedSnapshot snap = hit.snap;
         String success = Platform.shown(snap.successCode, "0000");
         String failure = Platform.shown(snap.failureCode, "9999");
@@ -71,6 +74,48 @@ final class InvocationService {
         var reservation = services.callLogs.reserve(skeleton, allowance);
         if (reservation == null) throw new RuleException(429, "调用日志繁忙，请稍后重试", null, null, null, null, "CALL_LOG_BUSY");
         return reservation;
+    }
+
+    /** 来源入口、真实客户端 IP（受信代理）、User-Agent、traceparent 与请求体大小。只读请求，不影响执行。 */
+    private void describeRequest(CallHit hit, com.lingye.server.http.InvocationChannel channel, String peer, Map<String, Object> headers,
+                                 String rawBody, String httpMethod, String queryString) {
+        hit.channel = (channel == null ? com.lingye.server.http.InvocationChannel.LOCAL : channel).name().toLowerCase(java.util.Locale.ROOT);
+        hit.peerAddress = peer;
+        hit.clientIp = services.trustedProxies.clientIp(peer, header(headers, "x-forwarded-for"));
+        String agent = header(headers, "user-agent");
+        hit.userAgent = agent == null ? null : agent.length() > 256 ? agent.substring(0, 256) : agent;
+        String traceparent = header(headers, "traceparent");
+        if (traceparent != null && traceparent.matches("[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}")) hit.traceId = traceparent.substring(3, 35);
+        if ("GET".equalsIgnoreCase(httpMethod)) hit.requestBytes = queryString == null ? 0 : queryString.getBytes(StandardCharsets.UTF_8).length;
+        else if (rawBody != null) hit.requestBytes = rawBody.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private static String header(Map<String, Object> headers, String name) {
+        if (headers == null) return null;
+        for (Map.Entry<String, Object> entry : headers.entrySet())
+            if (name.equalsIgnoreCase(entry.getKey()) && entry.getValue() != null) return String.valueOf(entry.getValue());
+        return null;
+    }
+
+    /** 只记已提交、已回滚、结果未知；未使用数据库或事务未开始记为空。 */
+    private static String transaction(String status) {
+        return "committed".equals(status) || "rolled_back".equals(status) || "unknown".equals(status) ? status : null;
+    }
+
+    private static void applyEffects(CallHit hit, Map<String, Object> effects) {
+        if (effects == null || effects.isEmpty()) return;
+        String status = transaction(String.valueOf(effects.get("transactionStatus")));
+        if (status != null) hit.transactionStatus = status;
+        if (effects.get("externalCallsAttempted") instanceof Number calls && calls.intValue() > 0) hit.externalCalls = calls.intValue();
+    }
+
+    static Long affectedOf(ExecutionReport report) {
+        long affected = 0;
+        boolean any = false;
+        for (ExecutionReport.Step step : report.steps()) {
+            if (step.affected() != null) { any = true; affected += step.affected(); }
+        }
+        return any ? affected : null;
     }
 
     static int countOf(ExecutionReport report, List<Map<String, Object>> rows) {
@@ -136,6 +181,7 @@ final class InvocationService {
         long started = System.currentTimeMillis();
         CallHit hit = new CallHit();
         hit.requestPath = requestPath;
+        describeRequest(hit, channel, clientAddress, headers, rawBody, httpMethod, queryString);
         Map<String, Object> requestParams = Map.of();
         com.lingye.server.store.DurableCallLogStore.Reservation logReservation = null;
         InvocationEffects effects = new InvocationEffects(attempt);
@@ -143,7 +189,7 @@ final class InvocationService {
             resolveCall(hit, httpMethod, requestPath, channel);
             PublishedSnapshot snap = hit.snap;
             Platform.validateBusinessMode(snap.mode, snap.sql, snap.responseScript);
-            if (rawBody != null && rawBody.getBytes(StandardCharsets.UTF_8).length > 1_000_000) {
+            if (rawBody != null && (hit.requestBytes != null ? hit.requestBytes : rawBody.getBytes(StandardCharsets.UTF_8).length) > 1_000_000) {
                 throw RuleException.coded(413, "请求过大");
             }
             JsonNode node = parsed != null ? parsed : parseCallBody(rawBody);
@@ -155,9 +201,11 @@ final class InvocationService {
                 requestParams = Platform.maskParams(captured);
             }
             boolean pure = Platform.pureScript(snap.mode, snap.sql, snap.responseScript);
+            hit.mode = "workflow".equals(snap.mode) ? "workflow" : snap.sql == null || snap.sql.isBlank() ? "groovy" : "sql";
             Source source = null;
             if (!pure) {
                 if (snap.datasourceId == null || snap.datasourceId.isBlank()) throw misconfigured("请先选择数据源");
+                hit.datasourceId = snap.datasourceId;
                 source = snap.frozenSource != null ? platform.sourceNode(snap.frozenSource) : platform.sourceSnapshot(snap.datasourceId);
                 if (!"connected".equals(Platform.activeStatus(source))) throw RuleException.coded(503, "数据库不可用：数据源还没连接成功");
             }
@@ -166,6 +214,7 @@ final class InvocationService {
                 logReservation = reserveOpenCall(hit, clientAddress, requestParams, requestId);
                 long deadline = platform.execution.operationDeadline(snap.timeoutSec);
                 var result = WorkflowEngine.execute(snap.frozenWorkflow, new WorkflowEngine.Request(Platform.payload(node), rawQuery(queryString), safeHeaders, ExecutionResults.workflowContext(requestId, httpMethod, hit.requestPath)), new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), platform.execution.publishedSession(source, snap.timeoutSec, deadline, attempt), true, snap.responseEncoding, deadline);
+                hit.transactionStatus = transaction(result.transactionStatus());
                 if (!result.ok()) throw new RuleException(workflowStatus(result.code(), result.transactionStatus()), result.error(), result.failedStep(), null, "unknown".equals(result.transactionStatus()) ? "未知" : null, null, result.code());
                 recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(result.body(), Platform.shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, result.body(), logReservation);
                 return new InvocationResponse(snap.successHttpStatus, result.body());
@@ -183,6 +232,8 @@ final class InvocationService {
                         snap.maxAffectedRows, deadline, true, attempt);
                 effects.database = business;
                 Object presented = platform.execution.renderBusiness(snap.responseScript, runtime, business, snap.method, attempt);
+                hit.affectedRows = (long) business.affectedRows();
+                applyEffects(hit, effects.snapshot());
                 recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, Platform.shown(snap.successCode, "0000")),
                         snap.successHttpStatus, System.currentTimeMillis() - started, business.affectedRows(), null, null,
                         requestId, presented, logReservation);
@@ -191,6 +242,7 @@ final class InvocationService {
             if (pure) {
                 ParameterPolicy.validate(snap.sql, snap.method, snap.params);
                 Object presented = services.renderer.render(snap.responseConfig(), List.of(), runtime);
+                applyEffects(hit, effects.snapshot());
                 recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, Platform.shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, presented, logReservation);
                 return new InvocationResponse(snap.successHttpStatus, presented);
             }
@@ -205,6 +257,9 @@ final class InvocationService {
                     if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw ExecutionFaults.forReport(report);
                     List<Map<String, Object>> rows = ResultSelector.select(report).rows();
                     Object presented = rendered[0];
+                    hit.returnedRows = rows.size();
+                    hit.affectedRows = affectedOf(report);
+                    hit.transactionStatus = "committed";
                     recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, Platform.shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, countOf(report, rows), null, null, requestId, presented, logReservation);
                     platform.note("endpoint.invoke", hit.endpoint.name, "ok");
                     return new InvocationResponse(snap.successHttpStatus, presented);
@@ -222,6 +277,9 @@ final class InvocationService {
             RuleException err = mapped.errorId == null ? mapped.withErrorId() : mapped;
             Map<String, Object> executionEffects = effects.snapshot();
             if (!executionEffects.isEmpty()) err.details.put("executionEffects", executionEffects);
+            hit.errorCode = err.resolvedCode();
+            applyEffects(hit, executionEffects);
+            if ("unknown".equals(err.outcome) || "未知".equals(err.outcome)) hit.transactionStatus = "unknown";
             if ("CALL_LOG_BUSY".equals(err.resolvedCode())) err.responseShell = failureShell(null, err);
             else if (err.responseShell == null) err.responseShell = failureShell(hit.snap, err);
             if (!executionEffects.isEmpty() && services.mapper.valueToTree(err.responseShell) instanceof ObjectNode errorBody) {
