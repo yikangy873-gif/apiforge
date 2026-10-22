@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+import com.lingye.server.http.PublicBusinessAccess;
 
 /**
  * 统一错误骨架，与工作台依赖的既有形状一致：{code, message, field?, errorId?, ...details, requestId}。
@@ -52,6 +54,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, Object>> unreadable(HttpMessageNotReadableException ex, HttpServletRequest request) {
         return rule(RuleException.bad("无法按 JSON 解析"), request);
+    }
+
+    /** 没有任何路由匹配（含未发布的自定义路径）：404 NOT_FOUND，不当作服务内部错误。 */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Map<String, Object>> noRoute(NoResourceFoundException ex, HttpServletRequest request) {
+        return rule(RuleException.notFound(PublicBusinessAccess.NOT_FOUND_MESSAGE), request);
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)

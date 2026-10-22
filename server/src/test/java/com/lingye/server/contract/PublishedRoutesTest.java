@@ -45,6 +45,7 @@ class PublishedRoutesTest {
         draft.published = false;
         List<Endpoint> routes = List.of(published("http-only", "POST", "/h", "http"), draft);
         assertTrue(PublishedRoutes.exists(routes, CODE, "POST", "/api/open/app/h"));
+        assertTrue(PublishedRoutes.exists(routes, CODE, "GET", "/api/open/app/h"), "方法不对也要进入调用链路返回 405");
         assertFalse(PublishedRoutes.exists(routes, CODE, "GET", "/api/open/app/d"));
         assertFalse(PublishedRoutes.exists(routes, CODE, "POST", null));
     }

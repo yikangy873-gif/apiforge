@@ -122,6 +122,12 @@ class CustomRouteHttpTest {
                 HttpResponse<String> wrong = call(port, "GET", "/api/open/partner/plain", null);
                 assertEquals(405, wrong.statusCode(), wrong.body());
                 assertTrue(wrong.body().contains("POST"), wrong.body());
+                HttpResponse<String> wrongCustom = call(port, "GET", "/partner/orders", null);
+                assertEquals(405, wrongCustom.statusCode(), port + " " + wrongCustom.body());
+                assertEquals("METHOD_NOT_ALLOWED", json.readTree(wrongCustom.body()).path("code").asString(), wrongCustom.body());
+                HttpResponse<String> unknownCustom = call(port, "GET", "/partner/nothing-here", null);
+                assertEquals(404, unknownCustom.statusCode(), port + " " + unknownCustom.body());
+                assertEquals("NOT_FOUND", json.readTree(unknownCustom.body()).path("code").asString(), unknownCustom.body());
                 HttpResponse<String> encoded = call(port, "POST", "/partner/orders%2Fhidden", "{}");
                 assertTrue(encoded.statusCode() >= 400, encoded.statusCode() + " " + encoded.body());
                 HttpResponse<String> illegal = call(port, "POST", "/ops/probe", "{");

@@ -50,8 +50,9 @@ final class PublishedRoutes {
         return choice;
     }
 
-    /** 本机通道不限协议：是否存在该方法与路径的已发布接口。 */
+    /** 本机通道不限协议：该路径是否有已发布接口。方法不对也算存在，交给正式调用返回 405。 */
     static boolean exists(Iterable<Endpoint> endpoints, Function<String, String> appCode, String httpMethod, String requestPath) {
-        return !choose(endpoints, appCode, InvocationChannel.LOCAL, httpMethod, requestPath).methodHits.isEmpty();
+        Choice choice = choose(endpoints, appCode, InvocationChannel.LOCAL, httpMethod, requestPath);
+        return !choice.methodHits.isEmpty() || choice.wrongMethod != null;
     }
 }
