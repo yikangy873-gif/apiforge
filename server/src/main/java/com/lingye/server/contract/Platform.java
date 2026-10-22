@@ -1,8 +1,5 @@
 package com.lingye.server.contract;
 
-import static com.lingye.server.contract.EndpointFields.blankToNull;
-import static com.lingye.server.contract.EndpointFields.number;
-import static com.lingye.server.contract.EndpointFields.text;
 import com.lingye.server.RuleException;
 import com.lingye.server.workflow.WorkflowEngine;
 import com.lingye.server.sqlasset.SqlAssetLibrary;
@@ -11,10 +8,8 @@ import com.lingye.server.datasource.BusinessExecutionSettings;
 import com.lingye.server.datasource.SourceAdmission;
 import com.lingye.server.engine.ParamBinder;
 import com.lingye.server.engine.RequestPath;
-import com.lingye.server.engine.TransactionStatus;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.PgConnectionTester;
-import com.lingye.server.datasource.PgConnections;
 import com.lingye.server.datasource.SecretBox;
 import com.lingye.server.idempotency.ExecutionAttempt;
 import com.lingye.server.cache.PublishedRouteCache;
@@ -23,35 +18,22 @@ import com.lingye.server.cache.PublishedRouteCacheStore;
 import com.lingye.server.cache.RedisPublishedRouteCacheStore;
 import com.lingye.server.cache.RouteCacheMutationJournal;
 import com.lingye.server.datasource.VersionRegistry;
-import com.lingye.server.sql.ExecutionReport;
-import com.lingye.server.sql.ExecutionDeadline;
-import com.lingye.server.sql.ResultSelector;
-import com.lingye.server.sql.JdbcSqlSession;
-import com.lingye.server.sql.ScriptExecutor;
-import com.lingye.server.sql.ScriptPolicy;
 import com.lingye.server.sql.SqlSession;
-import com.lingye.server.sql.SqlText;
 import com.lingye.server.sql.SqlAnalysis;
 import com.lingye.server.sql.ParameterPolicy;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Set;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -319,46 +301,21 @@ public final class Platform implements AutoCloseable {
 
 
 
-    private long operationDeadline(int timeoutSec) { return execution.operationDeadline(timeoutSec); }
 
-    private SqlSession openSession(Source source, int timeoutSec, long deadline) { return execution.openSession(source, timeoutSec, deadline); }
 
-    private SqlSession openSession(Source source, int timeoutSec, long deadline, SourceAdmission.Kind kind) { return execution.openSession(source, timeoutSec, deadline, kind); }
 
-    private SqlSession publishedSession(Source source, int timeoutSec, long deadline, ExecutionAttempt attempt) { return execution.publishedSession(source, timeoutSec, deadline, attempt); }
 
-    private static void requireReliableAffectedCount(ScriptPolicy.Prepared prepared) { ScriptExecution.requireReliableAffectedCount(prepared); }
 
-    private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload, int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response) { return execution.execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response); }
 
-    private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload, int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response, int successStatus) { return execution.execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, successStatus); }
 
-    private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload, int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response, int successStatus, RollbackProbe[] rollbackProbe) { return execution.execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, successStatus, rollbackProbe); }
 
-    private Map<String, Object> execute(Source source, String sql, String method, List<Param> params, Map<String, Object> payload,
-                                        int timeout, int maxReturn, int maxAffected, ResponseRenderer.Config response, int successStatus,
-                                        RollbackProbe[] rollbackProbe, Map<String, Object> request, boolean allowExternalCalls) { return execution.execute(source, sql, method, params, payload, timeout, maxReturn, maxAffected, response, successStatus, rollbackProbe, request, allowExternalCalls); }
 
-    private com.lingye.server.transform.BusinessScriptDatabase businessExecution(Source source, String method,
-            int timeout, int maxReturn, int maxAffected, long deadline, boolean published) { return execution.businessExecution(source, method, timeout, maxReturn, maxAffected, deadline, published); }
 
-    private com.lingye.server.transform.BusinessScriptDatabase businessExecution(Source source, String method,
-            int timeout, int maxReturn, int maxAffected, long deadline, boolean published, ExecutionAttempt attempt) { return execution.businessExecution(source, method, timeout, maxReturn, maxAffected, deadline, published, attempt); }
 
-    private Object renderBusiness(String script,
-            com.lingye.server.transform.GroovyResponseTransform.RuntimeContext runtime,
-            com.lingye.server.transform.BusinessScriptDatabase database, String method) { return execution.renderBusiness(script, runtime, database, method); }
 
-    private Object renderBusiness(String script,
-            com.lingye.server.transform.GroovyResponseTransform.RuntimeContext runtime,
-            com.lingye.server.transform.BusinessScriptDatabase database, String method, ExecutionAttempt attempt) { return execution.renderBusiness(script, runtime, database, method, attempt); }
 
-    private com.lingye.server.transform.GroovyResponseTransform.RuntimeContext scriptRuntime(
-            Map<String, Object> request, Map<String, Object> values, long deadline, boolean allowCalls, String method) { return execution.scriptRuntime(request, values, deadline, allowCalls, method); }
 
-    private Map<String, Object> failurePreview(ResponseRenderer.Config response, RuleException error) { return execution.failurePreview(response, error); }
 
-    private static boolean sourceBusy(RuleException error) { return ScriptExecution.sourceBusy(error); }
 
     public void configurePublishedCapacity(int capacity) {
         services.sourceAdmission.setPublishedHttpCapacity(capacity);
@@ -502,7 +459,6 @@ public final class Platform implements AutoCloseable {
 
     private synchronized void deleteEndpointLocal(String appId, String id) { endpointAdmin.deleteEndpoint(appId, id); }
 
-    private Endpoint endpointFrom(String appId, String id, JsonNode body, Endpoint current) { return endpointAdmin.endpointFrom(appId, id, body, current); }
 
     private List<Map<String, Object>> listSourcesLocal() { return datasources.list(); }
     private Map<String, Object> getSourceLocal(String id) { return datasources.get(id); }
@@ -543,7 +499,6 @@ public final class Platform implements AutoCloseable {
 
     private Map<String, Object> testRevisionLocal(String appId, String endpointId, String revisionId, JsonNode body, String requestId) { return tests.testRevision(appId, endpointId, revisionId, body, requestId); }
 
-    private ResponseRenderer.Config responseConfig(JsonNode body, Endpoint endpoint) { return tests.responseConfig(body, endpoint); }
 
     public SqlAnalysis.Analysis analyzeSql(JsonNode body) {
         SqlAnalysis.Analysis result = SqlAnalysis.analyze(body.path("sql").asString(""), body.path("method").asString("POST"));
@@ -755,10 +710,6 @@ public final class Platform implements AutoCloseable {
     }
 
 
-    private static boolean routePathMatches(Endpoint item, String endpointPath) {
-        if (item.path.equals(endpointPath)) return true;
-        return item.publishedSnapshot != null && item.publishedSnapshot.path.equals(endpointPath);
-    }
 
 
 
@@ -969,7 +920,7 @@ public final class Platform implements AutoCloseable {
     public Map<String,Object> testSqlAsset(String appId,String id,JsonNode body) {return executionOperation(p->{
         JsonNode a=SqlAssetLibrary.get(p.sqlAssets(),appId,id);JsonNode r=SqlAssetLibrary.resolve(p.sqlAssets(),appId,a.path("code").asString(),body.path("revision").asInt(a.path("latestRevision").asInt()));
         Source source=p.sourceSnapshot(r.path("datasourceId").asString());if(!"connected".equals(source.status))throw RuleException.bad("数据源还没连接成功");
-        return p.execute(source,r.path("sql").asString(),"POST",WorkflowEngine.parameters(r.path("params")),payload(body.path("payload")),5,1000,1000,new ResponseRenderer.Config("rows","","0000","成功","9999","失败","structured"));
+        return p.execution.execute(source,r.path("sql").asString(),"POST",WorkflowEngine.parameters(r.path("params")),payload(body.path("payload")),5,1000,1000,new ResponseRenderer.Config("rows","","0000","成功","9999","失败","structured"));
     });}
 
     public Map<String,Object> testEndpoint(String appId,String id,JsonNode body,String requestId) {return executionOperation(p->p.testEndpointLocal(appId,id,body,requestId));}
