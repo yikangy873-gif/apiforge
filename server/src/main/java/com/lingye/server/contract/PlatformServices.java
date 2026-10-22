@@ -38,6 +38,8 @@ final class PlatformServices {
     com.lingye.server.store.DurableCallLogStore callLogs;
     /** 对外协议地址：绑定端口可在启动后填上，请求视图读到的是同一份。 */
     final CallAddresses addresses = new CallAddresses();
+    /** 连接测试证明（进程级）：记录与读取都在主实例锁内。 */
+    final ConnectionProofs proofs = new ConnectionProofs();
     PublishedRouteCache routeCache;
     com.lingye.server.cache.RouteCacheRecoveryCoordinator routeRecovery;
     AtomicReference<com.lingye.server.idempotency.InvocationIdempotency> invocationIdempotency;

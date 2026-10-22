@@ -64,17 +64,19 @@ public final class Platform implements AutoCloseable {
     private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{N}_\\-]{1,40}");
     private static final Pattern PATH = Pattern.compile("/[A-Za-z0-9/_\\-]{0,120}");
 
+    /** 写事务上下文：仅主实例在 catalogOperation 内设置，提交或回滚后清空。 */
     private com.lingye.server.store.CatalogRepository.Session catalogSession;
     /** 进程内共享依赖；请求视图与主实例共用同一份。 */
     final PlatformServices services;
     /** 本实例的目录状态；请求视图各有一份，从快照加载。 */
     final CatalogState state = new CatalogState();
-    private final ConnectionProofs proofs = new ConnectionProofs();
+    /** 请求视图专用：指回主实例（调用日志、幂等等归主实例所有）与本次请求开始时刻；主实例上为空。 */
     private Platform callOwner;
     private long executionStartedNanos;
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
     /** Tests inject a cache without opening Redis. Production leaves this empty. */
     static final ThreadLocal<PublishedRouteCache> routeCacheOverride = new ThreadLocal<>();
+    /** 写事务上下文：本次写事务产生的路由缓存变更，提交前交给恢复协调器。 */
     private RouteCacheMutationJournal activeCacheJournal;
 
     public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions) {
@@ -158,7 +160,10 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    /** Lightweight immutable request state; the owner keeps credentials, pools and call-log lifecycle. */
+    /**
+     * 请求视图：引用主实例的共享依赖（PlatformServices），从目录快照加载自己的 CatalogState，
+     * 并记录主实例与开始时刻。视图上的读与执行只锁视图自身，不与主实例的写事务争用。
+     */
     private Platform(Platform owner, ObjectNode root, long started) {
         this.services = owner.services;
         this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
@@ -870,7 +875,7 @@ public final class Platform implements AutoCloseable {
         }
         synchronized (this) {
             // Proofs that began before an explicit invalidation cannot reactivate that configuration.
-            proofs.record(draft, started);
+            services.proofs.record(draft, started);
         }
         note("datasource.test", label, "connected");
         return Map.of("ok", true);
@@ -882,7 +887,7 @@ public final class Platform implements AutoCloseable {
         DatasourceRules.Draft draft = DatasourceRules.draft(body, null, services.secrets);
         Source source = new Source(id(), draft, now());
         source.passwordCipher = services.secrets.encrypt(draft.password());
-        proofs.apply(source, draft, TAIPEI, STAMP);
+        services.proofs.apply(source, draft, TAIPEI, STAMP);
         state.sources.add(source);
         note("datasource.create", source.name, source.status);
         save();
@@ -909,14 +914,14 @@ public final class Platform implements AutoCloseable {
         source.passwordCipher = services.secrets.encrypt(draft.password());
         source.updatedAt = now();
         if (!materialChanged) {
-            ConnectionProofs.Proof proof = proofs.after(draft, source.invalidatedAt);
+            ConnectionProofs.Proof proof = services.proofs.after(draft, source.invalidatedAt);
             if (proof != null) {
                 source.status = "connected";
                 source.connectedAt = now();
                 source.forceStale = false;
             } else if (source.forceStale) source.status = "stale";
         } else {
-            ConnectionProofs.Proof proof = proofs.after(draft, source.invalidatedAt);
+            ConnectionProofs.Proof proof = services.proofs.after(draft, source.invalidatedAt);
             if (proof == null) {
                 boolean hadSuccess = source.connectedAt != null || "connected".equals(source.status) || source.forceStale;
                 source.status = hadSuccess ? "stale" : "untested";
