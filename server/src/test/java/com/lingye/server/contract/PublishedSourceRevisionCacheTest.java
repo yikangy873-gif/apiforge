@@ -115,9 +115,9 @@ class PublishedSourceRevisionCacheTest {
                     catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }
                 }
             });
-            var open = Platform.class.getDeclaredMethod("openPooled", Source.class, long.class, boolean.class, com.lingye.server.datasource.SourceAdmission.Kind.class); open.setAccessible(true);
+            var open = ScriptExecution.class.getDeclaredMethod("openPooled", Source.class, long.class, boolean.class, com.lingye.server.datasource.SourceAdmission.Kind.class); open.setAccessible(true);
             var request = executor.submit(() -> {
-                try { open.invoke(platform, savedSource, System.nanoTime() + 2_000_000_000L, true, com.lingye.server.datasource.SourceAdmission.Kind.PUBLISHED); throw new AssertionError("The connection must fail before SQL"); }
+                try { open.invoke(platform.execution, savedSource, System.nanoTime() + 2_000_000_000L, true, com.lingye.server.datasource.SourceAdmission.Kind.PUBLISHED); throw new AssertionError("The connection must fail before SQL"); }
                 catch (java.lang.reflect.InvocationTargetException error) { return error.getCause(); }
             });
             try {
