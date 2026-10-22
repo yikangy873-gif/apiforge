@@ -605,13 +605,22 @@ public final class Platform implements AutoCloseable {
     private synchronized Map<String, Object> createEndpointLocal(String appId, JsonNode body) {
         requireApp(appId);
         Endpoint endpoint = endpointFrom(appId, id(), body, null);
+        requireUniqueName(endpoint);
         endpoint.revisionId = id();
         endpoint.revisionNumber = null;
         endpoint.revisionSeq = 0L;
         state.endpoints.add(endpoint);
-        note("endpoint.create", endpoint.name, endpoint.testStatus);
         save();
+        note("endpoint.create", endpoint.name, endpoint.testStatus);
         return views.endpointView(endpoint);
+    }
+
+    /** 同一应用下接口名称唯一（元库有同样的唯一约束）；提前给出字段级提示，而不是落到写库冲突。 */
+    private void requireUniqueName(Endpoint endpoint) {
+        for (Endpoint other : state.endpoints) {
+            if (other.appId.equals(endpoint.appId) && !other.id.equals(endpoint.id) && other.name.equals(endpoint.name))
+                throw RuleException.bad("本应用已有同名接口「" + endpoint.name + "」，请换一个名称", "name");
+        }
     }
 
     private synchronized Map<String, Object> updateEndpointLocal(String appId, String id, JsonNode body) {
@@ -619,6 +628,7 @@ public final class Platform implements AutoCloseable {
         RowVersions.requireCurrent(body, current.rowVersion);
         long updatedVersion = RowVersions.next(current.rowVersion);
         Endpoint next = endpointFrom(appId, id, body, current);
+        requireUniqueName(next);
         boolean changed = !Objects.equals(ConfigFingerprint.of(current), ConfigFingerprint.of(next));
         next.createdAt = current.createdAt;
         // 发布快照独立保存：改草稿不影响线上（修 S04）

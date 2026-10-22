@@ -561,6 +561,19 @@ public final class PostgresCatalogRepository implements CatalogRepository {
         }
         public void commit(){try{c.commit();committed=true;}catch(SQLException e){throw failure(e);}}
         public void close(){try{if(!committed)c.rollback();}catch(SQLException ignored){}finally{try{c.close();}catch(SQLException ignored){}}}
-        private RuntimeException failure(Exception e){if(e instanceof SQLException s && "23505".equals(s.getSQLState()))return RuleException.conflict("配置或路由冲突",Map.of());return new IllegalStateException("元库事务失败",e);}
+        private RuntimeException failure(Exception e){if(e instanceof SQLException s && "23505".equals(s.getSQLState()))return uniqueConflict(s);return new IllegalStateException("元库事务失败",e);}
+    }
+
+    /** 唯一约束冲突：按约束名给出可读原因；错误码不用 VERSION_CONFLICT，免得被当成“别人改过配置”的版本冲突。 */
+    static RuleException uniqueConflict(SQLException e) {
+        String constraint = e instanceof org.postgresql.util.PSQLException p && p.getServerErrorMessage() != null
+                ? p.getServerErrorMessage().getConstraint() : null;
+        String message = switch (constraint == null ? "" : constraint) {
+            case "uq_ly_endpoint_app_name" -> "本应用已有同名接口，请换一个名称";
+            case "uq_ly_datasource_name" -> "已有同名数据源，请换一个名称";
+            case "uq_ly_active_route", "uq_ly_active_route_method_request_path" -> "已有已发布接口占用相同的请求方法和路径";
+            default -> "配置或路由冲突";
+        };
+        return new RuleException(409, message, null, null, null, null, "UNIQUE_CONFLICT");
     }
 }

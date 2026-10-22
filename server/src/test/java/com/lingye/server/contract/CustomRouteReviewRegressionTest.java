@@ -153,7 +153,7 @@ class CustomRouteReviewRegressionTest {
         }
         ObjectNode config(String path, boolean custom, boolean workflow, int status) {
             ObjectNode node = json.createObjectNode();
-            node.put("name", "review").put("path", path).put("pathMode", custom ? "custom" : "prefixed").put("successHttpStatus", status)
+            node.put("name", "review" + path.replaceAll("[^A-Za-z0-9]", "_")).put("path", path).put("pathMode", custom ? "custom" : "prefixed").put("successHttpStatus", status)
                     .put("method", "POST").put("datasourceId", source).put("sql", "SELECT 1 AS n")
                     .put("responseTemplate", "{\"code\":\"0\",\"message\":\"m\",\"data\":{{data}}}").put("failureCode", "LIVE_FAILURE");
             node.putArray("params");

@@ -942,6 +942,11 @@ function payloadFor(input: EndpointInput): unknown | undefined {
   return JSON.parse(testBody.value.trim() || '{}')
 }
 
+/** 只有乐观锁冲突（别人改过配置）才进入冲突态；重名等其他 409 直接显示服务端原因。 */
+function isVersionConflict(e: unknown): e is ApiError {
+  return e instanceof ApiError && e.status === 409 && (e.code === null || e.code === 'VERSION_CONFLICT')
+}
+
 async function persist(input: EndpointInput, token: number): Promise<Endpoint | null> {
   errors.value = configErrors(input, true)
   if (errors.value.length || !app.value || conflict.value) {
@@ -984,7 +989,7 @@ async function persist(input: EndpointInput, token: number): Promise<Endpoint | 
   } catch (e) {
     if (token !== session) return null
     errors.value = [capture(e)]
-    if (e instanceof ApiError && e.status === 409) {
+    if (isVersionConflict(e)) {
       conflict.value = true
       conflictType.value = 'save'
       const serverVersion = api.readServerRowVersion(e.data)
@@ -1355,7 +1360,7 @@ async function rollback(id: string) {
       return
     }
     errors.value = [capture(e)]
-    if (e instanceof ApiError && e.status === 409) {
+    if (isVersionConflict(e)) {
       conflict.value = true
       conflictType.value = 'save'
       const serverVersion = api.readServerRowVersion(e.data)
@@ -1420,7 +1425,7 @@ async function rollbackAndPublish(id: string) {
   } catch (e) {
     if (frozenToken !== session || app.value?.id !== frozenAppId || endpoint.value?.id !== frozenEndpointId) return
     errors.value = [capture(e)]
-    if (e instanceof ApiError && e.status === 409) {
+    if (isVersionConflict(e)) {
       conflict.value = true
       conflictType.value = 'save'
       const serverVersion = api.readServerRowVersion(e.data)

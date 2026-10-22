@@ -81,7 +81,7 @@ class TestInputPersistenceTest {
             String app = app(p), base = "/api/apps/" + app + "/endpoints";
             var server = new TestServer(p); port = server.start(0);
             try {
-                var legacy = call("POST", base, config(), 200);
+                var legacy = call("POST", base, config().put("name", "legacy"), 200);
                 assertTrue(legacy.has("testInput"));
                 assertTrue(legacy.path("testInput").isNull());
                 var input = json.readTree("{\"payload\":{\"id\":\"001\",\"zero\":0,\"flag\":false,\"none\":null,\"list\":[1,\"2\"],\"nested\":{\"value\":3}},\"headers\":{\"X-Test\":\"fixture\"},\"query\":{\"page\":2}}");
