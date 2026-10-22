@@ -74,6 +74,8 @@ public final class Platform implements AutoCloseable {
     final EndpointViews views;
     /** 本实例目录状态与根节点之间的读写。 */
     final CatalogStore store;
+    /** 数据源管理编排。 */
+    final DatasourceAdmin datasources;
     /** 请求视图专用：指回主实例（调用日志、幂等等归主实例所有）与本次请求开始时刻；主实例上为空。 */
     private Platform callOwner;
     private long executionStartedNanos;
@@ -102,6 +104,7 @@ public final class Platform implements AutoCloseable {
         this.services = new PlatformServices();
         this.views = new EndpointViews(services, state);
         this.store = new CatalogStore(services, state, views, this::sourceSnapshot);
+        this.datasources = new DatasourceAdmin(this);
         services.repository = repository;
         services.businessSettings = businessSettings;
         services.sourceAdmission = new SourceAdmission(businessSettings.admission());
@@ -175,6 +178,7 @@ public final class Platform implements AutoCloseable {
         this.services = owner.services;
         this.views = new EndpointViews(services, state);
         this.store = new CatalogStore(services, state, views, this::sourceSnapshot);
+        this.datasources = new DatasourceAdmin(this);
         this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
         this.executionStartedNanos = started;
         store.loadRoot(root);
@@ -250,7 +254,7 @@ public final class Platform implements AutoCloseable {
         return action.apply(new Platform(this, root, started));
     }
 
-    private <T> T catalogRead(java.util.function.Function<Platform,T> action) {
+    <T> T catalogRead(java.util.function.Function<Platform,T> action) {
         if (services.repository == null) { synchronized (this) { return action.apply(this); } }
         return executionOperation(action);
     }
@@ -490,7 +494,7 @@ public final class Platform implements AutoCloseable {
         return fallback;
     }
 
-    private void note(String action, String name, String status) {
+    void note(String action, String name, String status) {
         String line = action + " " + name + " " + status;
         services.audit.add(line);
         try {
@@ -568,198 +572,28 @@ public final class Platform implements AutoCloseable {
         note("app.delete", app.name, "deleted");
     }
 
-    private List<Map<String, Object>> listSourcesLocal() { return state.sources.stream().map(views::sourceView).toList(); }
-    private Map<String, Object> getSourceLocal(String id) { return views.sourceView(requireSource(id)); }
-    private List<Map<String, Object>> referencesLocal(String id) { return views.referenceViews(requireSource(id)); }
+    private List<Map<String, Object>> listSourcesLocal() { return datasources.list(); }
+    private Map<String, Object> getSourceLocal(String id) { return datasources.get(id); }
+    private List<Map<String, Object>> referencesLocal(String id) { return datasources.references(id); }
 
-    private Map<String, Object> testConnectionLocal(JsonNode body) {
-        String existingId = body.path("id").asString("").trim();
-        Instant started = Instant.now();
-        ProbeCandidate candidate = catalogRead(current -> {
-            Source source = existingId.isBlank() ? null : current.requireSource(existingId);
-            return new ProbeCandidate(DatasourceRules.draft(body, source, current.services.secrets), source == null ? null : source.configVersion);
-        });
-        DatasourceRules.Draft draft = candidate.draft;
-        String label = draft.name().isBlank() ? draft.host() : draft.name();
-        ConnectionTester.Probe probe;
-        String admissionId = existingId.isBlank() ? "probe:" + DatasourceRules.fingerprint(draft) : existingId;
-        try (var lease = services.sourceAdmission.acquire(admissionId, SourceAdmission.Kind.TEST, System.nanoTime() + 5_000_000_000L)) {
-            probe = services.connections.test(new ConnectionTester.Request(draft.host(), draft.port(), draft.database(), draft.schema(), draft.username(), draft.password(), DatasourceRules.parseOptions(draft.options())));
-        }
-        if (!probe.ok() || !probe.live()) {
-            note("datasource.test", label, "failed");
-            String reason = probe.error() == null || probe.error().isBlank() ? "连接失败" : probe.error();
-            return Map.of("ok", false, "reason", reason);
-        }
-        services.versions.recordLive(probe.major());
-        if (candidate.revision != null && !catalogRead(current -> current.state.sources.stream()
-                .anyMatch(source -> source.id.equals(existingId) && source.configVersion == candidate.revision))) {
-            return Map.of("ok", false, "reason", "连接测试期间数据源配置已变化，请重新测试");
-        }
-        synchronized (this) {
-            // Proofs that began before an explicit invalidation cannot reactivate that configuration.
-            services.proofs.record(draft, started);
-        }
-        note("datasource.test", label, "connected");
-        return Map.of("ok", true);
-    }
+    private Map<String, Object> testConnectionLocal(JsonNode body) { return datasources.testConnection(body); }
 
-    private record ProbeCandidate(DatasourceRules.Draft draft, Long revision) {}
 
-    private synchronized Map<String, Object> createSourceLocal(JsonNode body) {
-        DatasourceRules.Draft draft = DatasourceRules.draft(body, null, services.secrets);
-        Source source = new Source(id(), draft, now());
-        source.passwordCipher = services.secrets.encrypt(draft.password());
-        services.proofs.apply(source, draft, TAIPEI, STAMP);
-        state.sources.add(source);
-        note("datasource.create", source.name, source.status);
-        save();
-        return views.sourceView(source);
-    }
+    private synchronized Map<String, Object> createSourceLocal(JsonNode body) { return datasources.create(body); }
 
-    private synchronized Map<String, Object> updateSourceLocal(String id, JsonNode body) {
-        Source previous = requireSource(id);
-        Source source = sourceSnapshot(id);
-        RowVersions.requireCurrent(body, source.rowVersion);
-        long updatedVersion = RowVersions.next(source.rowVersion);
-        DatasourceRules.Draft draft = DatasourceRules.draft(body, source, services.secrets);
-        boolean materialChanged = DatasourceRules.changed(source, draft, services.secrets);
-        if (materialChanged) source.configVersion++;
-        source.rowVersion = updatedVersion;
-        source.name = draft.name();
-        source.dbType = draft.dbType();
-        source.host = draft.host();
-        source.port = draft.port();
-        source.database = draft.database();
-        source.schema = draft.schema();
-        source.username = draft.username();
-        source.options = draft.options();
-        source.passwordCipher = services.secrets.encrypt(draft.password());
-        source.updatedAt = now();
-        if (!materialChanged) {
-            ConnectionProofs.Proof proof = services.proofs.after(draft, source.invalidatedAt);
-            if (proof != null) {
-                source.status = "connected";
-                source.connectedAt = now();
-                source.forceStale = false;
-            } else if (source.forceStale) source.status = "stale";
-        } else {
-            ConnectionProofs.Proof proof = services.proofs.after(draft, source.invalidatedAt);
-            if (proof == null) {
-                boolean hadSuccess = source.connectedAt != null || "connected".equals(source.status) || source.forceStale;
-                source.status = hadSuccess ? "stale" : "untested";
-            } else {
-                source.status = "connected";
-                source.connectedAt = now();
-                source.forceStale = false;
-            }
-        }
-        List<Endpoint> previousEndpoints = new ArrayList<>(state.endpoints);
-        state.sources.set(state.sources.indexOf(previous), source);
-        try {
-            if (materialChanged) detachPublishedDrafts(id);
-            save();
-        } catch (RuntimeException error) {
-            state.sources.set(state.sources.indexOf(source), previous);
-            state.endpoints.clear(); state.endpoints.addAll(previousEndpoints);
-            throw error;
-        }
-        note("datasource.update", source.name, source.status);
-        return views.sourceView(source);
-    }
+    private synchronized Map<String, Object> updateSourceLocal(String id, JsonNode body) { return datasources.update(id, body); }
 
-    /** A changed source must not give an already archived logical revision a different frozen configuration. */
-    private void detachPublishedDrafts(String sourceId) {
-        for (int index = 0; index < state.endpoints.size(); index++) {
-            Endpoint previous = state.endpoints.get(index);
-            if (!Objects.equals(sourceId, previous.datasourceId)
-                    || RevisionHistory.find(previous, previous.revisionId) == null) continue;
-            Endpoint endpoint = store.endpointNode(services.mapper.valueToTree(store.endpointRecord(previous)));
-            endpoint.rowVersion = RowVersions.next(previous.rowVersion);
-            endpoint.revisionId = id();
-            endpoint.revisionNumber = null;
-            endpoint.updatedAt = now();
-            endpoint.testStatus = "untested";
-            endpoint.testedStamp = null;
-            endpoint.testedAt = null;
-            endpoint.testedRevisionId = null;
-            endpoint.testedRevisionNumber = null;
-            endpoint.testedSourceVersion = null;
-            endpoint.outputFields = List.of();
-            endpoint.lastTest = null;
-            state.endpoints.set(index, endpoint);
-        }
-    }
 
-    /**
-     * 兼容旧前端「输入即 invalidate」。S02：不再改生效连接状态；线上继续用已保存配置。
-     * 显式作废生效证明请调 {@link #invalidateActive(String)}。
-     */
-    private Map<String, Object> invalidateLocal(String id) {
-        Source source = requireSource(id);
-        long previousVersion = source.rowVersion;
-        source.rowVersion = RowVersions.next(source.rowVersion);
-        try { save(); } catch (RuntimeException error) { source.rowVersion = previousVersion; throw error; }
-        note("datasource.invalidate", source.name, "ignored-active-preserved");
-        Map<String, Object> view = views.sourceView(source);
-        view.put("invalidateApplied", false);
-        view.put("message", "编辑草稿不应失效线上配置；生效状态未改动");
-        return view;
-    }
+    private Map<String, Object> invalidateLocal(String id) { return datasources.invalidate(id); }
 
-    /** 显式作废生效连接证明（保存新配置或运维操作）。 */
-    private synchronized Map<String, Object> invalidateActiveLocal(String id) {
-        Source previous = requireSource(id);
-        Source source = sourceSnapshot(id);
-        source.rowVersion = RowVersions.next(source.rowVersion);
-        source.configVersion++;
-        source.forceStale = true;
-        source.status = "stale";
-        source.invalidatedAt = Instant.now();
-        source.updatedAt = now();
-        List<Endpoint> previousEndpoints = new ArrayList<>(state.endpoints);
-        state.sources.set(state.sources.indexOf(previous), source);
-        try {
-            detachPublishedDrafts(id);
-            save();
-        } catch (RuntimeException error) {
-            state.sources.set(state.sources.indexOf(source), previous);
-            state.endpoints.clear(); state.endpoints.addAll(previousEndpoints);
-            throw error;
-        }
-        note("datasource.invalidateActive", source.name, "stale");
-        return views.sourceView(source);
-    }
+    private synchronized Map<String, Object> invalidateActiveLocal(String id) { return datasources.invalidateActive(id); }
 
     /** 正式调用与选源门禁使用的生效状态。 */
     static String activeStatus(Source source) {
         return source.status;
     }
 
-    private synchronized Map<String, Object> deleteSourceLocal(String id, boolean force) {
-        Source source = requireSource(id);
-        List<Map<String, Object>> refs = views.referenceViews(source);
-        if(refs.stream().anyMatch(ref->"sqlAsset".equals(ref.get("kind"))||"workflow".equals(ref.get("mode"))))
-            throw RuleException.conflict("SQL 资产或流程修订仍引用此数据源",Map.of("deleted",false,"references",refs));
-        if (!refs.isEmpty() && !force) throw RuleException.conflict("还有接口在用这个数据源", Map.of("deleted", false, "references", refs));
-        if (force) {
-            for (Endpoint endpoint : state.endpoints) {
-                if (id.equals(endpoint.datasourceId)) {
-                    endpoint.datasourceId = null;
-                    endpoint.agentContext = null;
-                    endpoint.testStatus = "untested";
-                    endpoint.testedStamp = null;
-                    endpoint.outputFields = List.of();
-                    endpoint.lastTest = null;
-                    RevisionHistory.clearPublished(endpoint);
-                }
-            }
-        }
-        state.sources.remove(source);
-        note("datasource.delete", source.name, force ? "forced" : "deleted");
-        save();
-        return Map.of("deleted", true, "references", refs);
-    }
+    private synchronized Map<String, Object> deleteSourceLocal(String id, boolean force) { return datasources.delete(id, force); }
 
     private List<Map<String, Object>> listEndpointsLocal(String appId) {
         requireApp(appId);
@@ -2129,7 +1963,7 @@ public final class Platform implements AutoCloseable {
         return copy;
     }
 
-    private synchronized Source sourceSnapshot(String id) { return DatasourceRules.copy(requireSource(id)); }
+    synchronized Source sourceSnapshot(String id) { return DatasourceRules.copy(requireSource(id)); }
 
     /** Detached authoritative credentials; auxiliary reads never hold the full catalog transaction or monitor. */
     public com.lingye.server.metadata.MetadataSource metadataSource(String id) {
@@ -2166,7 +2000,7 @@ public final class Platform implements AutoCloseable {
     private synchronized Set<String> livePoolKeys() { return store.livePoolKeys(); }
 
 
-    private void save() {
+    void save() {
         try {
             ObjectNode root = store.composeRoot();
             (callOwner == null ? this : callOwner).services.pools.retainKeys(livePoolKeys());
