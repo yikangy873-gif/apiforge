@@ -88,6 +88,27 @@ class PublishRevisionGuardTest {
         }
     }
 
+    @Test void detailExposesTheSamePublishBlockThatGatesPublish(@TempDir Path dir) throws Exception {
+        try(var p=platform(dir)) {
+            var server=new TestServer(p);port=server.start(0);
+            try {
+                String path=setup();
+                var untested=call("GET",path,null,200);
+                assertEquals("TEST_REQUIRED",untested.path("publishBlock").path("code").asString());
+                var blocked=call("POST",path+"/publish",Map.of("expectedRevisionId",untested.path("revisionId").asString()),200);
+                assertEquals(untested.path("publishBlock"),blocked.path("blockReasons").get(0));
+                call("POST",path+"/test",Map.of(),200);
+                var tested=call("GET",path,null,200);
+                assertTrue(tested.path("publishBlock").isNull());
+                String list=path.substring(0,path.lastIndexOf('/'));
+                assertTrue(call("GET",list,null,200).get(0).path("publishBlock").isNull());
+                var changed=tested.deepCopy();
+                ((tools.jackson.databind.node.ObjectNode)changed).put("sql","SELECT 2 AS n");
+                assertEquals("TEST_REQUIRED",call("PUT",path,changed,200).path("publishBlock").path("code").asString());
+            } finally { server.stop(); }
+        }
+    }
+
     @Test void historicalRevisionCanBeRolledBackAndPublishedAsNewRevision(@TempDir Path dir) throws Exception {
         try (var p = platform(dir)) {
             var server = new TestServer(p); port = server.start(0);

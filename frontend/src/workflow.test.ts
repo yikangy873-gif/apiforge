@@ -10,9 +10,26 @@ it('does not offer publication for historical proof invalidated by source change
   expect(savedTestIsCurrent({ ...proof, testCurrent: true })).toBe(true)
   expect(savedTestIsCurrent({ ...proof, revisionId: 'r2', testCurrent: true })).toBe(false)
 })
+it('follows the server publishBlock when the response carries it', () => {
+  const proof = { testStatus: 'passed' as const, revisionId: 'r1', testedRevisionId: 'r1', testCurrent: true }
+  expect(savedTestIsCurrent({ ...proof, publishBlock: null })).toBe(true)
+  expect(savedTestIsCurrent({ ...proof, publishBlock: { code: 'TEST_DATASOURCE_CHANGED', message: '数据源配置已变化，请重新测试后发布。' } })).toBe(false)
+  expect(savedTestIsCurrent({ testStatus: 'untested', revisionId: 'r1', testedRevisionId: null, publishBlock: null })).toBe(true)
+})
 describe('saved configuration identity', () => {
   it.each(['name', 'responseShape', 'responseTemplate', 'successCode', 'successMessage', 'failureCode', 'failureMessage'] as const)('%s participates in dirty detection', key => {
     expect(endpointStamp({ ...input, [key]: 'changed' })).not.toBe(endpointStamp(input))
+  })
+  it.each([
+    ['transport', 'http'], ['pathMode', 'custom'], ['successHttpStatus', 201], ['jsonExample', '{"a":1}'],
+    ['datasourceId', 'ds-2'], ['sql', 'SELECT 2'], ['timeoutSec', 9], ['maxReturnRows', 9], ['maxAffectedRows', 9],
+    ['responseEncoding', 'structured'], ['responseScript', 'return [:]'], ['mode', 'workflow'],
+    ['selectedTables', [{ schema: 'public', name: 't' }]],
+  ] as const)('%s participates in dirty detection', (key, value) => {
+    expect(endpointStamp({ ...input, [key]: value })).not.toBe(endpointStamp(input))
+  })
+  it('testInput is tracked separately from configuration changes', () => {
+    expect(endpointStamp({ ...input, testInput: { payload: { a: 1 }, headers: {}, query: {} } })).toBe(endpointStamp(input))
   })
   it('rowVersion is transport metadata, not a user change', () => {
     expect(endpointStamp({ ...input, rowVersion: 8 })).toBe(endpointStamp({ ...input, rowVersion: 7 }))
@@ -34,7 +51,6 @@ describe('explicit JSON import', () => {
   })
 })
 
-import { executionStamp } from './stamp'
 import { reconcileSqlParams, applyExampleImport, resultIsCurrent, saveThenTest, testRequest } from './workflow'
 describe('SQL parameters and import staging', () => {
   it('adds binds once and retains removed parameters with their settings', () => {
@@ -78,10 +94,6 @@ describe('SQL parameters and import staging', () => {
   })
 })
 describe('request snapshots', () => {
-  it('keeps dirty state separate from SQL eligibility', () => {
-    expect(executionStamp({ ...input, name: 'renamed', responseTemplate: '{"items":{{data}}}' })).toBe(executionStamp(input))
-    expect(executionStamp({ ...input, sql: 'SELECT 2 AS id' })).not.toBe(executionStamp(input))
-  })
   it('old or unsaved request cannot provide current saved proof', () => {
     const stamp = endpointStamp(input)
     expect(resultIsCurrent(stamp, stamp, stamp, 'r1', 'r1')).toBe(true)
@@ -126,10 +138,6 @@ describe('advanced persisted contract', () => {
     expect(endpointStamp({ ...typed, responseEncoding: 'structured' })).not.toBe(endpointStamp(typed))
     expect(endpointStamp({ ...typed, params: [{ ...typed.params[0], description: 'record ID' }] })).not.toBe(endpointStamp(typed))
     expect(endpointStamp({ ...typed, params: [{ ...typed.params[0], nullable: false, hasDefault: true, defaultValue: 8 }] })).not.toBe(endpointStamp(typed))
-  })
-  it('SQL eligibility ignores parameter descriptions but includes defaults', () => {
-    expect(executionStamp({ ...typed, params: [{ ...typed.params[0], description: 'record ID' }] })).toBe(executionStamp(typed))
-    expect(executionStamp({ ...typed, params: [{ ...typed.params[0], hasDefault: true, defaultValue: 8 }] })).not.toBe(executionStamp(typed))
   })
   it('sends response encoding to tests', () => { expect(testRequest({ ...input, responseEncoding: 'structured' }, {}).responseEncoding).toBe('structured') })
 })

@@ -147,6 +147,7 @@ final class CatalogStore {
         Map<String, Object> row = CatalogCodec.extensionsRow(endpoint.extensions, services.mapper);
         row.putAll(views.endpointView(endpoint));
         row.remove("testCurrent");
+        row.remove("publishBlock");
         row.remove("publishedContract");
         row.put("lastTest", endpoint.lastTest);
         row.put("publishedStamp", endpoint.publishedStamp);

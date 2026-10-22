@@ -221,8 +221,8 @@ describe('testInput persistence module', () => {
       expect(session.isDirty(currentUserBody, {}, {})).toBe(true)
     })
 
-    it('test input change does not alter endpointStamp or executionStamp', async () => {
-      const { endpointStamp, executionStamp } = await import('./stamp')
+    it('test input change does not alter endpointStamp', async () => {
+      const { endpointStamp } = await import('./stamp')
       const baseInput = {
         name: 'test',
         path: '/test',
@@ -236,7 +236,6 @@ describe('testInput persistence module', () => {
         maxAffectedRows: 0,
       }
       const stamp1 = endpointStamp(baseInput)
-      const exec1 = executionStamp(baseInput)
 
       // Even if testInput is attached to input payload, stamps remain identical
       const withTestInput = {
@@ -244,10 +243,8 @@ describe('testInput persistence module', () => {
         testInput: { payload: { a: 1 }, headers: {}, query: {} },
       }
       const stamp2 = endpointStamp(withTestInput)
-      const exec2 = executionStamp(withTestInput)
 
       expect(stamp1).toBe(stamp2)
-      expect(exec1).toBe(exec2)
     })
 
     it('switching endpoints completely isolates test input state', () => {

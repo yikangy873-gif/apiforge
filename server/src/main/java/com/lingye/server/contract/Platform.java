@@ -783,30 +783,10 @@ public final class Platform implements AutoCloseable {
 
     private synchronized Map<String, Object> publishLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
-        String message;
-        boolean ok = false;
-        List<Map<String, Object>> blockReasons = new ArrayList<>();
-        if (!"passed".equals(endpoint.testStatus)) {
-            message = switch (endpoint.testStatus) {
-                case "failed" -> "整份脚本没有测试通过，不能发布。";
-                case "unknown" -> "上次测试结果未知，不能发布。";
-                default -> "整份脚本还没测过，不能发布。";
-            };
-            blockReasons.add(Map.of("code", switch (endpoint.testStatus) {
-                case "failed" -> "TEST_FAILED";
-                case "unknown" -> "TEST_UNKNOWN";
-                default -> "TEST_REQUIRED";
-            }, "message", message));
-        } else if (endpoint.testedRevisionId == null || !endpoint.testedRevisionId.equals(endpoint.revisionId)) {
-            message = "测试结果不属于当前修订，不能发布。";
-            blockReasons.add(Map.of("code", "TEST_REVISION_MISMATCH", "message", message));
-        } else if (!views.hasCurrentTest(endpoint)) {
-            message = "数据源配置已变化，请重新测试后发布。";
-            blockReasons.add(Map.of("code", "TEST_DATASOURCE_CHANGED", "message", message));
-        } else {
-            ok = true;
-            message = "发布成功。";
-        }
+        Map<String, Object> block = views.publishBlock(endpoint);
+        boolean ok = block == null;
+        String message = ok ? "发布成功。" : (String) block.get("message");
+        List<Map<String, Object>> blockReasons = ok ? List.of() : List.of(block);
         String callUrl = null;
         if (ok) {
             PublishedMemory before = PublishedMemory.capture(endpoint);

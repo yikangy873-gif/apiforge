@@ -1,6 +1,6 @@
 import type { Endpoint, EndpointInput, PublishResult, HttpMethod } from './types'
 import type { PublishedContract } from './publishedContract'
-import { endpointStamp, executionStamp } from './stamp'
+import { endpointStamp } from './stamp'
 import { DEFAULT_RESULT_CODES, formatCallAddress } from './open/call'
 import { ApiError } from './api/client'
 import { validRevisionNumber, revisionVersion, draftBaselineConflictNotice } from './revisionNumber'
@@ -184,18 +184,14 @@ export interface DraftReconcileResult {
   hasExternalDraftChange: boolean
   conflictMessage?: string
   newSavedStamp: string
-  newSavedExecutionStamp: string
 }
 
 export function reconcileDraftBaseline(
   currentEndpoint: Endpoint,
   freshEndpoint: Endpoint,
   currentSavedStamp: string,
-  currentSavedExecutionStamp: string,
 ): DraftReconcileResult {
-  const freshConfig = configOf(freshEndpoint)
-  const freshStamp = endpointStamp(freshConfig)
-  const freshExecution = executionStamp(freshConfig)
+  const freshStamp = endpointStamp(configOf(freshEndpoint))
 
   if (
     freshEndpoint.revisionId !== currentEndpoint.revisionId ||
@@ -205,14 +201,12 @@ export function reconcileDraftBaseline(
       hasExternalDraftChange: true,
       conflictMessage: draftBaselineConflictNotice(freshEndpoint.revisionNumber),
       newSavedStamp: freshStamp,
-      newSavedExecutionStamp: freshExecution,
     }
   }
 
   return {
     hasExternalDraftChange: false,
     newSavedStamp: currentSavedStamp,
-    newSavedExecutionStamp: currentSavedExecutionStamp,
   }
 }
 
@@ -279,8 +273,6 @@ export interface PublishCoordinatorOptions {
   getForm: () => EndpointInput
   getSavedStamp: () => string
   setSavedStamp: (stamp: string) => void
-  getSavedExecutionStamp: () => string
-  setSavedExecutionStamp: (stamp: string) => void
   isDirty: () => boolean
   isTestedSaved: () => boolean
   getSession: () => number
@@ -461,11 +453,9 @@ export class PublishCoordinator {
         this.options.getEndpoint()!,
         fresh,
         this.options.getSavedStamp(),
-        this.options.getSavedExecutionStamp(),
       )
 
       this.options.setSavedStamp(draftReconcile.newSavedStamp)
-      this.options.setSavedExecutionStamp(draftReconcile.newSavedExecutionStamp)
 
       if (draftReconcile.hasExternalDraftChange) {
         this.options.setConflict(true, 'publish')
@@ -535,11 +525,9 @@ export class PublishCoordinator {
         this.options.getEndpoint()!,
         fresh,
         this.options.getSavedStamp(),
-        this.options.getSavedExecutionStamp(),
       )
 
       this.options.setSavedStamp(draftReconcile.newSavedStamp)
-      this.options.setSavedExecutionStamp(draftReconcile.newSavedExecutionStamp)
 
       if (draftReconcile.hasExternalDraftChange) {
         this.options.setConflict(true, 'publish')

@@ -119,7 +119,9 @@ export function applyExampleImport(
 export function resultIsCurrent(sent: string, current: string, saved: string, sentRevision: string | null, currentRevision: string | null): boolean {
   return sent === current && sent === saved && !!sentRevision && sentRevision === currentRevision
 }
-export function savedTestIsCurrent(endpoint: Pick<Endpoint, 'testStatus' | 'testCurrent' | 'revisionId' | 'testedRevisionId'> | null): boolean {
+/** 已保存修订能否发布以后端 publishBlock 为准；旧响应没有该字段时按测试证明字段判断。 */
+export function savedTestIsCurrent(endpoint: Pick<Endpoint, 'testStatus' | 'testCurrent' | 'revisionId' | 'testedRevisionId' | 'publishBlock'> | null): boolean {
+  if (endpoint && endpoint.publishBlock !== undefined) return endpoint.publishBlock === null && !!endpoint.revisionId
   return endpoint?.testStatus === 'passed' && endpoint.testCurrent !== false
     && !!endpoint.revisionId && endpoint.testedRevisionId === endpoint.revisionId
 }

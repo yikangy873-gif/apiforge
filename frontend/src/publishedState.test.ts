@@ -238,9 +238,8 @@ describe('publishedState', () => {
       const epA = makeEndpoint({ revisionId: 'rev-A' })
       const epB = makeEndpoint({ revisionId: 'rev-B', sql: 'SELECT 2' })
       const stampA = 'stamp-A'
-      const execA = 'exec-A'
 
-      const result = reconcileDraftBaseline(epA, epB, stampA, execA)
+      const result = reconcileDraftBaseline(epA, epB, stampA)
       expect(result.hasExternalDraftChange).toBe(true)
       expect(result.newSavedStamp).not.toBe(stampA)
       expect(result.conflictMessage).toContain('服务端草稿已由其他操作更新')
@@ -250,11 +249,11 @@ describe('publishedState', () => {
     it('reconcileDraftBaseline uses fresh revisionNumber vN when present, clean message when null', () => {
       const epA = makeEndpoint({ revisionId: 'rev-A' })
       const epFreshNull = makeEndpoint({ revisionId: 'rev-B', revisionNumber: null })
-      const resNull = reconcileDraftBaseline(epA, epFreshNull, 's', 'e')
+      const resNull = reconcileDraftBaseline(epA, epFreshNull, 's')
       expect(resNull.conflictMessage).toBe('检测到服务端草稿已由其他操作更新。本地输入已保留为未保存修改，请重新加载确认，禁止直接发布。')
 
       const epFreshV2 = makeEndpoint({ revisionId: 'rev-C', revisionNumber: 2 })
-      const resV2 = reconcileDraftBaseline(epA, epFreshV2, 's', 'e')
+      const resV2 = reconcileDraftBaseline(epA, epFreshV2, 's')
       expect(resV2.conflictMessage).toContain('（修订：v2）')
     })
 
@@ -262,9 +261,8 @@ describe('publishedState', () => {
       const epA = makeEndpoint({ revisionId: 'rev-A' })
       const epSame = makeEndpoint({ revisionId: 'rev-A', published: true })
       const stampA = 'stamp-A'
-      const execA = 'exec-A'
 
-      const result = reconcileDraftBaseline(epA, epSame, stampA, execA)
+      const result = reconcileDraftBaseline(epA, epSame, stampA)
       expect(result.hasExternalDraftChange).toBe(false)
       expect(result.newSavedStamp).toBe(stampA)
     })
@@ -283,7 +281,7 @@ describe('publishedState', () => {
         testInput: { payload: { id: 2 }, headers: {}, query: {} },
       })
 
-      const result = reconcileDraftBaseline(epA, epB, 'stamp-A', 'exec-A')
+      const result = reconcileDraftBaseline(epA, epB, 'stamp-A')
       expect(result.hasExternalDraftChange).toBe(true)
       expect(result.conflictMessage).toContain('服务端草稿已由其他操作更新')
     })
@@ -391,7 +389,6 @@ describe('publishedState', () => {
       endpoint: Endpoint | null
       form: EndpointInput
       savedStamp: string
-      savedExecutionStamp: string
       publishedContract: any
       publishedAddress: string
       publishSyncWarning: string
@@ -433,7 +430,6 @@ describe('publishedState', () => {
           failureMessage: '失败',
         },
         savedStamp: 'stamp-initial',
-        savedExecutionStamp: 'exec-initial',
         publishedContract: initialEndpoint.publishedContract,
         publishedAddress: initialEndpoint.callUrl || '',
         publishSyncWarning: '',
@@ -456,8 +452,6 @@ describe('publishedState', () => {
         getForm: () => state.form,
         getSavedStamp: () => state.savedStamp,
         setSavedStamp: (s) => { state.savedStamp = s },
-        getSavedExecutionStamp: () => state.savedExecutionStamp,
-        setSavedExecutionStamp: (s) => { state.savedExecutionStamp = s },
         isDirty: () => state.savedStamp !== 'stamp-initial',
         isTestedSaved: () => true,
         getSession: () => state.session,

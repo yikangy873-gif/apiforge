@@ -81,6 +81,29 @@ final class EndpointViews {
                 && (!Platform.usesHttp(endpoint.responseConfig()) || currentHttpProof(endpoint));
     }
 
+    /**
+     * 发布前置条件的唯一判定：null 表示已保存修订可以发布，否则给出被拦原因（code + message）。
+     * 发布接口与工作台视图共用；前端只展示这里的结论，不自行推算。
+     */
+    Map<String, Object> publishBlock(Endpoint endpoint) {
+        if (!"passed".equals(endpoint.testStatus)) return switch (String.valueOf(endpoint.testStatus)) {
+            case "failed" -> block("TEST_FAILED", "整份脚本没有测试通过，不能发布。");
+            case "unknown" -> block("TEST_UNKNOWN", "上次测试结果未知，不能发布。");
+            default -> block("TEST_REQUIRED", "整份脚本还没测过，不能发布。");
+        };
+        if (endpoint.testedRevisionId == null || !endpoint.testedRevisionId.equals(endpoint.revisionId))
+            return block("TEST_REVISION_MISMATCH", "测试结果不属于当前修订，不能发布。");
+        if (!hasCurrentTest(endpoint)) return block("TEST_DATASOURCE_CHANGED", "数据源配置已变化，请重新测试后发布。");
+        return null;
+    }
+
+    private static Map<String, Object> block(String code, String message) {
+        Map<String, Object> block = new LinkedHashMap<>();
+        block.put("code", code);
+        block.put("message", message);
+        return block;
+    }
+
     boolean currentHttpProof(Endpoint endpoint) {
         if (endpoint.lastTest == null) return false;
         try { return services.groovyRuntimeId.equals(services.mapper.readTree(endpoint.lastTest).path("httpRuntimeId").asString()); }
@@ -99,6 +122,7 @@ final class EndpointViews {
         view.put("datasourceName", datasourceName);
         view.put("testStatus", endpoint.testStatus);
         view.put("testCurrent", hasCurrentTest(endpoint));
+        view.put("publishBlock", publishBlock(endpoint));
         view.put("published", endpoint.published);
         view.put("publishedAt", endpoint.publishedAt);
         PublishedRouteCache.CacheMetadata cacheMetadata = cacheMetadata(endpoint);
@@ -140,6 +164,7 @@ final class EndpointViews {
         view.put("failureMessage", Platform.shown(endpoint.failureMessage, "失败"));
         view.put("testStatus", endpoint.testStatus);
         view.put("testCurrent", hasCurrentTest(endpoint));
+        view.put("publishBlock", publishBlock(endpoint));
         view.put("testedStamp", endpoint.testedStamp);
         view.put("testedAt", endpoint.testedAt);
         view.put("testedRevisionId", endpoint.testedRevisionId);

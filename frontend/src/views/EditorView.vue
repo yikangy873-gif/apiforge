@@ -30,7 +30,7 @@ import { paramNameError, validatePayload, paramTypeLabel, paramContractErrors, q
 import { readPathValue } from '../json/requestPath'
 import { scriptParams } from '../sql/analyze'
 import { statementStartLine, formatSql, formatGroovy } from '../editorText'
-import { endpointStamp, executionStamp } from '../stamp'
+import { endpointStamp } from '../stamp'
 import { publishedSnapshot, editorPrimaryAction, savedRevisionIsLive, PublishCoordinator, configOf, reconcileDraftBaseline } from '../publishedState'
 import { contractPayload, publishedRequestPath, requestCurl, requestExample, responseStructureExample, usableResponsePreview, samplePathConflicts, type PublishedContract } from '../publishedContract'
 import { reconcileSqlParams, resultIsCurrent, savedTestIsCurrent, saveThenTest, testRequest } from '../workflow'
@@ -88,7 +88,6 @@ function chooseExecution(groovy: boolean) {
   errors.value = []
 }
 const savedStamp = ref(endpointStamp(form.value))
-const savedExecutionStamp = ref(executionStamp(form.value))
 const testBody = ref('{}')
 const testHeaders = ref<Record<string,string>>({})
 const testQuery = ref<Record<string,unknown>>({})
@@ -548,7 +547,6 @@ const expired = computed(() => !result.value && (resultHistorical.value ? dirty.
 const testedSaved = computed(() => !dirty.value && !expired.value && savedTestIsCurrent(endpoint.value))
 const alreadyLive = computed(() => !dirty.value && savedRevisionIsLive(endpoint.value))
 const ALREADY_LIVE_TITLE = '当前版本已是线上版本，无需重复发布'
-const sqlChanged = computed(() => executionStamp(form.value) !== savedExecutionStamp.value)
 const connected = computed(() => sources.value.filter(s => s.status === 'connected' || s.id === form.value.datasourceId))
 
 const pathModeOptions: SelectOption[] = [
@@ -631,6 +629,13 @@ const analyzeLabel = computed(() => {
   return '待检查'
 })
 const primaryAction = computed(() => editorPrimaryAction(!!endpoint.value, dirty.value, testedSaved.value))
+/** 发布按钮提示：被拦时显示后端给出的原因，前端不自行推算。 */
+const publishTitle = computed(() => {
+  if (alreadyLive.value) return ALREADY_LIVE_TITLE
+  if (primaryAction.value === 'publish') return '发布当前已测试通过的草稿版本'
+  if (!endpoint.value || dirty.value) return '请先保存并测试通过后再发布'
+  return endpoint.value.publishBlock?.message || '请先测试通过后再发布'
+})
 const primaryLabel = computed(() => busy.value === 'publish' ? '发布中…' : busy.value === 'save-test' ? '保存并测试中…' : busy.value === 'test' ? '测试中…' : primaryAction.value === 'publish' ? '发布' : primaryAction.value === 'test' ? '重新测试' : '保存并测试')
 const draftContract = computed<PublishedContract>(() => ({
   ...form.value,
@@ -730,7 +735,6 @@ function fill(ep: Endpoint) {
   endpoint.value = ep
   const saved = configOf(ep)
   savedStamp.value = endpointStamp(saved)
-  savedExecutionStamp.value = executionStamp(saved)
   form.value = saved
   executionChoice.load(saved)
   rightCardTab.value = 'params'
@@ -799,7 +803,6 @@ async function load() {
       executionChoice.load()
       rightCardTab.value = 'params'
       savedStamp.value = endpointStamp(form.value)
-      savedExecutionStamp.value = executionStamp(form.value)
       testBody.value = '{}'
       testHeaders.value = {}
       testQuery.value = {}
@@ -963,7 +966,6 @@ async function persist(input: EndpointInput, token: number): Promise<Endpoint | 
     endpoint.value = ep
     const saved = configOf(ep)
     savedStamp.value = endpointStamp(saved)
-    savedExecutionStamp.value = executionStamp(saved)
     if (stamp.value === sentStamp) form.value = saved
     if (sentTestInputStamp !== null) {
       savedTestInputStamp.value = sentTestInputStamp
@@ -1067,10 +1069,8 @@ async function execute(
             endpoint.value,
             fresh,
             savedStamp.value,
-            savedExecutionStamp.value,
           )
           savedStamp.value = draftReconcile.newSavedStamp
-          savedExecutionStamp.value = draftReconcile.newSavedExecutionStamp
           if (draftReconcile.hasExternalDraftChange) {
             conflict.value = true
             conflictType.value = 'publish'
@@ -1176,8 +1176,6 @@ const coordinator = new PublishCoordinator({
   getForm: () => form.value,
   getSavedStamp: () => savedStamp.value,
   setSavedStamp: (s) => { savedStamp.value = s },
-  getSavedExecutionStamp: () => savedExecutionStamp.value,
-  setSavedExecutionStamp: (s) => { savedExecutionStamp.value = s },
   isDirty: () => dirty.value,
   isTestedSaved: () => testedSaved.value,
   getSession: () => session,
@@ -1692,7 +1690,7 @@ defineExpose({
           class="btn btn-sm btn-primary-run"
           :disabled="primaryAction !== 'publish' || alreadyLive || !!busy || conflict || publishUnconfirmed || refreshStateBusy"
           @click="publish"
-          :title="alreadyLive ? ALREADY_LIVE_TITLE : primaryAction === 'publish' ? '发布当前已测试通过的草稿版本' : '请先测试通过后再发布'"
+          :title="publishTitle"
         >
           <Loader2 v-if="busy === 'publish'" :size="13" class="spin" />
           <Play v-else :size="13" />
@@ -2051,7 +2049,7 @@ defineExpose({
               class="btn btn-sm"
               :disabled="!!busy || dirty || !endpoint || !testedSaved || alreadyLive || conflict || publishUnconfirmed || refreshStateBusy"
               @click="publish"
-              :title="alreadyLive ? ALREADY_LIVE_TITLE : '发布当前已测试通过的草稿版本'"
+              :title="publishTitle"
             >
               <Rocket :size="13" /> 发布当前草稿
             </button>

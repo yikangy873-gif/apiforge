@@ -164,6 +164,8 @@ export interface Endpoint extends FlowFields {
   testedStamp: string | null
   /** 服务端确认当前修订及数据源配置仍具有有效测试证明。 */
   testCurrent?: boolean
+  /** 已保存修订不能发布的原因（后端判定，与发布接口的 blockReasons 同源）；null 表示可以发布。 */
+  publishBlock?: PublishBlockReason | null
   /** 当前草稿修订 ID（已保存）。 */
   revisionId?: string | null
   /** 当前草稿版本编号（正安全整数，从 1 开始）。 */

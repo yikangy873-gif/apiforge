@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { endpointStamp, executionStamp } from './stamp'
+import { endpointStamp } from './stamp'
 import { contractPayload, requestExample, samplePathConflicts, type PublishedContract } from './publishedContract'
 import { applyExampleImport, fillExampleValues, reconcileSqlParams } from './workflow'
 import { parseExample, validatePayload, paramContractErrors, mergeParams, paramImportPreview, validateCandidateNames } from './json/params'
@@ -194,15 +194,13 @@ describe('End-to-End Nested Request Parameters (Antigravity Frontend)', () => {
       maxAffectedRows: 1,
     }
 
-    it('A13: changing requestPath invalidates execution stamp and alters endpoint stamp', () => {
-      const baseExecution = executionStamp(input)
+    it('A13: changing requestPath alters endpoint stamp', () => {
       const baseEndpoint = endpointStamp(input)
 
       const modified: EndpointInput = {
         ...input,
         params: [{ ...baseNestedParam, requestPath: 'filter.state' }],
       }
-      expect(executionStamp(modified)).not.toBe(baseExecution)
       expect(endpointStamp(modified)).not.toBe(baseEndpoint)
     })
 
@@ -222,8 +220,6 @@ describe('End-to-End Nested Request Parameters (Antigravity Frontend)', () => {
 
       expect(endpointStamp(nullPath)).toBe(endpointStamp(emptyPath))
       expect(endpointStamp(emptyPath)).toBe(endpointStamp(undefinedPath))
-      expect(executionStamp(nullPath)).toBe(executionStamp(emptyPath))
-      expect(executionStamp(emptyPath)).toBe(executionStamp(undefinedPath))
     })
   })
 
