@@ -16,7 +16,7 @@ final class CallHit {
     String path;
     String revisionId;
     Long revisionNumber;
-    Platform.App app; Platform.Endpoint endpoint; Platform.PublishedSnapshot snap; String requestPath;
+    App app; Endpoint endpoint; PublishedSnapshot snap; String requestPath;
 
     /** 调用日志记录：请求参数与响应正文落盘前递归脱敏；JSON null 与缺少 responseBody 的旧记录不同。 */
     Map<String, Object> logRow(String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus,

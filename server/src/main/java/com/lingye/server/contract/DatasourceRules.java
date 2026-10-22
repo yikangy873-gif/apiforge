@@ -26,7 +26,7 @@ final class DatasourceRules {
     record Draft(String name, String dbType, String host, int port, String database, String schema, String username, String password, String options) {}
 
     /** 缺省字段沿用当前配置；未给出口令时沿用已保存口令。 */
-    static Draft draft(JsonNode body, Platform.Source current, SecretBox secrets) {
+    static Draft draft(JsonNode body, Source current, SecretBox secrets) {
         String name = Platform.requiredName(body, "数据源名称");
         String dbType = body.path("dbType").asString("postgresql").trim().toLowerCase();
         if (!dbType.equals("postgresql")) throw RuleException.bad("这一版只接 PostgreSQL", "dbType");
@@ -47,7 +47,7 @@ final class DatasourceRules {
     private static String throwOptions() { throw RuleException.bad("选项要写成 key=value", "options"); }
 
     /** 连接参数（含口令）是否实质变化；名称变化不算。 */
-    static boolean changed(Platform.Source source, Draft draft, SecretBox secrets) {
+    static boolean changed(Source source, Draft draft, SecretBox secrets) {
         boolean passwordSame = draft.password().equals(secrets.decrypt(source.passwordCipher));
         return !source.host.equals(draft.host()) || source.port != draft.port() || !source.database.equals(draft.database())
                 || !source.schema.equals(draft.schema()) || !source.username.equals(draft.username())
@@ -83,8 +83,8 @@ final class DatasourceRules {
     }
 
     /** 与目录中对象脱钩的副本，修改失败可整体回退。 */
-    static Platform.Source copy(Platform.Source current) {
-        Platform.Source copy = new Platform.Source(current.id, current.name, current.dbType, current.host, current.port, current.database,
+    static Source copy(Source current) {
+        Source copy = new Source(current.id, current.name, current.dbType, current.host, current.port, current.database,
                 current.schema, current.username, current.options, current.status, current.connectedAt, current.createdAt, current.updatedAt);
         copy.passwordCipher = current.passwordCipher;
         copy.configVersion = current.configVersion;
@@ -94,8 +94,8 @@ final class DatasourceRules {
         return copy;
     }
 
-    static Platform.Source fromNode(JsonNode node) {
-        Platform.Source source = new Platform.Source(node.path("id").asString(), node.path("name").asString(), node.path("dbType").asString(),
+    static Source fromNode(JsonNode node) {
+        Source source = new Source(node.path("id").asString(), node.path("name").asString(), node.path("dbType").asString(),
                 node.path("host").asString(), node.path("port").asInt(), node.path("database").asString(), node.path("schema").asString(),
                 node.path("username").asString(), node.path("options").asString(""), node.path("status").asString(),
                 node.path("connectedAt").isNull() ? null : node.path("connectedAt").asString(), node.path("createdAt").asString(), node.path("updatedAt").asString());
@@ -108,7 +108,7 @@ final class DatasourceRules {
     }
 
     /** 管理接口视图：不含口令与密文。 */
-    static Map<String, Object> view(Platform.Source source, List<Map<String, Object>> references) {
+    static Map<String, Object> view(Source source, List<Map<String, Object>> references) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("rowVersion", source.rowVersion);
         view.put("id", source.id); view.put("name", source.name); view.put("dbType", source.dbType);

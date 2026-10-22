@@ -49,7 +49,7 @@ class NestedRequestPathTest {
         assertEquals("state", get.field);
         assertTrue(get.getMessage().contains("GET"));
         assertThrows(RuleException.class, () -> ParameterPolicy.validate(SQL, "GET", List.of(
-                new Platform.Param("imported", "state", "string", true, false, false, null, "", null, null, "data.state"))));
+                new Param("imported", "state", "string", true, false, false, null, "", null, null, "data.state"))));
         JsonNode flow = mapper.valueToTree(List.of(Map.of("name", "state", "type", "string", "requestPath", "data.state")));
         RuleException workflow = assertThrows(RuleException.class, () -> WorkflowEngine.parameters(flow));
         assertEquals("state", workflow.field);
@@ -469,7 +469,7 @@ class NestedRequestPathTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<Platform.Param> params(Map<String, Object> endpoint) {
-        return (List<Platform.Param>) endpoint.get("params");
+    private static List<Param> params(Map<String, Object> endpoint) {
+        return (List<Param>) endpoint.get("params");
     }
 }

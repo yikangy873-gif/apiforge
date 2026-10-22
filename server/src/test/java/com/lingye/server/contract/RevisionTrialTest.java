@@ -351,7 +351,7 @@ class RevisionTrialTest {
             Map<String, Object> frozen = platform.testRevision(app, id, revision, json.createObjectNode());
             assertEquals("passed", frozen.get("outcome"));
             assertEquals(4, json.valueToTree(frozen).path("responsePreview").path("body").path("rows").get(0).path("n").asInt());
-            Platform.Source used = harness.opened.get(opened);
+            Source used = harness.opened.get(opened);
             assertEquals(5432, used.port);
             assertEquals("public", used.schema);
             assertEquals("本机演示库", used.name);
@@ -855,7 +855,7 @@ class RevisionTrialTest {
 
     private final class Harness implements AutoCloseable {
         final List<String> sqls = java.util.Collections.synchronizedList(new ArrayList<>());
-        final List<Platform.Source> opened = java.util.Collections.synchronizedList(new ArrayList<>());
+        final List<Source> opened = java.util.Collections.synchronizedList(new ArrayList<>());
         final AtomicReference<Runnable> during = new AtomicReference<>(() -> {});
         final AtomicBoolean rollbackOk = new AtomicBoolean(true);
         final AtomicBoolean explode = new AtomicBoolean(false);
@@ -867,7 +867,7 @@ class RevisionTrialTest {
             platform = new Platform(dir, request -> ConnectionTester.Probe.ok("16", 16, true), new VersionRegistry(dir.resolve("versions.json")), this::open);
         }
 
-        private SqlSession open(Platform.Source source, com.lingye.server.datasource.SecretBox secrets, int timeout) {
+        private SqlSession open(Source source, com.lingye.server.datasource.SecretBox secrets, int timeout) {
             opened.add(source);
             return new SqlSession() {
                 public void begin(int timeout) {}

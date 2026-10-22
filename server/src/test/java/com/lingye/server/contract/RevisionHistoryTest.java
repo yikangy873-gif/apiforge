@@ -11,22 +11,22 @@ import static org.junit.jupiter.api.Assertions.*;
 class RevisionHistoryTest {
     private final ObjectMapper json = new ObjectMapper();
 
-    private static Platform.Endpoint endpoint() {
-        Platform.Endpoint endpoint = new Platform.Endpoint("e", "a", "e", "/e", "POST", "application/json", null, "",
+    private static Endpoint endpoint() {
+        Endpoint endpoint = new Endpoint("e", "a", "e", "/e", "POST", "application/json", null, "",
                 List.of(), "", 5, 1000, 1, "2026-10-21T00:00:00+08:00");
         endpoint.revisionHistory = new ArrayList<>();
         return endpoint;
     }
 
-    private static Platform.PublishedSnapshot snap(String revisionId, Long number) {
-        Platform.PublishedSnapshot snap = new Platform.PublishedSnapshot(revisionId, "stamp", "POST", "/e", "application/json", null, "",
+    private static PublishedSnapshot snap(String revisionId, Long number) {
+        PublishedSnapshot snap = new PublishedSnapshot(revisionId, "stamp", "POST", "/e", "application/json", null, "",
                 List.of(), 5, 1000, 1, "rows", "", "0000", "成功", "9999", "失败", "", "legacy");
         snap.revisionNumber = number;
         return snap;
     }
 
     @Test void archivesEachRevisionOnceAndKeepsTheNewestFifty() {
-        Platform.Endpoint endpoint = endpoint();
+        Endpoint endpoint = endpoint();
         AtomicInteger built = new AtomicInteger();
         RevisionHistory.remember(endpoint, "r1", () -> { built.incrementAndGet(); return snap("r1", 1L); });
         RevisionHistory.remember(endpoint, "r1", () -> { built.incrementAndGet(); return snap("r1", 1L); });
@@ -40,7 +40,7 @@ class RevisionHistoryTest {
     }
 
     @Test void numbersKeepValidOnesFillGapsAndAllocateAfterTheMaximum() throws Exception {
-        Platform.Endpoint endpoint = endpoint();
+        Endpoint endpoint = endpoint();
         endpoint.revisionHistory.add(snap("a", 2L));
         endpoint.revisionHistory.add(snap("b", 2L));
         endpoint.revisionHistory.add(snap("c", null));

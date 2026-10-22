@@ -35,7 +35,7 @@ class DatasourceRulesTest {
         assertNotNull(proofs.after(draft("a"), invalidated));
         assertNull(proofs.after(draft("b"), null), "口令不同即不同配置");
 
-        Platform.Source source = new Platform.Source("s", draft("a"), "now");
+        Source source = new Source("s", draft("a"), "now");
         proofs.apply(source, draft("a"), ZoneId.of("Asia/Taipei"), DateTimeFormatter.ISO_OFFSET_DATE_TIME);
         assertEquals("connected", source.status);
         assertEquals("2026-10-21T08:00:10+08:00", source.connectedAt);

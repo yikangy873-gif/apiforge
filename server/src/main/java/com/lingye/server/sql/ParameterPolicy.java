@@ -1,5 +1,6 @@
 package com.lingye.server.sql;
 
+import com.lingye.server.contract.Param;
 import com.lingye.server.RuleException;
 import com.lingye.server.contract.Platform;
 import com.lingye.server.engine.RequestPath;
@@ -21,7 +22,7 @@ public final class ParameterPolicy {
             "string", Set.of("text", "varchar", "character varying", "char", "character"),
             "boolean", Set.of("boolean", "bool"), "json", Set.of("json"), "jsonb", Set.of("jsonb"));
 
-    public static void validate(String sql, String method, List<Platform.Param> params) {
+    public static void validate(String sql, String method, List<Param> params) {
         for (var param : params) {
             if ("GET".equalsIgnoreCase(method) && structured(param.type()))
                 throw RuleException.bad("数组和 JSON 参数首批仅支持 POST：" + param.name(), param.name());
@@ -31,7 +32,7 @@ public final class ParameterPolicy {
         for (int i = 0; i < tokens.size(); i++) {
             Token token = tokens.get(i);
             if (!token.parameter()) continue;
-            Platform.Param param = params.stream().filter(item -> item.name().equals(token.text())).findFirst().orElse(null);
+            Param param = params.stream().filter(item -> item.name().equals(token.text())).findFirst().orElse(null);
             if (param == null) throw RuleException.bad("SQL 参数 :" + token.text() + " 未配置", token.text());
             if (!structured(param.type())) continue;
             // Only redundant parentheses around this value are removed. Expression casts remain normal SQL.
@@ -43,7 +44,7 @@ public final class ParameterPolicy {
         }
     }
 
-    private static void checkType(List<Token> tokens, int offset, Platform.Param param) {
+    private static void checkType(List<Token> tokens, int offset, Param param) {
         int at = offset;
         if (at >= tokens.size() || !tokens.get(at).identifier()) throw mismatch(param, "未知类型");
         String base = tokens.get(at++).text();
@@ -75,7 +76,7 @@ public final class ParameterPolicy {
             throw mismatch(param, base + (array ? "[]" : ""));
     }
 
-    private static RuleException mismatch(Platform.Param param, String cast) {
+    private static RuleException mismatch(Param param, String cast) {
         return RuleException.bad("参数 " + param.name() + " 的声明类型与 SQL 转换 " + cast + " 不匹配或不受支持", param.name());
     }
 

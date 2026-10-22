@@ -547,7 +547,7 @@ class IndependentCallLogTest {
         return new Platform(dir, request -> ConnectionTester.Probe.ok("16", 16, true), new VersionRegistry(dir.resolve("versions.json")), this::session);
     }
 
-    private SqlSession session(Platform.Source source, SecretBox secrets, int timeout) {
+    private SqlSession session(Source source, SecretBox secrets, int timeout) {
         return new SqlSession() {
             public void begin(int timeout) {}
             public QueryResult execute(String sql, List<Object> params, int timeout, int maxRows) {

@@ -21,18 +21,18 @@ final class ConfigFingerprint {
 
     /** 参与指纹的全部配置项；草稿测试按请求覆盖后的值构造，其余直接取自接口或快照。 */
     record Parts(String method, String path, String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows,
-                 String jsonExample, String datasourceId, List<Platform.Param> params, ResponseRenderer.Config response,
+                 String jsonExample, String datasourceId, List<Param> params, ResponseRenderer.Config response,
                  String mode, JsonNode workflow, JsonNode responseMapping,
                  String pathMode, int successHttpStatus, String transport) {}
 
-    static String of(Platform.Endpoint endpoint) {
+    static String of(Endpoint endpoint) {
         return of(new Parts(endpoint.method, endpoint.path, endpoint.sql, endpoint.timeoutSec, endpoint.maxReturnRows,
                 endpoint.maxAffectedRows, endpoint.jsonExample, endpoint.datasourceId, endpoint.params, endpoint.responseConfig(),
                 endpoint.mode, endpoint.workflow, endpoint.responseMapping,
                 endpoint.pathMode, endpoint.successHttpStatus, endpoint.transport));
     }
 
-    static String of(Platform.PublishedSnapshot snap) {
+    static String of(PublishedSnapshot snap) {
         return of(new Parts(snap.method, snap.path, snap.sql, snap.timeoutSec, snap.maxReturnRows,
                 snap.maxAffectedRows, snap.jsonExample, snap.datasourceId, snap.params, snap.responseConfig(),
                 snap.mode, snap.workflow, snap.responseMapping,

@@ -1,5 +1,6 @@
 package com.lingye.server.workflow;
 
+import com.lingye.server.contract.Param;
 import com.lingye.server.RuleException;
 import com.lingye.server.contract.Platform;
 import com.lingye.server.contract.ResponseBudget;
@@ -45,7 +46,7 @@ public final class WorkflowEngine {
                 String sql=step.path("sql").asString();var prepared=ScriptPolicy.prepare(sql,method,null);statements+=prepared.statements().size();
                 if(statements>100)throw RuleException.bad("流程最多 100 条 SQL");
                 for(var stmt:prepared.statements())if(stmt.affectedCountMode()==ScriptPolicy.AffectedCountMode.UNRELIABLE)throw RuleException.bad("流程不支持无法可靠统计影响行数的写入 CTE");
-                List<Platform.Param> params=parameters(step.path("params"));ParameterPolicy.validate(sql,method,params);
+                List<Param> params=parameters(step.path("params"));ParameterPolicy.validate(sql,method,params);
                 Set<String> names=new HashSet<>();for(var param:params)names.add(param.name());
                 if(step.has("bindings")&&!step.path("bindings").isObject())throw RuleException.bad("参数映射必须是对象");
                 for(var binding:step.path("bindings").properties())if(!names.contains(binding.getKey()))throw RuleException.bad("映射引用未声明参数："+binding.getKey());
@@ -63,10 +64,10 @@ public final class WorkflowEngine {
         }
         return plan;
     }
-    public static List<Platform.Param> parameters(JsonNode defs) {
+    public static List<Param> parameters(JsonNode defs) {
         if(defs.isMissingNode()||defs.isNull())return List.of();
         if(!defs.isArray()||defs.size()>100)throw RuleException.bad("步骤参数必须是数组，最多 100 项");
-        List<Platform.Param> params=new ArrayList<>();Set<String> seen=new HashSet<>();
+        List<Param> params=new ArrayList<>();Set<String> seen=new HashSet<>();
         for(JsonNode p:defs) {
             String name=p.path("name").asString();if(!name.matches("[A-Za-z_][A-Za-z0-9_]{0,62}")||!seen.add(name))throw RuleException.bad("参数名无效或重复："+name);
             JsonNode requestPath=p.get("requestPath");
@@ -74,7 +75,7 @@ public final class WorkflowEngine {
                 throw RuleException.bad("流程步骤不支持请求取值路径："+name,name);
             String type=p.path("type").asString("string");if(!Set.of("integer","number","string","boolean","array","json","jsonb").contains(type))throw RuleException.bad("不支持的参数类型："+type);
             boolean required=p.path("required").asBoolean(false);
-            var param=new Platform.Param(p.path("sourceKey").asString(name),name,type,required,p.path("nullable").asBoolean(!required),p.path("hasDefault").asBoolean(false),p.has("defaultValue")?JSON.convertValue(p.get("defaultValue"),Object.class):null,p.path("description").asString(""),null,p.path("itemType").asString(null));
+            var param=new Param(p.path("sourceKey").asString(name),name,type,required,p.path("nullable").asBoolean(!required),p.path("hasDefault").asBoolean(false),p.has("defaultValue")?JSON.convertValue(p.get("defaultValue"),Object.class):null,p.path("description").asString(""),null,p.path("itemType").asString(null));
             ParamBinder.validateDefinition(param);params.add(param);
         }
         return List.copyOf(params);
@@ -103,7 +104,7 @@ public final class WorkflowEngine {
                     add(reports,outputs,current,"success",null,0,started,outputBytes);continue;
                 }
                 if(!condition){add(reports,outputs,current,"skipped",null,0,started,outputBytes);continue;}
-                List<Platform.Param> params=parameters(step.path("params"));Map<String,Object> input=new LinkedHashMap<>();
+                List<Param> params=parameters(step.path("params"));Map<String,Object> input=new LinkedHashMap<>();
                 ResponseBudget.Counter inputBytes=outputBudget.counter();inputBytes.charge(2);int mappedInputs=0;
                 for(var p:params) {
                     JsonNode binding=step.path("bindings").path(p.name());

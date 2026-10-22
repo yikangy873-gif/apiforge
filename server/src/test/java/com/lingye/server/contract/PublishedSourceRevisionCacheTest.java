@@ -103,7 +103,7 @@ class PublishedSourceRevisionCacheTest {
         try (var platform = fixture.filePlatform(dir); var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             String source = fixture.source(platform);
             var snapshot = Platform.class.getDeclaredMethod("sourceSnapshot", String.class); snapshot.setAccessible(true);
-            var savedSource = (Platform.Source) snapshot.invoke(platform, source);
+            var savedSource = (Source) snapshot.invoke(platform, source);
             var field = Platform.class.getDeclaredField("pools"); field.setAccessible(true);
             var registry = (HikariBusinessDataSourcePool.SimpleRegistry) field.get(platform);
             var config = new com.lingye.server.datasource.BusinessDataSourcePool.PoolConfig("jdbc:postgresql://127.0.0.1:1/postgres", "lingye", "fixture-password", "public", 8, 0, 1000);
@@ -118,7 +118,7 @@ class PublishedSourceRevisionCacheTest {
                     catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }
                 }
             });
-            var open = Platform.class.getDeclaredMethod("openPooled", Platform.Source.class, long.class, boolean.class, com.lingye.server.datasource.SourceAdmission.Kind.class); open.setAccessible(true);
+            var open = Platform.class.getDeclaredMethod("openPooled", Source.class, long.class, boolean.class, com.lingye.server.datasource.SourceAdmission.Kind.class); open.setAccessible(true);
             var request = executor.submit(() -> {
                 try { open.invoke(platform, savedSource, System.nanoTime() + 2_000_000_000L, true, com.lingye.server.datasource.SourceAdmission.Kind.PUBLISHED); throw new AssertionError("The connection must fail before SQL"); }
                 catch (java.lang.reflect.InvocationTargetException error) { return error.getCause(); }

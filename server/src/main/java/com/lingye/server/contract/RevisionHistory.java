@@ -21,7 +21,7 @@ final class RevisionHistory {
 
     private RevisionHistory() {}
 
-    static void clearPublished(Platform.Endpoint endpoint) {
+    static void clearPublished(Endpoint endpoint) {
         endpoint.published = false;
         endpoint.publishedAt = null;
         endpoint.publishedStamp = null;
@@ -30,7 +30,7 @@ final class RevisionHistory {
         endpoint.publishedSnapshot = null;
     }
 
-    static void copyPublished(Platform.Endpoint from, Platform.Endpoint to) {
+    static void copyPublished(Endpoint from, Endpoint to) {
         to.extensions = from.extensions;
         to.published = from.published;
         to.publishedAt = from.publishedAt;
@@ -43,7 +43,7 @@ final class RevisionHistory {
         to.revisionHistory = copyHistory(from.revisionHistory);
     }
 
-    static List<Platform.PublishedSnapshot> copyHistory(List<Platform.PublishedSnapshot> history) {
+    static List<PublishedSnapshot> copyHistory(List<PublishedSnapshot> history) {
         if (history == null || history.isEmpty()) return new ArrayList<>();
         return new ArrayList<>(history);
     }
@@ -51,10 +51,10 @@ final class RevisionHistory {
     static final int CAP = 50;
 
     /** 仅发布成功时归档。同 revisionId 不重复，也不改写已有快照。保存和回退不能调用。 */
-    static void remember(Platform.Endpoint owner, String revisionId, Supplier<Platform.PublishedSnapshot> snapshot) {
+    static void remember(Endpoint owner, String revisionId, Supplier<PublishedSnapshot> snapshot) {
         if (owner.revisionHistory == null) owner.revisionHistory = new ArrayList<>();
         if (revisionId == null || revisionId.isBlank()) return;
-        for (Platform.PublishedSnapshot existing : owner.revisionHistory) {
+        for (PublishedSnapshot existing : owner.revisionHistory) {
             if (revisionId.equals(existing.revisionId)) return;
         }
         owner.revisionHistory.add(snapshot.get());
@@ -63,10 +63,10 @@ final class RevisionHistory {
         }
     }
 
-    static Platform.PublishedSnapshot find(Platform.Endpoint endpoint, String revisionId) {
+    static PublishedSnapshot find(Endpoint endpoint, String revisionId) {
         if (revisionId == null || revisionId.isBlank()) return null;
         if (endpoint.revisionHistory != null) {
-            for (Platform.PublishedSnapshot snap : endpoint.revisionHistory) {
+            for (PublishedSnapshot snap : endpoint.revisionHistory) {
                 if (revisionId.equals(snap.revisionId)) return snap;
             }
         }
@@ -76,7 +76,7 @@ final class RevisionHistory {
         return null;
     }
 
-    static Map<String, Object> summary(Platform.PublishedSnapshot snap, boolean published, boolean currentDraft, String appCode) {
+    static Map<String, Object> summary(PublishedSnapshot snap, boolean published, boolean currentDraft, String appCode) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("revisionId", snap.revisionId);
         row.put("revisionNumber", snap.revisionNumber);
@@ -108,12 +108,12 @@ final class RevisionHistory {
     }
 
     /** 读取目录后为每份已发布快照补齐版本号：保留已有且不冲突的号，其余按发布顺序补最小空号。 */
-    static void assignNumbers(Platform.Endpoint endpoint) {
+    static void assignNumbers(Endpoint endpoint) {
         Map<String, Long> byId = new LinkedHashMap<>();
         Set<Long> used = new HashSet<>();
         List<String> order = new ArrayList<>();
         if (endpoint.revisionHistory != null) {
-            for (Platform.PublishedSnapshot snap : endpoint.revisionHistory) {
+            for (PublishedSnapshot snap : endpoint.revisionHistory) {
                 if (snap == null) continue;
                 rememberExisting(byId, used, snap.revisionId, snap.revisionNumber);
                 addOrder(order, snap.revisionId);
@@ -140,7 +140,7 @@ final class RevisionHistory {
             maxKnown = Math.max(maxKnown, n);
         }
         if (endpoint.revisionHistory != null) {
-            for (Platform.PublishedSnapshot snap : endpoint.revisionHistory) {
+            for (PublishedSnapshot snap : endpoint.revisionHistory) {
                 if (snap != null && snap.revisionId != null) snap.revisionNumber = byId.get(snap.revisionId);
             }
         }
@@ -159,7 +159,7 @@ final class RevisionHistory {
     }
 
     /** 发布成功才分配新号：取所有已知号的最大值加一。 */
-    static long allocateNext(Platform.Endpoint endpoint) {
+    static long allocateNext(Endpoint endpoint) {
         long max = Math.max(0L, endpoint.revisionSeq);
         if (endpoint.revisionNumber != null) max = Math.max(max, endpoint.revisionNumber);
         if (endpoint.testedRevisionNumber != null) max = Math.max(max, endpoint.testedRevisionNumber);
@@ -168,7 +168,7 @@ final class RevisionHistory {
             max = Math.max(max, endpoint.publishedSnapshot.revisionNumber);
         }
         if (endpoint.revisionHistory != null) {
-            for (Platform.PublishedSnapshot snap : endpoint.revisionHistory) {
+            for (PublishedSnapshot snap : endpoint.revisionHistory) {
                 if (snap != null && snap.revisionNumber != null) max = Math.max(max, snap.revisionNumber);
             }
         }

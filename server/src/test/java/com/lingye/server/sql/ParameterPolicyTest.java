@@ -1,5 +1,6 @@
 package com.lingye.server.sql;
 
+import com.lingye.server.contract.Param;
 import com.lingye.server.RuleException;
 import com.lingye.server.contract.Platform;
 import java.util.List;
@@ -7,7 +8,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ParameterPolicyTest {
-    private static final List<Platform.Param> PARAMS=List.of(new Platform.Param("ids","ids","array",true,false,false,null,"",null,"integer"));
+    private static final List<Param> PARAMS=List.of(new Param("ids","ids","array",true,false,false,null,"",null,"integer"));
 
     @Test void directParameterCastsCannotHideMismatchInParenthesesOrQuotedTypes() {
         for(String expression:List.of(

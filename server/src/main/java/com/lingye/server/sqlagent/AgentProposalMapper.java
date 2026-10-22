@@ -1,5 +1,6 @@
 package com.lingye.server.sqlagent;
 
+import com.lingye.server.contract.Param;
 import com.lingye.server.RuleException;
 import com.lingye.server.contract.Platform;
 import com.lingye.server.engine.ParamBinder;
@@ -39,7 +40,7 @@ final class AgentProposalMapper {
         require(exampleText.isString() && exampleText.asString().getBytes(StandardCharsets.UTF_8).length <= 16384, "请求示例必须为有界 JSON 对象文本");
         JsonNode example = parse(exampleText.asString().getBytes(StandardCharsets.UTF_8));
         @SuppressWarnings("unchecked") Map<String, Object> payload = JSON.convertValue(example, Map.class);
-        List<Platform.Param> mapped = new ArrayList<>();
+        List<Param> mapped = new ArrayList<>();
         Set<String> names = new LinkedHashSet<>(), paths = new HashSet<>();
         for (JsonNode p : parameters) {
             fields(p, "name", "valueType", "required", "nullable", "requestPath", "itemType", "defaultValue");
@@ -54,7 +55,7 @@ final class AgentProposalMapper {
             String requestPath = "GET".equals(method) ? null : path;
             Object defaultValue = p.path("defaultValue").isNull() ? null : JSON.convertValue(p.path("defaultValue"), Object.class);
             Object exampleValue = RequestPath.resolve(payload, name, requestPath).value();
-            Platform.Param param = new Platform.Param(name, name, type, p.path("required").asBoolean(), p.path("nullable").asBoolean(),
+            Param param = new Param(name, name, type, p.path("required").asBoolean(), p.path("nullable").asBoolean(),
                     !p.path("defaultValue").isNull(), defaultValue, "", exampleValue, null, requestPath);
             ParamBinder.validateDefinition(param); mapped.add(param);
         }

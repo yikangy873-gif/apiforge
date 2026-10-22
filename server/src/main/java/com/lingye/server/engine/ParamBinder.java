@@ -1,5 +1,6 @@
 package com.lingye.server.engine;
 
+import com.lingye.server.contract.Param;
 import com.lingye.server.RuleException;
 import com.lingye.server.contract.Platform;
 import com.lingye.server.sql.ParameterPolicy;
@@ -19,10 +20,10 @@ import java.util.Map;
 public final class ParamBinder {
     private ParamBinder() {}
 
-    public static Map<String, Object> bind(List<Platform.Param> params, Map<String, Object> payload) {
+    public static Map<String, Object> bind(List<Param> params, Map<String, Object> payload) {
         Map<String, Object> values = new LinkedHashMap<>();
         Map<String, Object> source = payload == null ? Map.of() : payload;
-        for (Platform.Param param : params) {
+        for (Param param : params) {
             RequestPath.Lookup lookup = RequestPath.resolve(source, param.name(), param.requestPath());
             boolean present = lookup.present();
             Object value = present ? lookup.value() : null;
@@ -45,7 +46,7 @@ public final class ParamBinder {
 
     public record TypedValue(String pgType, Object value) {}
 
-    private static Object typed(Platform.Param param, Object value) {
+    private static Object typed(Param param, Object value) {
         return switch (param.type()) {
             case "array" -> new TypedValue(switch (param.itemType()) {
                 case "integer" -> "int8"; case "number" -> "numeric"; case "boolean" -> "bool"; default -> "text";
@@ -60,7 +61,7 @@ public final class ParamBinder {
         catch (ArithmeticException | NumberFormatException error) { throw RuleException.bad("整数数组元素超出 bigint 范围："+name,name); }
     }
 
-    private static void requireWithinLimits(Platform.Param param,Object value) {
+    private static void requireWithinLimits(Param param,Object value) {
         if (value == null) return;
         if ("array".equals(param.type()) && value instanceof List<?> list) {
             if (list.size() > 10000) throw RuleException.bad("数组参数最多 10000 项："+param.name(),param.name());
@@ -79,13 +80,13 @@ public final class ParamBinder {
         else if (value instanceof List<?> list) for (Object item : list) jsonComplexity(item,depth+1,nodes,name);
     }
 
-    private static boolean valueOk(Platform.Param param,Object value) {
+    private static boolean valueOk(Param param,Object value) {
         if ("array".equals(param.type())) return value instanceof List<?> list && list.stream().allMatch(item -> item != null && typeOk(param.itemType(),item));
         if ("json".equals(param.type()) || "jsonb".equals(param.type())) return value instanceof Map || value instanceof List;
         return typeOk(param.type(),value);
     }
 
-    public static void validateDefinition(Platform.Param param) {
+    public static void validateDefinition(Param param) {
         if ("array".equals(param.type()) && !java.util.Set.of("integer","number","string","boolean").contains(param.itemType() == null ? "" : param.itemType()))
             throw RuleException.bad("数组参数必须声明受支持的元素类型："+param.name(),param.name());
         if (param.required() && param.hasDefault()) throw RuleException.bad("必填参数不能同时配置默认值：" + param.name(), param.name());
@@ -103,11 +104,11 @@ public final class ParamBinder {
      * GET：解析 query，按参数声明类型把字符串转成标量，再走同一套 bind。
      * 未声明的 query 键忽略；同名多值取首次出现。
      */
-    public static Map<String, Object> payloadFromQuery(List<Platform.Param> params, String query) {
+    public static Map<String, Object> payloadFromQuery(List<Param> params, String query) {
         Map<String, String> raw = parseQuery(query);
         Map<String, Object> payload = new LinkedHashMap<>();
         if (params == null) return payload;
-        for (Platform.Param param : params) {
+        for (Param param : params) {
             RequestPath.rejectGet(param.name(), param.requestPath());
             if (ParameterPolicy.structured(param.type())) throw RuleException.bad("数组和 JSON 参数首批仅支持 POST："+param.name(),param.name());
             if (!raw.containsKey(param.name())) continue;

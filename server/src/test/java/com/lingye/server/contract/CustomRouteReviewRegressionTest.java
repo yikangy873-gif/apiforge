@@ -170,7 +170,7 @@ class CustomRouteReviewRegressionTest {
             assertEquals(true, platform.publish(app, endpoint).get("ok"));
             return endpoint;
         }
-        SqlSession openSession(Platform.Source source, com.lingye.server.datasource.SecretBox secrets, int timeout) {
+        SqlSession openSession(Source source, com.lingye.server.datasource.SecretBox secrets, int timeout) {
             if (openingFailure.get() != null) throw openingFailure.get();
             return new SqlSession() {
                 public void begin(int timeout) {}

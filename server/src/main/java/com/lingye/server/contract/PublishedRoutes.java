@@ -15,12 +15,12 @@ final class PublishedRoutes {
     /** 匹配结果：同方法命中、仅方法不同的可见接口，以及是否因发布协议被拒（等同“没有这个接口”）。 */
     static final class Choice {
         String key;
-        final List<Platform.Endpoint> methodHits = new ArrayList<>();
-        Platform.Endpoint wrongMethod;
+        final List<Endpoint> methodHits = new ArrayList<>();
+        Endpoint wrongMethod;
         boolean denied;
     }
 
-    static Choice choose(Iterable<Platform.Endpoint> endpoints, Function<String, String> appCode,
+    static Choice choose(Iterable<Endpoint> endpoints, Function<String, String> appCode,
                          InvocationChannel channel, String httpMethod, String requestPath) {
         Choice choice = new Choice();
         choice.key = EndpointRoutePolicy.routingKey(requestPath);
@@ -28,9 +28,9 @@ final class PublishedRoutes {
         InvocationChannel lane = channel == null ? InvocationChannel.LOCAL : channel;
         boolean methodDenied = false;
         boolean hidden = false;
-        for (Platform.Endpoint item : endpoints) {
+        for (Endpoint item : endpoints) {
             if (!item.published || item.publishedSnapshot == null) continue;
-            Platform.PublishedSnapshot snap = item.publishedSnapshot;
+            PublishedSnapshot snap = item.publishedSnapshot;
             String path = EndpointRoutePolicy.requestPath(appCode.apply(item.appId), snap.pathMode, snap.path);
             if (!choice.key.equals(path)) continue;
             boolean allowed = lane.allows(snap.transport);
@@ -51,7 +51,7 @@ final class PublishedRoutes {
     }
 
     /** 本机通道不限协议：是否存在该方法与路径的已发布接口。 */
-    static boolean exists(Iterable<Platform.Endpoint> endpoints, Function<String, String> appCode, String httpMethod, String requestPath) {
+    static boolean exists(Iterable<Endpoint> endpoints, Function<String, String> appCode, String httpMethod, String requestPath) {
         return !choose(endpoints, appCode, InvocationChannel.LOCAL, httpMethod, requestPath).methodHits.isEmpty();
     }
 }

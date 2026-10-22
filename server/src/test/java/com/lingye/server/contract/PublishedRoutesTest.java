@@ -9,11 +9,11 @@ import static org.junit.jupiter.api.Assertions.*;
 class PublishedRoutesTest {
     private static final Function<String, String> CODE = appId -> "app";
 
-    private static Platform.Endpoint published(String id, String method, String path, String transport) {
-        Platform.Endpoint endpoint = new Platform.Endpoint(id, "app-id", id, path, method, "application/json", null, "",
+    private static Endpoint published(String id, String method, String path, String transport) {
+        Endpoint endpoint = new Endpoint(id, "app-id", id, path, method, "application/json", null, "",
                 List.of(), "", 5, 1000, 1, "2026-10-21T00:00:00+08:00");
         endpoint.transport = transport;
-        Platform.PublishedSnapshot snap = new Platform.PublishedSnapshot("rev-" + id, "stamp", method, path, "application/json", null, "",
+        PublishedSnapshot snap = new PublishedSnapshot("rev-" + id, "stamp", method, path, "application/json", null, "",
                 List.of(), 5, 1000, 1, "rows", "", "0000", "成功", "9999", "失败", "", "legacy");
         snap.transport = transport;
         endpoint.published = true;
@@ -22,7 +22,7 @@ class PublishedRoutesTest {
     }
 
     @Test void channelOnlySeesEndpointsWhoseTransportAllowsIt() {
-        List<Platform.Endpoint> routes = List.of(published("get", "GET", "/q", "https"), published("post", "POST", "/q", "http"));
+        List<Endpoint> routes = List.of(published("get", "GET", "/q", "https"), published("post", "POST", "/q", "http"));
         var local = PublishedRoutes.choose(routes, CODE, InvocationChannel.LOCAL, "POST", "/api/open/app/q");
         assertEquals("post", local.methodHits.get(0).id);
         assertFalse(local.denied);
@@ -41,9 +41,9 @@ class PublishedRoutesTest {
     }
 
     @Test void existsIgnoresTransportAndUnpublishedEndpoints() {
-        Platform.Endpoint draft = published("draft", "GET", "/d", "https");
+        Endpoint draft = published("draft", "GET", "/d", "https");
         draft.published = false;
-        List<Platform.Endpoint> routes = List.of(published("http-only", "POST", "/h", "http"), draft);
+        List<Endpoint> routes = List.of(published("http-only", "POST", "/h", "http"), draft);
         assertTrue(PublishedRoutes.exists(routes, CODE, "POST", "/api/open/app/h"));
         assertFalse(PublishedRoutes.exists(routes, CODE, "GET", "/api/open/app/d"));
         assertFalse(PublishedRoutes.exists(routes, CODE, "POST", null));

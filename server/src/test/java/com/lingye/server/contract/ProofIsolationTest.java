@@ -104,7 +104,7 @@ class ProofIsolationTest {
         assertEquals(true,platform.publish(appId,endpointId).get("ok"));
         Object projection=((Map<?,?>)platform.getEndpoint(appId,endpointId).get("publishedContract")).get("params");
         if(projection instanceof List<?> list) {
-            var param=(Platform.Param)list.get(0);
+            var param=(Param)list.get(0);
             ((List<?>)((Map<?,?>)param.defaultValue()).get("nested")).clear();
             ((List<?>)((Map<?,?>)param.exampleValue()).get("nested")).clear();
         } else {

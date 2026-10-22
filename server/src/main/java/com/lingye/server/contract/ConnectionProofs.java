@@ -35,7 +35,7 @@ final class ConnectionProofs {
     }
 
     /** 新建数据源：有有效证明则已连接，否则未测试。 */
-    void apply(Platform.Source source, DatasourceRules.Draft draft, ZoneId zone, DateTimeFormatter format) {
+    void apply(Source source, DatasourceRules.Draft draft, ZoneId zone, DateTimeFormatter format) {
         Proof proof = after(draft, source.invalidatedAt);
         if (proof == null) source.status = "untested";
         else {

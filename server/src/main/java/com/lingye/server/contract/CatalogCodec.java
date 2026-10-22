@@ -21,19 +21,19 @@ final class CatalogCodec {
 
     private CatalogCodec() {}
 
-    static Platform.App readApp(JsonNode node) {
-        Platform.App app = new Platform.App(node.path("id").asString(), node.path("name").asString(), node.path("code").asString(),
+    static App readApp(JsonNode node) {
+        App app = new App(node.path("id").asString(), node.path("name").asString(), node.path("code").asString(),
                 node.path("createdAt").asString(), node.path("updatedAt").asString());
         app.rowVersion = RowVersions.stored(node, 1);
         return app;
     }
 
-    static void writeApp(ArrayNode target, Platform.App app) {
+    static void writeApp(ArrayNode target, App app) {
         target.addObject().put("id", app.id).put("name", app.name).put("code", app.code).put("createdAt", app.createdAt)
                 .put("updatedAt", app.updatedAt).put("rowVersion", app.rowVersion);
     }
 
-    static void writeSource(ArrayNode target, Platform.Source source) {
+    static void writeSource(ArrayNode target, Source source) {
         ObjectNode node = target.addObject();
         node.put("id", source.id).put("name", source.name).put("dbType", source.dbType).put("host", source.host).put("port", source.port)
                 .put("database", source.database).put("schema", source.schema).put("username", source.username).put("options", source.options)
@@ -45,9 +45,9 @@ final class CatalogCodec {
         node.put("createdAt", source.createdAt).put("updatedAt", source.updatedAt);
     }
 
-    static Platform.PublishedSnapshot readSnapshot(JsonNode node) {
-        List<Platform.Param> params = Platform.params(node.path("params"), false);
-        Platform.PublishedSnapshot snapshot = new Platform.PublishedSnapshot(
+    static PublishedSnapshot readSnapshot(JsonNode node) {
+        List<Param> params = Platform.params(node.path("params"), false);
+        PublishedSnapshot snapshot = new PublishedSnapshot(
                 node.path("revisionId").asString(null),
                 node.path("stamp").asString(null),
                 node.path("method").asString("POST"),
@@ -80,7 +80,7 @@ final class CatalogCodec {
         return snapshot;
     }
 
-    static Map<String, Object> writeSnapshot(Platform.PublishedSnapshot snap, ObjectMapper mapper) {
+    static Map<String, Object> writeSnapshot(PublishedSnapshot snap, ObjectMapper mapper) {
         Map<String, Object> row = snap.extensions == null ? new LinkedHashMap<>() : mapper.convertValue(snap.extensions, OBJECT_MAP);
         if (snap.frozenSource != null) row.put("frozenSource", snap.frozenSource);
         row.put("revisionId", snap.revisionId);
@@ -112,8 +112,8 @@ final class CatalogCodec {
     }
 
     /** schemaVersion &lt; 2 的旧目录：当时线上结果码覆盖快照，读取时一次性冻结为当时的实际行为；历史不动。 */
-    static Platform.PublishedSnapshot freezeLegacyResultCodes(Platform.Endpoint endpoint, Platform.PublishedSnapshot snap) {
-        Platform.PublishedSnapshot frozen = new Platform.PublishedSnapshot(snap.revisionId, snap.stamp, snap.method, snap.path, snap.contentType,
+    static PublishedSnapshot freezeLegacyResultCodes(Endpoint endpoint, PublishedSnapshot snap) {
+        PublishedSnapshot frozen = new PublishedSnapshot(snap.revisionId, snap.stamp, snap.method, snap.path, snap.contentType,
                 snap.datasourceId, snap.sql, snap.params, snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows,
                 snap.responseShape, snap.responseTemplate, endpoint.successCode, endpoint.successMessage,
                 endpoint.failureCode, endpoint.failureMessage, snap.jsonExample, snap.responseEncoding);

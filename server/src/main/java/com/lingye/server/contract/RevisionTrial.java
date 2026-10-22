@@ -33,7 +33,7 @@ final class RevisionTrial {
     final String datasourceId;
     final String datasourceName;
     final String jsonExample;
-    final List<Platform.Param> params;
+    final List<Param> params;
     final String responseEncoding;
     final String responseShape;
     final String responseTemplate;
@@ -50,15 +50,15 @@ final class RevisionTrial {
     final int maxAffectedRows;
     final JsonNode plan;
     final String planProblem;
-    final Platform.Source source;
+    final Source source;
     final String sourceProblem;
     final ResponseRenderer.Config response;
 
     RevisionTrial(String revisionId, Long revisionNumber, boolean published, boolean currentDraft, String mode, String method, String path,
                   String pathMode, int successHttpStatus, String transport, String requestPath, String contentType, String datasourceId, String datasourceName,
-                  String jsonExample, List<Platform.Param> params, String responseEncoding, String responseShape, String responseTemplate, String responseScript,
+                  String jsonExample, List<Param> params, String responseEncoding, String responseShape, String responseTemplate, String responseScript,
                   String successCode, String successMessage, String failureCode, String failureMessage, String createdAt, String publishedAt,
-                  String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, JsonNode plan, String planProblem, Platform.Source source, String sourceProblem) {
+                  String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, JsonNode plan, String planProblem, Source source, String sourceProblem) {
         this.revisionId = revisionId;
         this.revisionNumber = revisionNumber;
         this.published = published;

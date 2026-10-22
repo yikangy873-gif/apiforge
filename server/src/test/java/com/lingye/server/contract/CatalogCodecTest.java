@@ -19,7 +19,7 @@ class CatalogCodecTest {
                  "responseShape":"object","responseTemplate":"{}","successCode":"OK","successMessage":"好","failureCode":"E",
                  "failureMessage":"坏","jsonExample":"{}","mode":"script","workflow":null,"responseMapping":null,"frozenWorkflow":null,"futureField":{"kept":true},
                  "frozenSource":{"id":"ds","configVersion":4}}""");
-        Platform.PublishedSnapshot snap = CatalogCodec.readSnapshot(stored);
+        PublishedSnapshot snap = CatalogCodec.readSnapshot(stored);
         assertEquals("both", snap.transport);
         assertEquals(201, snap.successHttpStatus);
         assertEquals(3L, snap.revisionNumber);
@@ -31,7 +31,7 @@ class CatalogCodecTest {
 
     @Test void missingOrInvalidStoredFieldsUseDocumentedDefaults() throws Exception {
         JsonNode old = json.readTree("{\"revisionId\":\"r0\",\"responseShape\":\"table\",\"successCode\":\"  \",\"revisionNumber\":-1}");
-        Platform.PublishedSnapshot snap = CatalogCodec.readSnapshot(old);
+        PublishedSnapshot snap = CatalogCodec.readSnapshot(old);
         assertEquals("POST", snap.method);
         assertEquals("rows", snap.responseShape);
         assertEquals("0000", snap.successCode);
@@ -44,21 +44,21 @@ class CatalogCodecTest {
 
     @Test void appsAndSourcesRoundTrip() throws Exception {
         ArrayNode apps = json.createArrayNode();
-        Platform.App app = new Platform.App("a", "应用", "code", "t1", "t2");
+        App app = new App("a", "应用", "code", "t1", "t2");
         app.rowVersion = 5;
         CatalogCodec.writeApp(apps, app);
-        Platform.App read = CatalogCodec.readApp(apps.get(0));
+        App read = CatalogCodec.readApp(apps.get(0));
         assertEquals(List.of("a", "应用", "code", "t1", "t2", 5L), List.of(read.id, read.name, read.code, read.createdAt, read.updatedAt, read.rowVersion));
 
         ArrayNode sources = json.createArrayNode();
-        Platform.Source source = new Platform.Source("s", "pg", "postgresql", "h", 5432, "db", "public", "u", "", "stale", null, "t1", "t2");
+        Source source = new Source("s", "pg", "postgresql", "h", 5432, "db", "public", "u", "", "stale", null, "t1", "t2");
         source.passwordCipher = "cipher";
         source.configVersion = 3;
         source.rowVersion = 7;
         source.forceStale = true;
         source.invalidatedAt = java.time.Instant.parse("2026-10-21T00:00:00Z");
         CatalogCodec.writeSource(sources, source);
-        Platform.Source back = DatasourceRules.fromNode(sources.get(0));
+        Source back = DatasourceRules.fromNode(sources.get(0));
         assertEquals(List.of("s", "cipher", 3L, 7L, true, "stale"), List.of(back.id, back.passwordCipher, back.configVersion, back.rowVersion, back.forceStale, back.status));
         assertEquals(source.invalidatedAt, back.invalidatedAt);
         assertNull(back.connectedAt);

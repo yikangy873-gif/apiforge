@@ -16,13 +16,13 @@ class ConfigFingerprintTest {
             "groovy-only", "Syf52Q8LnJ79aUbZAAhh7Y67Zs1O9eXrvwDzNlEbEuo=\nConfig[responseShape=rows, responseTemplate=, successCode=0000, successMessage=成功, failureCode=9999, failureMessage=失败, responseEncoding=legacy]\nresponseScript=return [ok: true]");
 
     @Test void fingerprintsStayByteIdenticalToPersistedFormat() throws Exception {
-        for (Platform.Endpoint endpoint : FingerprintFixtures.endpoints()) {
+        for (Endpoint endpoint : FingerprintFixtures.endpoints()) {
             assertEquals(GOLDEN.get(endpoint.id), ConfigFingerprint.of(endpoint), endpoint.id);
         }
     }
 
     @Test void draftPartsMatchTheSavedEndpointFingerprint() throws Exception {
-        for (Platform.Endpoint e : FingerprintFixtures.endpoints()) {
+        for (Endpoint e : FingerprintFixtures.endpoints()) {
             var parts = new ConfigFingerprint.Parts(e.method, e.path, e.sql, e.timeoutSec, e.maxReturnRows, e.maxAffectedRows,
                     e.jsonExample, e.datasourceId, e.params, e.responseConfig(), e.mode, e.workflow, e.responseMapping,
                     e.pathMode, e.successHttpStatus, e.transport);
@@ -31,7 +31,7 @@ class ConfigFingerprintTest {
     }
 
     @Test void blankAndMissingDatasourceAreDifferentInputs() throws Exception {
-        Platform.Endpoint none = FingerprintFixtures.endpoints().get(3);
+        Endpoint none = FingerprintFixtures.endpoints().get(3);
         String saved = ConfigFingerprint.of(none);
         none.datasourceId = "";
         assertNotEquals(saved, ConfigFingerprint.of(none), "规范化必须在进入指纹之前完成（空串与 null 不等价）");

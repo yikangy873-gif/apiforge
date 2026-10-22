@@ -778,7 +778,6 @@ public final class Platform implements AutoCloseable {
         return lower.contains("password") || lower.contains("pwd") || lower.contains("token") || lower.contains("secret");
     }
 
-
     private static int countOf(ExecutionReport report, List<Map<String, Object>> rows) {
         if (rows != null && !rows.isEmpty()) return rows.size();
         int affected = 0;
@@ -1548,7 +1547,6 @@ public final class Platform implements AutoCloseable {
                 RevisionTrial.storedStamp(snap.extensions, "createdAt"), RevisionTrial.storedStamp(snap.extensions, "publishedAt"),
                 snap.sql == null ? "" : snap.sql, snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows, plan, planProblem, source, sourceProblem);
     }
-
 
     private Map<String, Object> runRevisionTrial(RevisionTrial trial, RevisionTrial.Request input, String requestId) {
         try { validateBusinessMode(trial.mode, trial.sql, trial.response.responseScript()); }
@@ -3176,44 +3174,6 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    public static final class App {
-        public final String id; public String name; public String code; public long rowVersion = 1L; public final String createdAt; public String updatedAt;
-        App(String id, String name, String code, String createdAt) { this(id, name, code, createdAt, createdAt); }
-        App(String id, String name, String code, String createdAt, String updatedAt) { this.id = id; this.name = name; this.code = code; this.createdAt = createdAt; this.updatedAt = updatedAt; }
-    }
-
-    public static final class Source {
-        public final String id; public String name; public String dbType; public String host; public int port; public String database; public String schema; public String username; public String options; public long configVersion = 1; public long rowVersion = 1L; public String passwordCipher = ""; public String status = "untested"; public boolean forceStale; public Instant invalidatedAt; public String connectedAt; public final String createdAt; public String updatedAt;
-        Source(String id, DatasourceRules.Draft draft, String now) { this(id, draft.name(), draft.dbType(), draft.host(), draft.port(), draft.database(), draft.schema(), draft.username(), draft.options(), "untested", null, now, now); }
-        Source(String id, String name, String dbType, String host, int port, String database, String schema, String username, String options, String status, String connectedAt, String createdAt, String updatedAt) { this.id = id; this.name = name; this.dbType = dbType; this.host = host; this.port = port; this.database = database; this.schema = schema; this.username = username; this.options = options; this.status = status; this.connectedAt = connectedAt; this.createdAt = createdAt; this.updatedAt = updatedAt; }
-    }
-
-    public record Param(String sourceKey, String name, String type, boolean required, boolean nullable,
-                        boolean hasDefault, Object defaultValue, String description, Object exampleValue, String itemType,
-                        String requestPath) {
-        public Param {
-            if (requestPath != null && requestPath.isBlank()) requestPath = null;
-        }
-
-        public Param(String sourceKey, String name, String type, boolean required, boolean nullable,
-                     boolean hasDefault, Object defaultValue, String description, Object exampleValue, String itemType) {
-            this(sourceKey, name, type, required, nullable, hasDefault, defaultValue, description, exampleValue, itemType, null);
-        }
-
-        public Param(String sourceKey, String name, String type, boolean required) {
-            this(sourceKey, name, type, required, !required, false, null, "", null, null, null);
-        }
-
-        /** 未配置路径时与增加该字段之前的文本一致，避免空路径单独制造新修订。 */
-        @Override public String toString() {
-            String text = "Param[sourceKey=" + sourceKey + ", name=" + name + ", type=" + type
-                    + ", required=" + required + ", nullable=" + nullable + ", hasDefault=" + hasDefault
-                    + ", defaultValue=" + defaultValue + ", description=" + description
-                    + ", exampleValue=" + exampleValue + ", itemType=" + itemType;
-            if (requestPath != null) text += ", requestPath=" + requestPath;
-            return text + "]";
-        }
-    }
     /** 只在 Java 传输层使用，禁止写进业务响应。 */
     public record InvocationResponse(int status, Object body) {}
 
@@ -3253,34 +3213,4 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    public static final class Endpoint {
-        ResponseRenderer.Config responseConfig() {
-            return new ResponseRenderer.Config(responseShape, responseTemplate, successCode, successMessage, failureCode, failureMessage, responseEncoding, responseScript);
-        }
-        public ArrayNode selectedTables = new ObjectMapper().createArrayNode();
-        public ObjectNode agentContext;
-        public ObjectNode testInput;
-        public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
-        ObjectNode extensions;
-        public final String id; public final String appId; public String name; public String path; public String pathMode = EndpointRoutePolicy.PREFIXED; public int successHttpStatus = 200; public String transport = com.lingye.server.http.EndpointTransport.HTTPS; public String method; public String contentType; public String datasourceId; public String jsonExample; public List<Param> params; public String sql; public int timeoutSec; public int maxReturnRows; public int maxAffectedRows; public String testStatus = "untested"; public String testedStamp; public String testedAt; public Long testedSourceVersion; public String testedRevisionId; public Long testedRevisionNumber; public String revisionId; public Long revisionNumber; public long revisionSeq; public List<String> outputFields = List.of(); public String lastTest; public boolean published; public String publishedAt; public String publishedStamp; public String publishedRevisionId; public Long publishedRevisionNumber; public PublishedSnapshot publishedSnapshot; public String responseScript = ""; public String responseEncoding = "legacy"; public String responseShape = "rows"; public String responseTemplate = ""; public String successCode = "0000"; public String successMessage = "成功"; public String failureCode = "9999"; public String failureMessage = "失败"; public String createdAt; public String updatedAt; public long rowVersion = 1L; public List<PublishedSnapshot> revisionHistory = new ArrayList<>();
-        Endpoint(String id, String appId, String name, String path, String method, String contentType, String datasourceId, String jsonExample, List<Param> params, String sql, int timeoutSec, int maxReturnRows, int maxAffectedRows, String createdAt) { this.id = id; this.appId = appId; this.name = name; this.path = path; this.method = method; this.contentType = contentType; this.datasourceId = datasourceId; this.jsonExample = jsonExample; this.params = params; this.sql = sql; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.createdAt = createdAt; this.updatedAt = createdAt; this.revisionId = java.util.UUID.randomUUID().toString(); this.rowVersion = 1L; this.revisionHistory = new ArrayList<>(); }
-    }
-
-    /** 发布时不可变调用快照（单次调用只用这份）。 */
-    public static final class PublishedSnapshot {
-        ResponseRenderer.Config responseConfig() {
-            return new ResponseRenderer.Config(responseShape, responseTemplate, successCode, successMessage, failureCode, failureMessage, responseEncoding, responseScript);
-        }
-        public String mode="script"; public JsonNode workflow, responseMapping, frozenWorkflow;
-        ObjectNode frozenSource;
-        ObjectNode extensions;
-        public Long revisionNumber;
-        public String pathMode = EndpointRoutePolicy.PREFIXED;
-        public int successHttpStatus = 200;
-        public String transport = com.lingye.server.http.EndpointTransport.HTTPS;
-        public String responseScript = ""; public final String revisionId; public final String stamp; public final String method; public final String path; public final String contentType; public final String datasourceId; public final String sql; public final List<Param> params; public final int timeoutSec; public final int maxReturnRows; public final int maxAffectedRows; public final String responseEncoding; public final String responseShape; public final String responseTemplate; public final String successCode; public final String successMessage; public final String failureCode; public final String failureMessage; public final String jsonExample;
-        public PublishedSnapshot(String revisionId, String stamp, String method, String path, String contentType, String datasourceId, String sql, List<Param> params, int timeoutSec, int maxReturnRows, int maxAffectedRows, String responseShape, String responseTemplate, String successCode, String successMessage, String failureCode, String failureMessage, String jsonExample, String responseEncoding) {
-            this.revisionId = revisionId; this.stamp = stamp; this.method = method; this.path = path; this.contentType = contentType; this.datasourceId = datasourceId; this.sql = sql; this.params = params; this.timeoutSec = timeoutSec; this.maxReturnRows = maxReturnRows; this.maxAffectedRows = maxAffectedRows; this.responseShape = responseShape; this.responseTemplate = responseTemplate; this.successCode = successCode; this.successMessage = successMessage; this.failureCode = failureCode; this.failureMessage = failureMessage; this.jsonExample = jsonExample; this.responseEncoding = responseEncoding;
-        }
-    }
 }
