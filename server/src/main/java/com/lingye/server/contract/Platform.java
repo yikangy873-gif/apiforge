@@ -78,6 +78,8 @@ public final class Platform implements AutoCloseable {
     final DatasourceAdmin datasources;
     /** 发布、下线与回退编排。 */
     final PublishService publishing;
+    /** 应用与接口管理编排。 */
+    final EndpointAdmin endpointAdmin;
     /** 请求视图专用：指回主实例（调用日志、幂等等归主实例所有）与本次请求开始时刻；主实例上为空。 */
     private Platform callOwner;
     private long executionStartedNanos;
@@ -108,6 +110,7 @@ public final class Platform implements AutoCloseable {
         this.store = new CatalogStore(services, state, views, this::sourceSnapshot);
         this.datasources = new DatasourceAdmin(this);
         this.publishing = new PublishService(this);
+        this.endpointAdmin = new EndpointAdmin(this);
         services.repository = repository;
         services.businessSettings = businessSettings;
         services.sourceAdmission = new SourceAdmission(businessSettings.admission());
@@ -183,6 +186,7 @@ public final class Platform implements AutoCloseable {
         this.store = new CatalogStore(services, state, views, this::sourceSnapshot);
         this.datasources = new DatasourceAdmin(this);
         this.publishing = new PublishService(this);
+        this.endpointAdmin = new EndpointAdmin(this);
         this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
         this.executionStartedNanos = started;
         store.loadRoot(root);
@@ -508,73 +512,31 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private List<Map<String, Object>> listAppsLocal() { return state.apps.stream().map(views::appView).toList(); }
-    private Map<String, Object> getAppLocal(String id) { return views.appView(requireApp(id)); }
 
-    private Map<String, Object> createAppLocal(JsonNode body) {
-        String name = requiredName(body, "应用名称");
-        String code = requiredCode(body, null);
-        App app = new App(id(), name, code, now());
-        state.apps.add(app);
-        note("app.create", name, "created");
-        save();
-        return views.appView(app);
-    }
 
-    private synchronized Map<String, Object> updateAppLocal(String id, JsonNode body) {
-        App app = requireApp(id);
-        List<String> oldPublishedPaths = state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).map(views::publishedRoutePath).filter(Objects::nonNull).toList();
-        RowVersions.requireCurrent(body, app.rowVersion);
-        long updatedVersion = RowVersions.next(app.rowVersion);
-        String name = requiredName(body, "应用名称");
-        String code = requiredCode(body, id);
-        String oldName = app.name;
-        String oldCode = app.code;
-        String oldUpdated = app.updatedAt;
-        long oldVersion = app.rowVersion;
-        app.name = name;
-        app.code = code;
-        app.updatedAt = now();
-        app.rowVersion = updatedVersion;
-        try {
-            publishing.ensureRoutesUnique();
-            save();
-        } catch (RuntimeException e) {
-            app.name = oldName;
-            app.code = oldCode;
-            app.updatedAt = oldUpdated;
-            app.rowVersion = oldVersion;
-            throw e;
-        }
-        oldPublishedPaths.forEach(this::markCacheInvalidate);
-        state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).map(views::publishedRoutePath).filter(Objects::nonNull).forEach(this::markCacheRefresh);
-        note("app.update", app.name, "updated");
-        return views.appView(app);
-    }
 
-    private synchronized void deleteAppLocal(String id) {
-        App app = requireApp(id);
-        long endpointCount = state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).count();
-        if (endpointCount > 0) {
-            throw RuleException.conflict("应用下仍有接口，请先删除所有接口后再删除应用",
-                    Map.of("deleted", false, "endpointCount", endpointCount));
-        }
-        int appIndex = state.apps.indexOf(app);
-        List<Endpoint> previousEndpoints = new ArrayList<>(state.endpoints);
-        ObjectNode previousExtras = state.extras == null ? null : state.extras.deepCopy();
-        state.endpoints.removeIf(endpoint -> endpoint.appId.equals(id));
-        ArrayNode assets=sqlAssets(); for(int i=assets.size()-1;i>=0;i--)if(assets.get(i).path("appId").asString().equals(id))assets.remove(i);
-        state.apps.remove(app);
-        try { save(); }
-        catch (RuntimeException error) {
-            state.apps.add(appIndex, app);
-            state.endpoints.clear();
-            state.endpoints.addAll(previousEndpoints);
-            state.extras = previousExtras;
-            throw error;
-        }
-        note("app.delete", app.name, "deleted");
-    }
+
+    private List<Map<String, Object>> listAppsLocal() { return endpointAdmin.listApps(); }
+
+    private Map<String, Object> getAppLocal(String id) { return endpointAdmin.getApp(id); }
+
+    private Map<String, Object> createAppLocal(JsonNode body) { return endpointAdmin.createApp(body); }
+
+    private synchronized Map<String, Object> updateAppLocal(String id, JsonNode body) { return endpointAdmin.updateApp(id, body); }
+
+    private synchronized void deleteAppLocal(String id) { endpointAdmin.deleteApp(id); }
+
+    private List<Map<String, Object>> listEndpointsLocal(String appId) { return endpointAdmin.listEndpoints(appId); }
+
+    private Map<String, Object> getEndpointLocal(String appId, String id) { return endpointAdmin.getEndpoint(appId, id); }
+
+    private synchronized Map<String, Object> createEndpointLocal(String appId, JsonNode body) { return endpointAdmin.createEndpoint(appId, body); }
+
+    private synchronized Map<String, Object> updateEndpointLocal(String appId, String id, JsonNode body) { return endpointAdmin.updateEndpoint(appId, id, body); }
+
+    private synchronized void deleteEndpointLocal(String appId, String id) { endpointAdmin.deleteEndpoint(appId, id); }
+
+    private Endpoint endpointFrom(String appId, String id, JsonNode body, Endpoint current) { return endpointAdmin.endpointFrom(appId, id, body, current); }
 
     private List<Map<String, Object>> listSourcesLocal() { return datasources.list(); }
     private Map<String, Object> getSourceLocal(String id) { return datasources.get(id); }
@@ -599,92 +561,11 @@ public final class Platform implements AutoCloseable {
 
     private synchronized Map<String, Object> deleteSourceLocal(String id, boolean force) { return datasources.delete(id, force); }
 
-    private List<Map<String, Object>> listEndpointsLocal(String appId) {
-        requireApp(appId);
-        return state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(appId)).map(views::endpointSummary).toList();
-    }
 
-    private Map<String, Object> getEndpointLocal(String appId, String id) { return views.endpointView(requireEndpoint(appId, id)); }
 
-    private synchronized Map<String, Object> createEndpointLocal(String appId, JsonNode body) {
-        requireApp(appId);
-        Endpoint endpoint = endpointFrom(appId, id(), body, null);
-        requireUniqueName(endpoint);
-        endpoint.revisionId = id();
-        endpoint.revisionNumber = null;
-        endpoint.revisionSeq = 0L;
-        state.endpoints.add(endpoint);
-        save();
-        note("endpoint.create", endpoint.name, endpoint.testStatus);
-        return views.endpointView(endpoint);
-    }
 
-    /** 同一应用下接口名称唯一（元库有同样的唯一约束）；提前给出字段级提示，而不是落到写库冲突。 */
-    private void requireUniqueName(Endpoint endpoint) {
-        for (Endpoint other : state.endpoints) {
-            if (other.appId.equals(endpoint.appId) && !other.id.equals(endpoint.id) && other.name.equals(endpoint.name))
-                throw RuleException.bad("本应用已有同名接口「" + endpoint.name + "」，请换一个名称", "name");
-        }
-    }
 
-    private synchronized Map<String, Object> updateEndpointLocal(String appId, String id, JsonNode body) {
-        Endpoint current = requireEndpoint(appId, id);
-        RowVersions.requireCurrent(body, current.rowVersion);
-        long updatedVersion = RowVersions.next(current.rowVersion);
-        Endpoint next = endpointFrom(appId, id, body, current);
-        requireUniqueName(next);
-        boolean changed = !Objects.equals(ConfigFingerprint.of(current), ConfigFingerprint.of(next));
-        next.createdAt = current.createdAt;
-        // 发布快照独立保存：改草稿不影响线上（修 S04）
-        RevisionHistory.copyPublished(current, next);
-        next.revisionHistory = RevisionHistory.copyHistory(current.revisionHistory);
-        next.revisionSeq = current.revisionSeq;
-        if (changed) {
-            // 保存只换当前草稿。不可变快照只在发布成功时写入。
-            next.revisionId = id();
-            next.revisionNumber = null;
-            next.testStatus = "untested";
-            next.testedStamp = null;
-            next.testedAt = null;
-            next.testedRevisionId = null;
-            next.testedRevisionNumber = null;
-            next.outputFields = List.of();
-            next.lastTest = null;
-        } else {
-            next.revisionId = current.revisionId == null ? id() : current.revisionId;
-            next.revisionNumber = current.revisionNumber;
-            next.testStatus = current.testStatus;
-            next.testedStamp = current.testedStamp;
-            next.testedAt = current.testedAt;
-            next.testedRevisionId = current.testedRevisionId;
-            next.testedRevisionNumber = current.testedRevisionNumber;
-            next.testedSourceVersion = current.testedSourceVersion;
-            next.outputFields = current.outputFields;
-            next.lastTest = current.lastTest;
-        }
-        next.rowVersion = updatedVersion;
-        int currentIndex = state.endpoints.indexOf(current);
-        state.endpoints.set(currentIndex, next);
-        try { save(); } catch (RuntimeException error) { state.endpoints.set(currentIndex, current); throw error; }
-        note("endpoint.update", next.name, next.testStatus);
-        Map<String, Object> view = views.endpointView(next);
-        boolean draftDiffers = next.published && next.publishedStamp != null && !EndpointViews.publishedConfigMatches(next);
-        view.put("willUnpublish", false); // 兼容旧前端字段：保存草稿不再下线
-        view.put("draftDiffersFromPublished", draftDiffers);
-        view.put("revisionId", next.revisionId);
-        return view;
-    }
 
-    private synchronized void deleteEndpointLocal(String appId, String id) {
-        Endpoint endpoint = requireEndpoint(appId, id);
-        String publishedPath = views.publishedRoutePath(endpoint);
-        int index = state.endpoints.indexOf(endpoint);
-        state.endpoints.remove(endpoint);
-        try { save(); }
-        catch (RuntimeException error) { state.endpoints.add(index, endpoint); throw error; }
-        markCacheInvalidate(publishedPath);
-        note("endpoint.delete", endpoint.name, "deleted");
-    }
 
     public SqlAnalysis.Analysis analyzeSql(JsonNode body) {
         SqlAnalysis.Analysis result = SqlAnalysis.analyze(body.path("sql").asString(""), body.path("method").asString("POST"));
@@ -710,7 +591,7 @@ public final class Platform implements AutoCloseable {
             EndpointRoutePolicy.validatePath(routeMode, checkedPath);
         }
         if("workflow".equals(text(body,"mode",endpoint.mode))) {
-            validateBusinessMode("workflow", text(body, "sql", endpoint.sql), responseScript(body, endpoint));
+            validateBusinessMode("workflow", text(body, "sql", endpoint.sql), EndpointFields.responseScript(body, endpoint));
             return testWorkflow(appId,id,body,endpoint,requestId);
         }
         // 与保存（endpointFrom）共用 EndpointFields 规范化，同一配置在两侧取值一致，测试证明才能对上已保存版本。
@@ -1267,11 +1148,11 @@ public final class Platform implements AutoCloseable {
     static String shown(String value, String fallback) { return value == null || value.isBlank() ? fallback : value; }
 
     private ResponseRenderer.Config responseConfig(JsonNode body, Endpoint endpoint) {
-        return new ResponseRenderer.Config(responseShape(body, endpoint), responseTemplate(body, endpoint),
-                resultText(body, "successCode", endpoint.successCode, "0000", 40, "成功码"),
-                resultText(body, "successMessage", endpoint.successMessage, "成功", 80, "成功说明"),
-                resultText(body, "failureCode", endpoint.failureCode, "9999", 40, "失败码"),
-                resultText(body, "failureMessage", endpoint.failureMessage, "失败", 80, "失败说明"), responseEncoding(body, endpoint), responseScript(body, endpoint));
+        return new ResponseRenderer.Config(EndpointFields.responseShape(body, endpoint), responseTemplate(body, endpoint),
+                EndpointFields.resultText(body, "successCode", endpoint.successCode, "0000", 40, "成功码"),
+                EndpointFields.resultText(body, "successMessage", endpoint.successMessage, "成功", 80, "成功说明"),
+                EndpointFields.resultText(body, "failureCode", endpoint.failureCode, "9999", 40, "失败码"),
+                EndpointFields.resultText(body, "failureMessage", endpoint.failureMessage, "失败", 80, "失败说明"), EndpointFields.responseEncoding(body, endpoint), EndpointFields.responseScript(body, endpoint));
     }
 
 
@@ -1370,7 +1251,7 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private static void validateBusinessMode(String mode, String sql, String script) {
+    static void validateBusinessMode(String mode, String sql, String script) {
         if (com.lingye.server.transform.BusinessGroovy.supports(script)
                 && ("workflow".equals(mode) || sql != null && !sql.isBlank()))
             throw RuleException.field("responseScript", "含 import 或 class 的业务脚本请使用仅 Groovy，SQL 编辑框保持为空");
@@ -1559,109 +1440,17 @@ public final class Platform implements AutoCloseable {
         throw RuleException.bad("参数类型不对：" + name, name);
     }
 
-    private Endpoint endpointFrom(String appId, String id, JsonNode body, Endpoint current) {
-        String name = requiredName(body, "接口名称");
-        String path = body.path("path").asString(current == null ? "" : current.path).trim();
-        String pathMode = EndpointRoutePolicy.mode(body, current == null ? EndpointRoutePolicy.PREFIXED : current.pathMode);
-        int successHttpStatus = EndpointRoutePolicy.status(body, current == null ? 200 : current.successHttpStatus);
-        String transport = com.lingye.server.http.EndpointTransport.fromBody(body, current == null ? com.lingye.server.http.EndpointTransport.HTTPS : current.transport);
-        EndpointRoutePolicy.validatePath(pathMode, path);
-        String method = EndpointFields.method(body, current == null ? null : current.method);
-        String contentType = body.path("contentType").asString("application/json").trim();
-        if (!contentType.equals("application/json")) throw RuleException.bad("内容类型只接受 application/json", "contentType");
-        String datasourceId = EndpointFields.datasourceId(body, current == null ? null : current.datasourceId);
-        String sql = EndpointFields.sql(body, current == null ? null : current.sql);
-        if (!sql.isBlank()) ScriptPolicy.prepare(sql, method, null);
-        List<Param> params = body.path("params").isArray() ? params(body.path("params")) : current == null ? List.of() : current.params;
-        String jsonExample = body.path("jsonExample").asString(current == null ? "" : current.jsonExample);
-        int timeout = EndpointFields.timeoutSec(body, current == null ? null : current.timeoutSec);
-        int maxReturn = EndpointFields.maxReturnRows(body, current == null ? null : current.maxReturnRows);
-        int maxAffected = EndpointFields.maxAffectedRows(body, current == null ? null : current.maxAffectedRows);
-        String now = now();
-        Endpoint endpoint = new Endpoint(id, appId, name, path, method, contentType, datasourceId, jsonExample, params, sql, timeout, maxReturn, maxAffected, now);
-        endpoint.selectedTables = body.has("selectedTables") ? EndpointFields.selectedTables(body.get("selectedTables"))
-                : current != null && Objects.equals(current.datasourceId, datasourceId) ? current.selectedTables.deepCopy() : services.mapper.createArrayNode();
-        if (datasourceId == null) endpoint.selectedTables = services.mapper.createArrayNode();
-        endpoint.agentContext = body.has("agentContext") ? EndpointFields.agentContext(body.get("agentContext"), datasourceId)
-                : current != null && Objects.equals(current.datasourceId, datasourceId) && current.agentContext != null ? current.agentContext.deepCopy() : null;
-        endpoint.testInput = body.has("testInput") ? EndpointFields.testInput(body.get("testInput"))
-                : current == null || current.testInput == null ? null : current.testInput.deepCopy();
-        endpoint.mode=text(body,"mode",current==null?"script":current.mode);
-        if (!Set.of("script","workflow").contains(endpoint.mode)) throw RuleException.bad("mode 必须是 script 或 workflow");
-        endpoint.workflow=body.has("workflow")?body.get("workflow"):current==null?null:current.workflow;
-        endpoint.responseMapping=body.has("responseMapping")?body.get("responseMapping"):current==null?null:current.responseMapping;
-        if ("workflow".equals(endpoint.mode)) {
-            if(datasourceId==null)throw RuleException.bad("流程必须选择数据源");
-            endpoint.frozenWorkflow=WorkflowEngine.prepare(endpoint.workflow,endpoint.responseMapping,method,datasourceId,(code,rev)->SqlAssetLibrary.resolve(sqlAssets(),appId,code,rev));
-        }
-        endpoint.pathMode = pathMode;
-        endpoint.successHttpStatus = successHttpStatus;
-        endpoint.transport = transport;
-        endpoint.responseScript = responseScript(body, current);
-        if (com.lingye.server.transform.BusinessGroovy.supports(endpoint.responseScript)) {
-            validateBusinessMode(endpoint.mode, sql, endpoint.responseScript);
-            if (com.lingye.server.transform.BusinessGroovy.usesDatabase(endpoint.responseScript) && datasourceId == null)
-                throw RuleException.field("datasourceId", "Groovy JDBC 脚本需要绑定 default 数据源");
-        }
-        endpoint.responseEncoding = responseEncoding(body, current);
-        endpoint.responseShape = responseShape(body, current);
-        endpoint.responseTemplate = responseTemplate(body, current);
-        endpoint.successCode = resultText(body, "successCode", current == null ? null : current.successCode, "0000", 40, "成功码");
-        endpoint.successMessage = resultText(body, "successMessage", current == null ? null : current.successMessage, "成功", 80, "成功说明");
-        endpoint.failureCode = resultText(body, "failureCode", current == null ? null : current.failureCode, "9999", 40, "失败码");
-        endpoint.failureMessage = resultText(body, "failureMessage", current == null ? null : current.failureMessage, "失败", 80, "失败说明");
-        ParameterPolicy.validate(sql, method, params);
-        endpoint.updatedAt = now;
-        return endpoint;
-    }
 
 
 
 
-    private static String responseScript(JsonNode body, Endpoint current) {
-        String value = current == null ? "" : current.responseScript;
-        if(body.has("responseScript")) {
-            if(!body.path("responseScript").isString()) throw RuleException.bad("返回脚本必须是文本", "responseScript");
-            value=body.path("responseScript").asString();
-        }
-        com.lingye.server.transform.GroovyResponseTransform.validate(value);
-        return value==null?"":value;
-    }
 
-    private static String responseEncoding(JsonNode body, Endpoint current) {
-        String value = text(body, "responseEncoding", current == null ? "legacy" : current.responseEncoding);
-        if (!Set.of("legacy", "structured").contains(value)) throw RuleException.bad("响应编码只能是 legacy 或 structured", "responseEncoding");
-        return value;
-    }
 
-    private static String responseShape(JsonNode body, Endpoint current) {
-        String fallback = current == null || current.responseShape == null || current.responseShape.isBlank() ? "rows" : current.responseShape;
-        if (!body.has("responseShape") || body.path("responseShape").isNull()) return knownShape(fallback);
-        JsonNode node = body.path("responseShape");
-        if (!node.isString()) throw RuleException.bad("返回外形只能是 rows、array、object", "responseShape");
-        return knownShape(node.asString());
-    }
 
-    private static String knownShape(String value) {
-        String shape = value == null ? "" : value.trim();
-        if (shape.equals("rows") || shape.equals("array") || shape.equals("object")) return shape;
-        throw RuleException.bad("返回外形只能是 rows、array、object", "responseShape");
-    }
 
-    /** 不填或空白用默认。结果码参与草稿修订；发布快照保持原值直到重新测试并发布。 */
-    private static String resultText(JsonNode body, String field, String current, String fallback, int max, String label) {
-        String kept = current == null || current.isBlank() ? fallback : current;
-        if (!body.has(field) || body.path(field).isNull()) return kept;
-        JsonNode node = body.path(field);
-        if (!node.isString()) throw RuleException.bad(label + "必须是文本", field);
-        String value = node.asString().trim();
-        if (value.isEmpty()) return fallback;
-        if (value.length() > max) throw RuleException.bad(label + "超出允许长度", field);
-        return value;
-    }
 
     /** 缺省或 null 沿用已保存的（新建当成空）。空白存成空字符串，调用时仍走 responseShape。非空原样保存，不改写。 */
-    private String responseTemplate(JsonNode body, Endpoint current) {
+    String responseTemplate(JsonNode body, Endpoint current) {
         String fallback = current == null || current.responseTemplate == null ? "" : current.responseTemplate;
         if (!body.has("responseTemplate") || body.path("responseTemplate").isNull()) return fallback;
         JsonNode node = body.path("responseTemplate");
@@ -1677,7 +1466,7 @@ public final class Platform implements AutoCloseable {
         return value.isMissingNode() ? null : scalar(value, name);
     }
 
-    private static List<Param> params(JsonNode node) { return params(node, true); }
+    static List<Param> params(JsonNode node) { return params(node, true); }
 
     static List<Param> params(JsonNode node, boolean validate) {
         if (node.size() > 200) throw RuleException.bad("参数最多 200 个", "params");
@@ -1751,12 +1540,6 @@ public final class Platform implements AutoCloseable {
 
     private Source requireSource(String id) { return state.requireSource(id); }
     Endpoint requireEndpoint(String appId, String id) { requireApp(appId); return state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(appId) && endpoint.id.equals(id)).findFirst().orElseThrow(() -> RuleException.notFound("接口不存在")); }
-        private String requiredCode(JsonNode body, String ignoreId) {
-        String code = body.path("code").asString("").trim();
-        if (!code.matches("[A-Za-z][A-Za-z0-9_-]*")) throw RuleException.bad("标识要用字母开头，只能含字母、数字、下划线和中划线", "code");
-        if (state.apps.stream().anyMatch(app -> app.code.equals(code) && (ignoreId == null || !app.id.equals(ignoreId)))) throw RuleException.bad("标识已存在", "code");
-        return code;
-    }
 
     static String requiredName(JsonNode body, String label) { String name = body.path("name").asString("").trim(); if (!NAME.matcher(name).matches()) throw RuleException.bad(label + "只接受 1 到 40 个字母、数字、_、-", "name"); return name; }
     private static List<String> strings(Object value) { if (!(value instanceof List<?> list)) return List.of(); return list.stream().map(String::valueOf).toList(); }
@@ -1915,7 +1698,7 @@ public final class Platform implements AutoCloseable {
     public Map<String, Object> testRevision(String appId, String endpointId, String revisionId, JsonNode body, String requestId) {
         return executionOperation(request -> request.testRevisionLocal(appId, endpointId, revisionId, body, requestId));
     }
-    private ArrayNode sqlAssets() { return state.sqlAssets(); }
+    ArrayNode sqlAssets() { return state.sqlAssets(); }
 
     private void validateAssetSource(JsonNode body) {
         Source source=requireSource(body.path("datasourceId").asString());

@@ -113,4 +113,46 @@ final class EndpointFields {
         }
         return normalized;
     }
+
+    static String responseScript(JsonNode body, Endpoint current) {
+        String value = current == null ? "" : current.responseScript;
+        if(body.has("responseScript")) {
+            if(!body.path("responseScript").isString()) throw RuleException.bad("返回脚本必须是文本", "responseScript");
+            value=body.path("responseScript").asString();
+        }
+        com.lingye.server.transform.GroovyResponseTransform.validate(value);
+        return value==null?"":value;
+    }
+
+    static String responseEncoding(JsonNode body, Endpoint current) {
+        String value = text(body, "responseEncoding", current == null ? "legacy" : current.responseEncoding);
+        if (!Set.of("legacy", "structured").contains(value)) throw RuleException.bad("响应编码只能是 legacy 或 structured", "responseEncoding");
+        return value;
+    }
+
+    static String responseShape(JsonNode body, Endpoint current) {
+        String fallback = current == null || current.responseShape == null || current.responseShape.isBlank() ? "rows" : current.responseShape;
+        if (!body.has("responseShape") || body.path("responseShape").isNull()) return knownShape(fallback);
+        JsonNode node = body.path("responseShape");
+        if (!node.isString()) throw RuleException.bad("返回外形只能是 rows、array、object", "responseShape");
+        return knownShape(node.asString());
+    }
+
+    private static String knownShape(String value) {
+        String shape = value == null ? "" : value.trim();
+        if (shape.equals("rows") || shape.equals("array") || shape.equals("object")) return shape;
+        throw RuleException.bad("返回外形只能是 rows、array、object", "responseShape");
+    }
+
+    /** 不填或空白用默认。结果码参与草稿修订；发布快照保持原值直到重新测试并发布。 */
+    static String resultText(JsonNode body, String field, String current, String fallback, int max, String label) {
+        String kept = current == null || current.isBlank() ? fallback : current;
+        if (!body.has(field) || body.path(field).isNull()) return kept;
+        JsonNode node = body.path(field);
+        if (!node.isString()) throw RuleException.bad(label + "必须是文本", field);
+        String value = node.asString().trim();
+        if (value.isEmpty()) return fallback;
+        if (value.length() > max) throw RuleException.bad(label + "超出允许长度", field);
+        return value;
+    }
 }
