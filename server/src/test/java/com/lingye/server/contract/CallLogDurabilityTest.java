@@ -65,9 +65,7 @@ class CallLogDurabilityTest {
                 assertFalse(pending.path("persistence").path("storagePressure").asBoolean());
                 assertFalse(pending.path("persistence").path("storageSampledAt").asString().isBlank());
                 assertTrue(pending.path("persistence").path("usableSpaceBytes").asLong() > 0);
-                var field = Platform.class.getDeclaredField("callLogs");
-                field.setAccessible(true);
-                var store = (DurableCallLogStore) field.get(platform);
+                var store = platform.services.callLogs;
                 int limit = ((Number) store.status().get("pendingLimit")).intValue();
                 while (((Number) store.status().get("pendingCount")).intValue() < limit) {
                     int before = ((Number) store.status().get("pendingCount")).intValue();

@@ -72,8 +72,7 @@ class SourceTrialPoolReservationTest {
             }
             assertEquals(false, platform.getRevision(app, endpoint, revisions[0]).get("currentDraft"));
             assertEquals(false, platform.getRevision(app, endpoint, revisions[1]).get("currentDraft"));
-            var field = Platform.class.getDeclaredField("pools"); field.setAccessible(true);
-            var registry = (HikariBusinessDataSourcePool.SimpleRegistry) field.get(platform);
+            var registry = platform.services.pools;
             registry.retainKeys(Set.of());
             long cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
             while (registry.reservedCapacity(source) != 0 && System.nanoTime() < cleanupDeadline) Thread.sleep(5);

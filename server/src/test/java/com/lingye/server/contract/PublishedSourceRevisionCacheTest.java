@@ -26,8 +26,7 @@ class PublishedSourceRevisionCacheTest {
                     .put("database", "postgres").put("schema", "public").put("username", "lingye").put("password", "fixture-password");
             assertEquals(true, platform.testConnection(sourceBody).get("ok"));
             String source = (String) platform.createSource(sourceBody).get("id");
-            var field = Platform.class.getDeclaredField("pools"); field.setAccessible(true);
-            var registry = (HikariBusinessDataSourcePool.SimpleRegistry) field.get(platform);
+            var registry = platform.services.pools;
             String[] schemas = { "public", "revision_two", "revision_three" };
             for (int revision = 1; revision <= 3; revision++) {
                 if (revision > 1) {
@@ -69,8 +68,7 @@ class PublishedSourceRevisionCacheTest {
             assertEquals(true, platform.publish(app, id, json.createObjectNode().put("expectedRevisionId", (String) endpoint.get("revisionId"))).get("ok"));
             platform.openInvoke("POST", "retirement/once", json.createObjectNode());
             try (var connection = pg.connection()) { connection.createStatement().execute("TRUNCATE retirement_calls"); }
-            var field = Platform.class.getDeclaredField("pools"); field.setAccessible(true);
-            var registry = (HikariBusinessDataSourcePool.SimpleRegistry) field.get(platform);
+            var registry = platform.services.pools;
             var sequence = HikariBusinessDataSourcePool.SimpleRegistry.class.getDeclaredField("accessSequence"); sequence.setAccessible(true);
             var pool = registry.get(source + "@1").orElseThrow();
             var config = new com.lingye.server.datasource.BusinessDataSourcePool.PoolConfig("jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres", "lingye", "fixture-password", "public", 8, 0, 1000);
@@ -104,8 +102,7 @@ class PublishedSourceRevisionCacheTest {
             String source = fixture.source(platform);
             var snapshot = Platform.class.getDeclaredMethod("sourceSnapshot", String.class); snapshot.setAccessible(true);
             var savedSource = (Source) snapshot.invoke(platform, source);
-            var field = Platform.class.getDeclaredField("pools"); field.setAccessible(true);
-            var registry = (HikariBusinessDataSourcePool.SimpleRegistry) field.get(platform);
+            var registry = platform.services.pools;
             var config = new com.lingye.server.datasource.BusinessDataSourcePool.PoolConfig("jdbc:postgresql://127.0.0.1:1/postgres", "lingye", "fixture-password", "public", 8, 0, 1000);
             var pool = registry.getOrCreate(source, source + "@1", config);
             var datasource = HikariBusinessDataSourcePool.class.getDeclaredField("ds"); datasource.setAccessible(true);

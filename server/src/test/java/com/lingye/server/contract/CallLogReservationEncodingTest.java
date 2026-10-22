@@ -43,8 +43,7 @@ class CallLogReservationEncodingTest {
             String ep = (String) platform.createEndpoint(app, json.valueToTree(Map.of("name", "response", "path", "/response", "method", "GET", "datasourceId", ds, "sql", "SELECT 1 AS n", "responseTemplate", "{\"code\":\"business\",\"message\":\"business\",\"data\":{{payload}}}"))).get("id");
             assertEquals("passed", platform.testEndpoint(app, ep, json.createObjectNode()).get("outcome"));
             assertEquals(true, platform.publish(app, ep).get("ok"));
-            var field = Platform.class.getDeclaredField("callLogs"); field.setAccessible(true);
-            var store = (DurableCallLogStore) field.get(platform);
+            var store = platform.services.callLogs;
             int before = calls.get();
             try (var full = store.reserve(((Number) store.status().get("pendingByteLimit")).longValue())) {
                 assertNotNull(full);
@@ -93,8 +92,7 @@ class CallLogReservationEncodingTest {
             String ep = (String) platform.createEndpoint(app, json.valueToTree(Map.of("name", "response", "path", "/response", "method", "GET", "datasourceId", ds, "sql", "SELECT 1 AS n", "responseShape", "object"))).get("id");
             assertEquals("passed", platform.testEndpoint(app, ep, json.createObjectNode()).get("outcome"));
             assertEquals(true, platform.publish(app, ep).get("ok"));
-            var field = Platform.class.getDeclaredField("callLogs"); field.setAccessible(true);
-            var store = (DurableCallLogStore) field.get(platform);
+            var store = platform.services.callLogs;
             block.set(true);
             var invocation = pool.submit(() -> platform.openHttp("GET", "/api/open/encoding/response", "", null, Map.of(), "local", "encoding-reservation"));
             try {

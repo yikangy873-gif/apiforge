@@ -1,0 +1,45 @@
+package com.lingye.server.contract;
+
+import com.lingye.server.cache.PublishedRouteCache;
+import com.lingye.server.datasource.AuditLog;
+import com.lingye.server.datasource.BusinessExecutionSettings;
+import com.lingye.server.datasource.ConnectionTester;
+import com.lingye.server.datasource.SecretBox;
+import com.lingye.server.datasource.SourceAdmission;
+import com.lingye.server.datasource.VersionRegistry;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicReference;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Platform 的进程内共享依赖：元库仓储、业务连接池与准入、密钥、审计、调用日志、路由缓存、幂等、调用地址等。
+ * 由主实例构造时一次性填写，此后只读；每个请求视图引用同一份，不再逐字段复制。
+ * 目录状态（应用、数据源、接口）与请求级信息不在这里。
+ */
+final class PlatformServices {
+    com.lingye.server.store.CatalogRepository repository;
+    com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry pools;
+    BusinessExecutionSettings businessSettings;
+    SourceAdmission sourceAdmission;
+    Path dataDir;
+    Path file;
+    Path errorLog;
+    int callLogMax;
+    SecretBox secrets;
+    AuditLog audit;
+    ConnectionTester connections;
+    VersionRegistry versions;
+    Platform.SessionOpener sessions;
+    boolean pooledSessions;
+    final ObjectMapper mapper = new ObjectMapper();
+    final ResponseRenderer renderer = new ResponseRenderer(mapper);
+    com.lingye.server.transform.GroovyHttpClient groovyHttp;
+    String groovyRuntimeId;
+    com.lingye.server.store.DurableCallLogStore callLogs;
+    /** 对外协议地址：绑定端口可在启动后填上，请求视图读到的是同一份。 */
+    final CallAddresses addresses = new CallAddresses();
+    PublishedRouteCache routeCache;
+    com.lingye.server.cache.RouteCacheRecoveryCoordinator routeRecovery;
+    AtomicReference<com.lingye.server.idempotency.InvocationIdempotency> invocationIdempotency;
+    boolean requireIdempotencyKey;
+}

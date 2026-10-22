@@ -269,9 +269,7 @@ class CallLogAdmissionPostgresTest {
                 .set("lingye.callLog.pendingBytes", 280_000);
              var fixture = new Fixture(catalog, true, 2);
              var executor = Executors.newVirtualThreadPerTaskExecutor(); var blocker = pg.connection()) {
-            var field = Platform.class.getDeclaredField("sourceAdmission");
-            field.setAccessible(true);
-            var admission = (SourceAdmission) field.get(fixture.platform);
+            var admission = fixture.platform.services.sourceAdmission;
             fixture.platform.configurePublishedCapacity(1);
             try (var occupied = admission.acquire(fixture.datasource, SourceAdmission.Kind.PUBLISHED,
                     System.nanoTime() + TimeUnit.SECONDS.toNanos(5))) {

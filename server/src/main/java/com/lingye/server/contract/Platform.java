@@ -64,42 +64,19 @@ public final class Platform implements AutoCloseable {
     private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{N}_\\-]{1,40}");
     private static final Pattern PATH = Pattern.compile("/[A-Za-z0-9/_\\-]{0,120}");
 
-    private final com.lingye.server.store.CatalogRepository repository;
     private com.lingye.server.store.CatalogRepository.Session catalogSession;
     private ObjectNode catalogExtras;
-    private final com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry pools;
-    private final BusinessExecutionSettings businessSettings;
-    private final SourceAdmission sourceAdmission;
-    private final Path file;
-    private final SecretBox secrets;
-    private final AuditLog audit;
-    private final ConnectionTester connections;
-    private final VersionRegistry versions;
-    private final SessionOpener sessions;
-    private final boolean pooledSessions;
-    private final ObjectMapper mapper = new ObjectMapper();
-    private final ResponseRenderer renderer = new ResponseRenderer(mapper);
-    private final com.lingye.server.transform.GroovyHttpClient groovyHttp;
-    private final String groovyRuntimeId;
+    /** 进程内共享依赖；请求视图与主实例共用同一份。 */
+    final PlatformServices services;
     private final List<App> apps = new ArrayList<>();
     private final List<Source> sources = new ArrayList<>();
     private final List<Endpoint> endpoints = new ArrayList<>();
     private final ConnectionProofs proofs = new ConnectionProofs();
-    private final Path dataDir;
-    private final com.lingye.server.store.DurableCallLogStore callLogs;
-    private final Path errorLog;
-    private final int callLogMax;
-    /** 对外协议地址。复制出来的调用快照与主平台共用这一份，绑定端口可以在启动后填上。 */
-    private CallAddresses addresses = new CallAddresses();
     private Platform callOwner;
     private long executionStartedNanos;
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
     /** Tests inject a cache without opening Redis. Production leaves this empty. */
     static final ThreadLocal<PublishedRouteCache> routeCacheOverride = new ThreadLocal<>();
-    private final PublishedRouteCache routeCache;
-    private final com.lingye.server.cache.RouteCacheRecoveryCoordinator routeRecovery;
-    private final java.util.concurrent.atomic.AtomicReference<com.lingye.server.idempotency.InvocationIdempotency> invocationIdempotency;
-    private final boolean requireIdempotencyKey;
     private RouteCacheMutationJournal activeCacheJournal;
 
     public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions) {
@@ -118,53 +95,54 @@ public final class Platform implements AutoCloseable {
     public Platform(Path dataDir, ConnectionTester connections, VersionRegistry versions, SessionOpener sessions,
                     com.lingye.server.store.CatalogRepository repository, BusinessExecutionSettings businessSettings,
                     com.lingye.server.transform.GroovyHttpClient.Settings httpSettings) {
-        this.repository = repository;
-        this.businessSettings = businessSettings;
-        this.sourceAdmission = new SourceAdmission(businessSettings.admission());
-        this.pools = new com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry(businessSettings.sourceRevisionCapacity(), businessSettings.testRevisionCapacity());
+        this.services = new PlatformServices();
+        services.repository = repository;
+        services.businessSettings = businessSettings;
+        services.sourceAdmission = new SourceAdmission(businessSettings.admission());
+        services.pools = new com.lingye.server.datasource.HikariBusinessDataSourcePool.SimpleRegistry(businessSettings.sourceRevisionCapacity(), businessSettings.testRevisionCapacity());
         if (repository != null) repository.retain();
         com.lingye.server.store.DurableCallLogStore initializedCallLogs = null;
         PublishedRouteCache initializedRouteCache = null;
         com.lingye.server.cache.RouteCacheRecoveryCoordinator initializedRecovery = null;
         com.lingye.server.transform.GroovyHttpClient initializedHttp = null;
         try {
-            this.groovyHttp = new com.lingye.server.transform.GroovyHttpClient(httpSettings);
-            initializedHttp = this.groovyHttp;
-            this.groovyRuntimeId = java.util.UUID.randomUUID().toString();
+            services.groovyHttp = new com.lingye.server.transform.GroovyHttpClient(httpSettings);
+            initializedHttp = services.groovyHttp;
+            services.groovyRuntimeId = java.util.UUID.randomUUID().toString();
             Files.createDirectories(dataDir);
-            this.dataDir = dataDir;
-            this.file = dataDir.resolve("contract-catalog.json");
-            this.errorLog = dataDir.resolve("error.log");
-            this.callLogMax = callLogMaxFromEnv();
-            this.secrets = SecretBox.load(dataDir);
-            this.invocationIdempotency = new java.util.concurrent.atomic.AtomicReference<>();
-            this.requireIdempotencyKey = com.lingye.server.http.InvocationRequestIdentity.requireWriteKey();
+            services.dataDir = dataDir;
+            services.file = dataDir.resolve("contract-catalog.json");
+            services.errorLog = dataDir.resolve("error.log");
+            services.callLogMax = callLogMaxFromEnv();
+            services.secrets = SecretBox.load(dataDir);
+            services.invocationIdempotency = new java.util.concurrent.atomic.AtomicReference<>();
+            services.requireIdempotencyKey = com.lingye.server.http.InvocationRequestIdentity.requireWriteKey();
             PublishedRouteCache override = routeCacheOverride.get();
             if (override != null) {
                 initializedRouteCache = override;
-                this.routeCache = override;
-                this.routeRecovery = repository != null && override.enabled()
+                services.routeCache = override;
+                services.routeRecovery = repository != null && override.enabled()
                         ? new com.lingye.server.cache.RouteCacheRecoveryCoordinator(repository, override) : null;
-                initializedRecovery = this.routeRecovery;
+                initializedRecovery = services.routeRecovery;
             } else {
                 PublishedRouteCacheConfig cacheConfig = repository == null ? PublishedRouteCacheConfig.disabled() : PublishedRouteCacheConfig.fromEnvironment();
                 PublishedRouteCacheStore cacheStore = cacheConfig.enabled() ? new RedisPublishedRouteCacheStore(cacheConfig) : null;
-                initializedRouteCache = new PublishedRouteCache(cacheConfig, this.secrets, this.mapper, cacheStore);
-                this.routeCache = initializedRouteCache;
-                this.routeRecovery = repository != null && cacheConfig.enabled()
-                        ? new com.lingye.server.cache.RouteCacheRecoveryCoordinator(repository, this.routeCache) : null;
-                initializedRecovery = this.routeRecovery;
+                initializedRouteCache = new PublishedRouteCache(cacheConfig, services.secrets, services.mapper, cacheStore);
+                services.routeCache = initializedRouteCache;
+                services.routeRecovery = repository != null && cacheConfig.enabled()
+                        ? new com.lingye.server.cache.RouteCacheRecoveryCoordinator(repository, services.routeCache) : null;
+                initializedRecovery = services.routeRecovery;
             }
-            this.audit = new AuditLog();
-            this.connections = connections;
-            this.versions = versions;
-            this.pooledSessions = sessions == null;
-            this.sessions = sessions;
-            this.callLogs = new com.lingye.server.store.DurableCallLogStore(dataDir, callLogMax, callLogRetention());
-            initializedCallLogs = this.callLogs;
+            services.audit = new AuditLog();
+            services.connections = connections;
+            services.versions = versions;
+            services.pooledSessions = sessions == null;
+            services.sessions = sessions;
+            services.callLogs = new com.lingye.server.store.DurableCallLogStore(dataDir, services.callLogMax, callLogRetention());
+            initializedCallLogs = services.callLogs;
             if (repository == null) load();
             else try (var transaction = repository.beginRead()) { loadRoot(transaction.read()); transaction.commit(); }
-            if (routeRecovery != null) routeRecovery.start();
+            if (services.routeRecovery != null) services.routeRecovery.start();
         } catch (RuleException e) {
             try { if (initializedRecovery != null) initializedRecovery.close(); } catch (Exception shutdown) { e.addSuppressed(shutdown); }
             if (initializedHttp != null) initializedHttp.close();
@@ -184,19 +162,8 @@ public final class Platform implements AutoCloseable {
 
     /** Lightweight immutable request state; the owner keeps credentials, pools and call-log lifecycle. */
     private Platform(Platform owner, ObjectNode root, long started) {
-        this.repository = owner.repository;
-        this.groovyHttp = owner.groovyHttp; this.groovyRuntimeId = owner.groovyRuntimeId;
-        this.businessSettings = owner.businessSettings; this.sourceAdmission = owner.sourceAdmission; this.pools = owner.pools;
-        this.dataDir = owner.dataDir; this.file = owner.file; this.callLogs = owner.callLogs;
-        this.errorLog = owner.errorLog; this.callLogMax = owner.callLogMax;
-        this.secrets = owner.secrets; this.audit = owner.audit;
-        this.routeCache = owner.routeCache;
-        this.routeRecovery = owner.routeRecovery;
-        this.invocationIdempotency = owner.invocationIdempotency;
-        this.requireIdempotencyKey = owner.requireIdempotencyKey;
-        this.connections = owner.connections; this.versions = owner.versions; this.sessions = owner.sessions;
-        this.pooledSessions = owner.pooledSessions;
-        this.addresses = owner.addresses; this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
+        this.services = owner.services;
+        this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
         this.executionStartedNanos = started;
         loadRoot(root);
     }
@@ -208,7 +175,7 @@ public final class Platform implements AutoCloseable {
         return new Platform(dataDir, new PgConnectionTester(), new VersionRegistry(dataDir.resolve("tested-versions.json")), null);
     }
 
-    public Path dataDirectory() { return dataDir; }
+    public Path dataDirectory() { return services.dataDir; }
 
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
@@ -223,15 +190,15 @@ public final class Platform implements AutoCloseable {
 
     @Override public void close() {
         if (callOwner == null && closed.compareAndSet(false, true)) {
-            try { if (routeRecovery != null) routeRecovery.close(); }
+            try { if (services.routeRecovery != null) services.routeRecovery.close(); }
             finally {
-                try { groovyHttp.close(); }
+                try { services.groovyHttp.close(); }
                 finally {
-                    sourceAdmission.close();
-                    try { pools.closeAll(); }
+                    services.sourceAdmission.close();
+                    try { services.pools.closeAll(); }
                     finally {
-                        try { callLogs.close(); }
-                        finally { try { routeCache.close(); } finally { if (repository != null) repository.release(); } }
+                        try { services.callLogs.close(); }
+                        finally { try { services.routeCache.close(); } finally { if (services.repository != null) services.repository.release(); } }
                     }
                 }
             }
@@ -239,17 +206,17 @@ public final class Platform implements AutoCloseable {
     }
 
     private <T> T catalogOperation(java.util.function.Supplier<T> action) {
-        if (repository == null) { synchronized (this) { return action.get(); } }
+        if (services.repository == null) { synchronized (this) { return action.get(); } }
         synchronized (this) {
         if (catalogSession != null) return action.get();
         RouteCacheMutationJournal journal = new RouteCacheMutationJournal();
         activeCacheJournal = journal;
         T result;
-        try (var transaction = repository.begin()) {
+        try (var transaction = services.repository.begin()) {
             catalogSession = transaction;
             loadRoot(transaction.read());
             result = action.get();
-            if (routeRecovery != null) routeRecovery.beforeCommit(transaction, journal);
+            if (services.routeRecovery != null) services.routeRecovery.beforeCommit(transaction, journal);
             transaction.commit();
         } catch (RuntimeException e) { throw e; }
         catch (Exception e) { throw new IllegalStateException("无法读取元库", e); }
@@ -261,10 +228,10 @@ public final class Platform implements AutoCloseable {
 
     /** Business execution uses a detached request snapshot; no metadata lock is held while SQL runs. */
     private <T> T executionOperation(java.util.function.Function<Platform,T> action) {
-        if (repository == null) return action.apply(this);
+        if (services.repository == null) return action.apply(this);
         long started = System.nanoTime();
         ObjectNode root;
-        try (var transaction = repository.beginRead()) {
+        try (var transaction = services.repository.beginRead()) {
             root = transaction.read();
             transaction.commit();
         }
@@ -272,20 +239,20 @@ public final class Platform implements AutoCloseable {
     }
 
     private <T> T catalogRead(java.util.function.Function<Platform,T> action) {
-        if (repository == null) { synchronized (this) { return action.apply(this); } }
+        if (services.repository == null) { synchronized (this) { return action.apply(this); } }
         return executionOperation(action);
     }
 
     private <T> T invocationOperation(String method, String rawPath, java.util.function.Function<Platform,T> action) {
-        if (repository == null) return action.apply(this);
+        if (services.repository == null) return action.apply(this);
         long started = System.nanoTime();
         String path = EndpointRoutePolicy.routingKey(rawPath);
-        ObjectNode root = routeCache.enabled() ? routeCache.resolve(path == null ? "" : path) : loadInvocationRoot(method, path);
+        ObjectNode root = services.routeCache.enabled() ? services.routeCache.resolve(path == null ? "" : path) : loadInvocationRoot(method, path);
         return action.apply(new Platform(this, root, started));
     }
 
     private ObjectNode loadInvocationRoot(String method, String path) {
-        try (var transaction = repository.beginRead()) {
+        try (var transaction = services.repository.beginRead()) {
             ObjectNode root = transaction.readInvocation(method, path == null ? "" : path);
             transaction.commit();
             return root;
@@ -294,9 +261,9 @@ public final class Platform implements AutoCloseable {
 
     @SuppressWarnings("unchecked")
     private void applyCacheMutations(Object result, RouteCacheMutationJournal journal) {
-        if (!routeCache.enabled() || journal == null || journal.isEmpty()) return;
+        if (!services.routeCache.enabled() || journal == null || journal.isEmpty()) return;
         try {
-            PublishedRouteCache.RefreshResult recovered = routeRecovery.recoverNow();
+            PublishedRouteCache.RefreshResult recovered = services.routeRecovery.recoverNow();
             if (!recovered.cacheReady()) throw new IllegalStateException("Cache recovery is pending");
             if (result instanceof Map<?, ?> map) ((Map<Object, Object>) map).put("cacheReady", true);
         } catch (RuntimeException error) {
@@ -341,48 +308,48 @@ public final class Platform implements AutoCloseable {
     }
 
     private SqlSession openSession(Source source, int timeoutSec, long deadline, SourceAdmission.Kind kind) {
-        return sourceAdmission.open(source.id, kind, deadline, () -> {
+        return services.sourceAdmission.open(source.id, kind, deadline, () -> {
             int remaining;
             try { remaining = ExecutionDeadline.remainingSeconds(deadline); }
             catch (com.lingye.server.sql.SqlFault error) { throw ExecutionFaults.timeout(); }
-            if (!pooledSessions) return sessions.open(source, secrets, remaining);
+            if (!services.pooledSessions) return services.sessions.open(source, services.secrets, remaining);
             Platform owner = callOwner == null ? this : callOwner;
             return owner.openPooled(source, deadline, !livePoolKeys().contains(source.id + "@" + source.configVersion), kind);
         });
     }
 
     public void configurePublishedCapacity(int capacity) {
-        sourceAdmission.setPublishedHttpCapacity(capacity);
+        services.sourceAdmission.setPublishedHttpCapacity(capacity);
     }
 
     private SqlSession openPooled(Source source, long deadline, boolean temporary, SourceAdmission.Kind kind) {
-        String password = secrets.decrypt(source.passwordCipher);
+        String password = services.secrets.decrypt(source.passwordCipher);
         try {
             PgConnections.requireSafe(source.host, source.port, source.database, source.schema, source.username);
             boolean temporaryTest = temporary && kind == SourceAdmission.Kind.TEST;
             var config = new com.lingye.server.datasource.BusinessDataSourcePool.PoolConfig(
                 PgConnections.jdbcUrl(source.host, source.port, source.database, DatasourceRules.parseOptions(source.options)),
                 source.username, password, source.schema,
-                kind == SourceAdmission.Kind.TEST ? (temporaryTest ? 1 : businessSettings.testPoolSize()) : businessSettings.maximumPoolSize(),
-                kind == SourceAdmission.Kind.TEST ? 0 : businessSettings.minimumIdle(), businessSettings.connectionWaitMs());
+                kind == SourceAdmission.Kind.TEST ? (temporaryTest ? 1 : services.businessSettings.testPoolSize()) : services.businessSettings.maximumPoolSize(),
+                kind == SourceAdmission.Kind.TEST ? 0 : services.businessSettings.minimumIdle(), services.businessSettings.connectionWaitMs());
             String key = source.id + "@" + source.configVersion + (kind == SourceAdmission.Kind.TEST ? "#test" : "");
             // Each historical session retires its pool immediately after borrowing. A
             // unique single-connection pool prevents concurrent trials sharing that window.
             if (temporaryTest) key += ":" + java.util.UUID.randomUUID();
-            long connectionDeadline = Math.min(deadline, System.nanoTime() + businessSettings.connectionWaitMs() * 1_000_000L);
+            long connectionDeadline = Math.min(deadline, System.nanoTime() + services.businessSettings.connectionWaitMs() * 1_000_000L);
             try {
                 while (true) {
                     if (Thread.currentThread().isInterrupted() || connectionDeadline - System.nanoTime() <= 0)
                         throw new java.sql.SQLTimeoutException("等待业务连接超时或取消，尚未开始事务", "57014");
                     try {
-                        return new JdbcSqlSession(pools.getOrCreate(source.id, key, config, kind, connectionDeadline).borrow(connectionDeadline), source.schema);
+                        return new JdbcSqlSession(services.pools.getOrCreate(source.id, key, config, kind, connectionDeadline).borrow(connectionDeadline), source.schema);
                     } catch (com.lingye.server.datasource.PoolRetiredException retired) {
                         // Idle cache eviction may race with the lookup. No connection was
                         // acquired and no SQL began; retry only within the original deadline.
                     }
                 }
             }
-            finally { if (temporary) pools.evict(key); }
+            finally { if (temporary) services.pools.evict(key); }
         } catch (RuleException error) {
             throw error;
         } catch (java.sql.SQLTimeoutException e) {
@@ -393,19 +360,19 @@ public final class Platform implements AutoCloseable {
     }
 
     /** 实际监听端口，供 callUrl 使用；Web 服务启动后由 PlatformConfiguration 写入。 */
-    public void setListenPort(int listenPort) { addresses.listenPort(listenPort); }
+    public void setListenPort(int listenPort) { services.addresses.listenPort(listenPort); }
 
     /** 发布后展示的 HTTPS 调用地址前缀。空白恢复为端口回退规则。 */
-    public void setPublicBaseUrl(String publicBaseUrl) { addresses.httpsBaseUrl(publicBaseUrl); }
+    public void setPublicBaseUrl(String publicBaseUrl) { services.addresses.httpsBaseUrl(publicBaseUrl); }
 
     /** 启动绑定之后写入。实际端口由 supplier 在生成 callUrl 时读取。 */
     public void configurePublicAccess(com.lingye.server.http.HttpsSettings https, com.lingye.server.http.PublicHttpSettings http,
                                       java.util.function.IntSupplier httpsPort, java.util.function.IntSupplier httpPort) {
-        addresses.configure(https, http, httpsPort, httpPort);
+        services.addresses.configure(https, http, httpsPort, httpPort);
     }
 
     /** 管理接口看到的对外协议。 */
-    public Map<String, Object> publicTransport() { return addresses.publicTransport(); }
+    public Map<String, Object> publicTransport() { return services.addresses.publicTransport(); }
 
     public interface SessionOpener {
         SqlSession open(Source source, SecretBox secrets, int timeoutSec);
@@ -436,18 +403,18 @@ public final class Platform implements AutoCloseable {
             return;
         }
         Map<String, Object> row = openCallRow(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody);
-        callLogs.append(row, reservation);
+        services.callLogs.append(row, reservation);
     }
 
     private Map<String, Object> openCallRow(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId, Object responseBody) {
-        return hit.logRow(clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody, mapper);
+        return hit.logRow(clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody, services.mapper);
     }
 
     private com.lingye.server.store.DurableCallLogStore.Reservation reserveOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String requestId) {
         PublishedSnapshot snap = hit.snap;
         String success = shown(snap.successCode, "0000");
         String failure = shown(snap.failureCode, "9999");
-        String fallback = mapper.writeValueAsBytes(success).length >= mapper.writeValueAsBytes(failure).length ? success : failure;
+        String fallback = services.mapper.writeValueAsBytes(success).length >= services.mapper.writeValueAsBytes(failure).length ? success : failure;
         Map<String, Object> skeleton = openCallRow(hit, clientAddress, requestParams, "unknown", fallback, 500,
                 Long.MAX_VALUE, Integer.MAX_VALUE, null, "00000000000000000000000000000000", requestId, null);
         long allowance;
@@ -457,7 +424,7 @@ public final class Platform implements AutoCloseable {
         // Reserve 1.5 responses for each copy, plus bounded diagnostic/envelope slack.
         try { allowance = Math.addExact(Math.multiplyExact(3, ResponseBudget.configured().maxBytes()), 64L * 1024); }
         catch (ArithmeticException tooLarge) { allowance = Long.MAX_VALUE; }
-        var reservation = callLogs.reserve(skeleton, allowance);
+        var reservation = services.callLogs.reserve(skeleton, allowance);
         if (reservation == null) throw new RuleException(429, "调用日志繁忙，请稍后重试", null, null, null, null, "CALL_LOG_BUSY");
         return reservation;
     }
@@ -580,7 +547,7 @@ public final class Platform implements AutoCloseable {
             return true;
         }
         try {
-            String serialized = mapper.writeValueAsString(maskedValue);
+            String serialized = services.mapper.writeValueAsString(maskedValue);
             if (serialized != null && serialized.toLowerCase(java.util.Locale.ROOT).contains(keywordLower)) {
                 return true;
             }
@@ -665,7 +632,7 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> pageCalls(java.util.function.Predicate<Map<String, Object>> filter, int limit, int offset, boolean admin, boolean streamed) {
-        var page = callLogs.query(filter, limit, offset);
+        var page = services.callLogs.query(filter, limit, offset);
         Iterable<Map<String, Object>> presented = () -> new java.util.Iterator<>() {
             private final java.util.Iterator<Map<String, Object>> entries = page.items().iterator();
             public boolean hasNext() { return entries.hasNext(); }
@@ -688,7 +655,7 @@ public final class Platform implements AutoCloseable {
             body.put("total", page.total());
             body.put("items", items);
         }
-        body.put("persistence", callLogs.status());
+        body.put("persistence", services.callLogs.status());
         return body;
     }
 
@@ -799,9 +766,9 @@ public final class Platform implements AutoCloseable {
 
     private void note(String action, String name, String status) {
         String line = action + " " + name + " " + status;
-        audit.add(line);
+        services.audit.add(line);
         try {
-            Files.writeString(file.getParent().resolve("audit.log"), line + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            Files.writeString(services.file.getParent().resolve("audit.log"), line + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (Exception ignored) {
             // 审计写失败不影响本次请求，也不把口令补进去
         }
@@ -884,21 +851,21 @@ public final class Platform implements AutoCloseable {
         Instant started = Instant.now();
         ProbeCandidate candidate = catalogRead(current -> {
             Source source = existingId.isBlank() ? null : current.requireSource(existingId);
-            return new ProbeCandidate(DatasourceRules.draft(body, source, current.secrets), source == null ? null : source.configVersion);
+            return new ProbeCandidate(DatasourceRules.draft(body, source, current.services.secrets), source == null ? null : source.configVersion);
         });
         DatasourceRules.Draft draft = candidate.draft;
         String label = draft.name().isBlank() ? draft.host() : draft.name();
         ConnectionTester.Probe probe;
         String admissionId = existingId.isBlank() ? "probe:" + DatasourceRules.fingerprint(draft) : existingId;
-        try (var lease = sourceAdmission.acquire(admissionId, SourceAdmission.Kind.TEST, System.nanoTime() + 5_000_000_000L)) {
-            probe = connections.test(new ConnectionTester.Request(draft.host(), draft.port(), draft.database(), draft.schema(), draft.username(), draft.password(), DatasourceRules.parseOptions(draft.options())));
+        try (var lease = services.sourceAdmission.acquire(admissionId, SourceAdmission.Kind.TEST, System.nanoTime() + 5_000_000_000L)) {
+            probe = services.connections.test(new ConnectionTester.Request(draft.host(), draft.port(), draft.database(), draft.schema(), draft.username(), draft.password(), DatasourceRules.parseOptions(draft.options())));
         }
         if (!probe.ok() || !probe.live()) {
             note("datasource.test", label, "failed");
             String reason = probe.error() == null || probe.error().isBlank() ? "连接失败" : probe.error();
             return Map.of("ok", false, "reason", reason);
         }
-        versions.recordLive(probe.major());
+        services.versions.recordLive(probe.major());
         if (candidate.revision != null && !catalogRead(current -> current.sources.stream()
                 .anyMatch(source -> source.id.equals(existingId) && source.configVersion == candidate.revision))) {
             return Map.of("ok", false, "reason", "连接测试期间数据源配置已变化，请重新测试");
@@ -914,9 +881,9 @@ public final class Platform implements AutoCloseable {
     private record ProbeCandidate(DatasourceRules.Draft draft, Long revision) {}
 
     private synchronized Map<String, Object> createSourceLocal(JsonNode body) {
-        DatasourceRules.Draft draft = DatasourceRules.draft(body, null, secrets);
+        DatasourceRules.Draft draft = DatasourceRules.draft(body, null, services.secrets);
         Source source = new Source(id(), draft, now());
-        source.passwordCipher = secrets.encrypt(draft.password());
+        source.passwordCipher = services.secrets.encrypt(draft.password());
         proofs.apply(source, draft, TAIPEI, STAMP);
         sources.add(source);
         note("datasource.create", source.name, source.status);
@@ -929,8 +896,8 @@ public final class Platform implements AutoCloseable {
         Source source = sourceSnapshot(id);
         RowVersions.requireCurrent(body, source.rowVersion);
         long updatedVersion = RowVersions.next(source.rowVersion);
-        DatasourceRules.Draft draft = DatasourceRules.draft(body, source, secrets);
-        boolean materialChanged = DatasourceRules.changed(source, draft, secrets);
+        DatasourceRules.Draft draft = DatasourceRules.draft(body, source, services.secrets);
+        boolean materialChanged = DatasourceRules.changed(source, draft, services.secrets);
         if (materialChanged) source.configVersion++;
         source.rowVersion = updatedVersion;
         source.name = draft.name();
@@ -941,7 +908,7 @@ public final class Platform implements AutoCloseable {
         source.schema = draft.schema();
         source.username = draft.username();
         source.options = draft.options();
-        source.passwordCipher = secrets.encrypt(draft.password());
+        source.passwordCipher = services.secrets.encrypt(draft.password());
         source.updatedAt = now();
         if (!materialChanged) {
             ConnectionProofs.Proof proof = proofs.after(draft, source.invalidatedAt);
@@ -981,7 +948,7 @@ public final class Platform implements AutoCloseable {
             Endpoint previous = endpoints.get(index);
             if (!Objects.equals(sourceId, previous.datasourceId)
                     || RevisionHistory.find(previous, previous.revisionId) == null) continue;
-            Endpoint endpoint = endpointNode(mapper.valueToTree(endpointRecord(previous)));
+            Endpoint endpoint = endpointNode(services.mapper.valueToTree(endpointRecord(previous)));
             endpoint.rowVersion = RowVersions.next(previous.rowVersion);
             endpoint.revisionId = id();
             endpoint.revisionNumber = null;
@@ -1237,8 +1204,8 @@ public final class Platform implements AutoCloseable {
             Map<String, Object> summary = new LinkedHashMap<>(completed);
             summary.remove("result");
             summary.remove("responsePreview");
-            if (usesHttp(response)) summary.put("httpRuntimeId", groovyRuntimeId);
-            current.lastTest = mapper.writeValueAsString(summary);
+            if (usesHttp(response)) summary.put("httpRuntimeId", services.groovyRuntimeId);
+            current.lastTest = services.mapper.writeValueAsString(summary);
             current.updatedAt = now();
             completed.put("testedRevisionId", current.testedRevisionId);
             completed.put("testedRevisionNumber", current.testedRevisionNumber);
@@ -1371,7 +1338,7 @@ public final class Platform implements AutoCloseable {
             throw RuleException.notFound("找不到修订 " + targetRev);
         }
         Endpoint previous = endpoint;
-        endpoint = endpointNode(mapper.valueToTree(endpointRecord(previous)));
+        endpoint = endpointNode(services.mapper.valueToTree(endpointRecord(previous)));
         // 被覆盖的未发布草稿不归档。只有已保留的历史或已发布快照能成为回退来源。
         Long fromNumber = snap.revisionNumber;
         applySnapshotAsNewDraft(endpoint, snap);
@@ -1415,7 +1382,7 @@ public final class Platform implements AutoCloseable {
         if (target == null) throw RuleException.notFound("找不到修订 " + targetRev);
 
         Endpoint previous = current;
-        Endpoint next = endpointNode(mapper.valueToTree(endpointRecord(previous)));
+        Endpoint next = endpointNode(services.mapper.valueToTree(endpointRecord(previous)));
         applySnapshotAsNewDraft(next, target);
         next.revisionNumber = RevisionHistory.allocateNext(next);
         next.testStatus = "passed";
@@ -1528,7 +1495,7 @@ public final class Platform implements AutoCloseable {
             try {
                 if (snap.frozenWorkflow != null && snap.frozenWorkflow.isObject()) plan = snap.frozenWorkflow.deepCopy();
                 else if (snap.workflow != null && snap.workflow.isObject()) {
-                    JsonNode mapping = snap.responseMapping == null || snap.responseMapping.isNull() ? mapper.createObjectNode() : snap.responseMapping.deepCopy();
+                    JsonNode mapping = snap.responseMapping == null || snap.responseMapping.isNull() ? services.mapper.createObjectNode() : snap.responseMapping.deepCopy();
                     plan = WorkflowEngine.prepare(snap.workflow.deepCopy(), mapping, snap.method, snap.datasourceId,
                             (code, rev) -> SqlAssetLibrary.resolve(sqlAssets(), endpoint.appId, code, rev));
                 }
@@ -1688,18 +1655,18 @@ public final class Platform implements AutoCloseable {
             }
             if (pure) {
                 ParameterPolicy.validate(snap.sql, snap.method, snap.params);
-                Object presented = renderer.render(snap.responseConfig(), List.of(), runtime);
+                Object presented = services.renderer.render(snap.responseConfig(), List.of(), runtime);
                 recordOpenCall(hit, clientAddress, requestParams, "success", codeOf(presented, shown(snap.successCode, "0000")), snap.successHttpStatus, System.currentTimeMillis() - started, null, null, null, requestId, presented, logReservation);
                 return new InvocationResponse(snap.successHttpStatus, presented);
             }
             try {
-                ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(snap.sql, snap.method, secrets.decrypt(source.passwordCipher));
+                ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(snap.sql, snap.method, services.secrets.decrypt(source.passwordCipher));
                 requireReliableAffectedCount(prepared);
                 ParameterPolicy.validate(snap.sql, snap.method, snap.params);
                 try (SqlSession session = publishedSession(source, snap.timeoutSec, deadline, attempt)) {
                     session.setResponseEncoding(snap.responseEncoding);
                     Object[] rendered = new Object[1];
-                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> rendered[0] = renderer.render(snap.responseConfig(), ResultSelector.select(r).rows(), runtime), deadline);
+                    ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(snap.timeoutSec, snap.maxReturnRows, snap.maxAffectedRows), session, true, r -> rendered[0] = services.renderer.render(snap.responseConfig(), ResultSelector.select(r).rows(), runtime), deadline);
                     if (!report.ok() || !"成功".equals(report.outcome()) || !report.committed()) throw ExecutionFaults.forReport(report);
                     List<Map<String, Object>> rows = ResultSelector.select(report).rows();
                     Object presented = rendered[0];
@@ -1722,8 +1689,8 @@ public final class Platform implements AutoCloseable {
             if (!executionEffects.isEmpty()) err.details.put("executionEffects", executionEffects);
             if ("CALL_LOG_BUSY".equals(err.resolvedCode())) err.responseShell = failureShell(null, err);
             else if (err.responseShell == null) err.responseShell = failureShell(hit.snap, err);
-            if (!executionEffects.isEmpty() && mapper.valueToTree(err.responseShell) instanceof ObjectNode errorBody) {
-                errorBody.set("executionEffects", mapper.valueToTree(executionEffects));
+            if (!executionEffects.isEmpty() && services.mapper.valueToTree(err.responseShell) instanceof ObjectNode errorBody) {
+                errorBody.set("executionEffects", services.mapper.valueToTree(executionEffects));
                 err.responseShell = errorBody;
             }
             err.responseShell = com.lingye.server.support.RequestIds.attach(err.responseShell, requestId);
@@ -1820,9 +1787,9 @@ public final class Platform implements AutoCloseable {
     }
 
     private JsonNode parseCallBody(String raw) {
-        if (raw == null || raw.isBlank()) return mapper.createObjectNode();
+        if (raw == null || raw.isBlank()) return services.mapper.createObjectNode();
         try {
-            JsonNode node = mapper.readTree(raw);
+            JsonNode node = services.mapper.readTree(raw);
             if (!node.isObject()) throw RuleException.coded(400, "无法按 JSON 解析");
             return node;
         } catch (RuleException e) {
@@ -1835,7 +1802,7 @@ public final class Platform implements AutoCloseable {
     private Object failureShell(PublishedSnapshot snap, RuleException error) {
         if (snap != null) {
             try {
-                Object wrapped = renderer.failure(snap.responseConfig(), error.getMessage(), error.errorId);
+                Object wrapped = services.renderer.failure(snap.responseConfig(), error.getMessage(), error.errorId);
                 if (wrapped != null) return wrapped;
             } catch (RuntimeException ignored) {
             }
@@ -1897,7 +1864,7 @@ public final class Platform implements AutoCloseable {
                 if (sb.length() > 8000) break;
             }
             sb.append('\n');
-            Files.writeString(errorLog, sb.toString(), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            Files.writeString(services.errorLog, sb.toString(), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (Exception ignored) {
         }
     }
@@ -1910,7 +1877,7 @@ public final class Platform implements AutoCloseable {
         Endpoint endpoint = publishedEndpoint(appCodeAndPath);
         if (endpoint == null || endpoint.publishedSnapshot == null) return null;
         ResponseRenderer.Config config = endpoint.publishedSnapshot.responseConfig();
-        try { return renderer.failure(config, reason, errorId); }
+        try { return services.renderer.failure(config, reason, errorId); }
         catch (RuntimeException e) { return null; }
     }
 
@@ -1938,7 +1905,7 @@ public final class Platform implements AutoCloseable {
     /** 历史快照 → 新草稿；不改 published*；测试状态重置。 */
     private void applySnapshotAsNewDraft(Endpoint endpoint, PublishedSnapshot snap) {
         if (!Objects.equals(endpoint.datasourceId, snap.datasourceId)) {
-            endpoint.selectedTables = mapper.createArrayNode();
+            endpoint.selectedTables = services.mapper.createArrayNode();
             endpoint.agentContext = null;
         }
         endpoint.name = endpoint.name; // 名称保留
@@ -2003,7 +1970,7 @@ public final class Platform implements AutoCloseable {
         snapshot.successHttpStatus = endpoint.successHttpStatus == 0 ? 200 : endpoint.successHttpStatus;
         snapshot.transport = com.lingye.server.http.EndpointTransport.stored(endpoint.transport);
         snapshot.revisionNumber = endpoint.revisionNumber;
-        if (endpoint.datasourceId != null && !pureScript(endpoint.mode, endpoint.sql, endpoint.responseScript)) snapshot.frozenSource = mapper.valueToTree(sourceSnapshot(endpoint.datasourceId));
+        if (endpoint.datasourceId != null && !pureScript(endpoint.mode, endpoint.sql, endpoint.responseScript)) snapshot.frozenSource = services.mapper.valueToTree(sourceSnapshot(endpoint.datasourceId));
         return snapshot;
     }
 
@@ -2051,23 +2018,23 @@ public final class Platform implements AutoCloseable {
                 result.put("statements", List.of());
                 businessTransactionState(result, business);
                 result.put("externalCallsPossible", usesHttp(response));
-                result.put("responsePreview", renderer.preview(successStatus, rendered));
+                result.put("responsePreview", services.renderer.preview(successStatus, rendered));
                 return result;
             }
             if (pure) {
-                Object rendered = renderer.render(response, List.of(), runtime);
+                Object rendered = services.renderer.render(response, List.of(), runtime);
                 Map<String, Object> result = ExecutionResults.failedBody(sql, method, "");
                 result.put("outcome", "passed"); result.put("statements", List.of());
                 result.put("transactionStatus", "not_applicable"); result.put("externalCallsPossible", usesHttp(response));
-                result.put("responsePreview", renderer.preview(successStatus, rendered));
+                result.put("responsePreview", services.renderer.preview(successStatus, rendered));
                 return result;
             }
-            ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(sql, method, secrets.decrypt(source.passwordCipher));
+            ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(sql, method, services.secrets.decrypt(source.passwordCipher));
             requireReliableAffectedCount(prepared);
             try (SqlSession session = RollbackProbe.track(openSession(source, timeout, deadline), rollbackProbe)) {
                 session.setResponseEncoding(response.responseEncoding());
                 Object[] rendered = new Object[1];
-                ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> rendered[0] = renderer.render(response,ResultSelector.select(r).rows(), runtime), deadline);
+                ExecutionReport report = ScriptExecutor.execute(prepared, values, new ScriptExecutor.Limits(timeout, maxReturn, maxAffected), session, false, r -> rendered[0] = services.renderer.render(response,ResultSelector.select(r).rows(), runtime), deadline);
                 Map<String, Object> result = toTestResponse(prepared, report);
                 result.put("externalCallsPossible", usesHttp(response));
                 Object previewBody;
@@ -2078,10 +2045,10 @@ public final class Platform implements AutoCloseable {
                 } else {
                     RuleException error = ExecutionFaults.forReport(report);
                     status = error.status;
-                    previewBody = renderer.failure(response, error.getMessage(), null);
+                    previewBody = services.renderer.failure(response, error.getMessage(), null);
                     if (previewBody == null) previewBody = Map.of("code", error.resolvedCode(), "message", error.getMessage());
                 }
-                result.put("responsePreview", renderer.preview(status, previewBody));
+                result.put("responsePreview", services.renderer.preview(status, previewBody));
                 return result;
             }
         } catch (RuleException e) {
@@ -2157,7 +2124,7 @@ public final class Platform implements AutoCloseable {
         catch (IllegalArgumentException | IllegalStateException error) {
             throw RuleException.bad(error.getMessage() == null ? "业务脚本执行失败" : error.getMessage(), "responseScript");
         }
-        ResponseBudget.configured().check(mapper, result);
+        ResponseBudget.configured().check(services.mapper, result);
         return result;
     }
 
@@ -2173,7 +2140,7 @@ public final class Platform implements AutoCloseable {
 
     private boolean currentHttpProof(Endpoint endpoint) {
         if (endpoint.lastTest == null) return false;
-        try { return groovyRuntimeId.equals(mapper.readTree(endpoint.lastTest).path("httpRuntimeId").asString()); }
+        try { return services.groovyRuntimeId.equals(services.mapper.readTree(endpoint.lastTest).path("httpRuntimeId").asString()); }
         catch (RuntimeException error) { return false; }
     }
 
@@ -2189,11 +2156,11 @@ public final class Platform implements AutoCloseable {
         Map<String, Object> params = new LinkedHashMap<>();
         values.forEach((name, value) -> params.put(name, value instanceof ParamBinder.TypedValue typed ? typed.value() : value));
         return new com.lingye.server.transform.GroovyResponseTransform.RuntimeContext(request, params,
-                groovyHttp.invoker(deadline, allowCalls, "GET".equalsIgnoreCase(method)), deadline);
+                services.groovyHttp.invoker(deadline, allowCalls, "GET".equalsIgnoreCase(method)), deadline);
     }
 
     private Map<String, Object> failurePreview(ResponseRenderer.Config response, RuleException error) {
-        Object body = renderer.failure(response, error.getMessage(), error.errorId);
+        Object body = services.renderer.failure(response, error.getMessage(), error.errorId);
         if (body == null) {
             Map<String,Object> failure = new LinkedHashMap<>();
             failure.put("code", error.resolvedCode());
@@ -2201,7 +2168,7 @@ public final class Platform implements AutoCloseable {
             if (error.field != null) failure.put("field", error.field);
             body = failure;
         }
-        return renderer.preview(error.status, body);
+        return services.renderer.preview(error.status, body);
     }
 
     private static boolean sourceBusy(RuleException error) {
@@ -2315,8 +2282,8 @@ public final class Platform implements AutoCloseable {
         String now = now();
         Endpoint endpoint = new Endpoint(id, appId, name, path, method, contentType, datasourceId, jsonExample, params, sql, timeout, maxReturn, maxAffected, now);
         endpoint.selectedTables = body.has("selectedTables") ? selectedTables(body.get("selectedTables"))
-                : current != null && Objects.equals(current.datasourceId, datasourceId) ? current.selectedTables.deepCopy() : mapper.createArrayNode();
-        if (datasourceId == null) endpoint.selectedTables = mapper.createArrayNode();
+                : current != null && Objects.equals(current.datasourceId, datasourceId) ? current.selectedTables.deepCopy() : services.mapper.createArrayNode();
+        if (datasourceId == null) endpoint.selectedTables = services.mapper.createArrayNode();
         endpoint.agentContext = body.has("agentContext") ? agentContext(body.get("agentContext"), datasourceId)
                 : current != null && Objects.equals(current.datasourceId, datasourceId) && current.agentContext != null ? current.agentContext.deepCopy() : null;
         endpoint.testInput = body.has("testInput") ? testInput(body.get("testInput"))
@@ -2352,7 +2319,7 @@ public final class Platform implements AutoCloseable {
 
     /** Selected table identifiers are editor-only context, not executable configuration. */
     private ArrayNode selectedTables(JsonNode input) {
-        ArrayNode normalized = mapper.createArrayNode();
+        ArrayNode normalized = services.mapper.createArrayNode();
         if (input == null || input.isNull()) return normalized;
         if (!input.isArray() || input.size() > 100) throw RuleException.field("selectedTables", "数据表选择必须是数组，最多 100 张表");
         Set<String> seen = new HashSet<>();
@@ -2370,7 +2337,7 @@ public final class Platform implements AutoCloseable {
     /** Bounded editor-only requirements; never part of a runtime revision or published contract. */
     private ObjectNode agentContext(JsonNode input, String datasourceId) {
         if (input == null || input.isNull() || datasourceId == null) return null;
-        if (!input.isObject() || mapper.writeValueAsBytes(input).length > 65536)
+        if (!input.isObject() || services.mapper.writeValueAsBytes(input).length > 65536)
             throw RuleException.field("agentContext", "Agent 需求必须为不超过 64 KiB 的对象");
         for (var entry : input.properties()) if (!Set.of("schemaVersion", "datasourceId", "requirements", "relations").contains(entry.getKey()))
             throw RuleException.field("agentContext", "Agent 需求包含不支持的字段");
@@ -2395,10 +2362,10 @@ public final class Platform implements AutoCloseable {
     private ObjectNode testInput(JsonNode input) {
         if (input == null || input.isNull()) return null;
         if (!input.isObject()) throw RuleException.field("testInput", "测试输入必须是 JSON 对象");
-        ObjectNode normalized = mapper.createObjectNode();
+        ObjectNode normalized = services.mapper.createObjectNode();
         for (String key : List.of("payload", "headers", "query")) {
             JsonNode value = input.get(key);
-            if (value == null) value = mapper.createObjectNode();
+            if (value == null) value = services.mapper.createObjectNode();
             if (!value.isObject()) throw RuleException.field("testInput." + key, "测试输入的 " + key + " 必须是 JSON 对象");
             if ("headers".equals(key)) for (var header : value.properties()) {
                 if (!header.getValue().isString())
@@ -2459,7 +2426,7 @@ public final class Platform implements AutoCloseable {
         if (!node.isString()) throw RuleException.bad("返回外壳必须是文本", "responseTemplate");
         String raw = node.asString();
         if (raw.isBlank()) return "";
-        renderer.validateTemplate(raw);
+        services.renderer.validateTemplate(raw);
         return raw;
     }
 
@@ -2520,7 +2487,7 @@ public final class Platform implements AutoCloseable {
         PublishedSnapshot snap = endpoint.publishedSnapshot;
         boolean live = snap != null;
         String requestPath = EndpointRoutePolicy.requestPath(requireApp(endpoint.appId).code, live ? snap.pathMode : endpoint.pathMode, live ? snap.path : endpoint.path);
-        return addresses.addresses(live ? snap.method : endpoint.method, requestPath, live ? snap.transport : endpoint.transport);
+        return services.addresses.addresses(live ? snap.method : endpoint.method, requestPath, live ? snap.transport : endpoint.transport);
     }
 
     private String publishedRoutePath(Endpoint endpoint) {
@@ -2636,14 +2603,14 @@ public final class Platform implements AutoCloseable {
         view.put("callUrl", endpoint.published ? buildCallUrl(endpoint) : null);
         view.put("callUrls", endpoint.published ? callAddresses(endpoint) : null);
         view.put("rowVersion", endpoint.rowVersion);
-        view.put("lastTest", endpoint.lastTest == null ? null : mapper.readTree(endpoint.lastTest));
+        view.put("lastTest", endpoint.lastTest == null ? null : services.mapper.readTree(endpoint.lastTest));
         view.put("createdAt", endpoint.createdAt); view.put("updatedAt", endpoint.updatedAt);
         return view;
     }
 
     private PublishedRouteCache.CacheMetadata cacheMetadata(Endpoint endpoint) {
-        if (!endpoint.published || !routeCache.enabled()) return null;
-        return routeCache.metadata(publishedRoutePath(endpoint), endpoint.id).orElse(null);
+        if (!endpoint.published || !services.routeCache.enabled()) return null;
+        return services.routeCache.metadata(publishedRoutePath(endpoint), endpoint.id).orElse(null);
     }
 
     /** Public request/response configuration of the active immutable revision, without execution details. */
@@ -2662,7 +2629,7 @@ public final class Platform implements AutoCloseable {
         contract.put("requestPath", EndpointRoutePolicy.requestPath(requireApp(endpoint.appId).code, snapshot.pathMode, snapshot.path));
         contract.put("contentType", snapshot.contentType);
         contract.put("jsonExample", snapshot.jsonExample);
-        contract.put("params", mapper.valueToTree(snapshot.params));
+        contract.put("params", services.mapper.valueToTree(snapshot.params));
         contract.put("responseScript", snapshot.responseScript);
         contract.put("responseEncoding", snapshot.responseEncoding);
         contract.put("responseShape", snapshot.responseShape);
@@ -2696,11 +2663,11 @@ public final class Platform implements AutoCloseable {
 
     /** Detached authoritative credentials; auxiliary reads never hold the full catalog transaction or monitor. */
     public com.lingye.server.metadata.MetadataSource metadataSource(String id) {
-        Source source = repository == null ? sourceSnapshot(id) : sourceNode(repository.readSource(id));
+        Source source = services.repository == null ? sourceSnapshot(id) : sourceNode(services.repository.readSource(id));
         if (!"PostgreSQL".equalsIgnoreCase(source.dbType)) throw RuleException.bad("表结构读取只支持 PostgreSQL");
         return new com.lingye.server.metadata.MetadataSource(source.id, source.configVersion,
                 source.host, source.port, source.database, source.schema, source.username,
-                secrets.decrypt(source.passwordCipher), DatasourceRules.parseOptions(source.options));
+                services.secrets.decrypt(source.passwordCipher), DatasourceRules.parseOptions(source.options));
     }
 
     private Source requireSource(String id) { return sources.stream().filter(source -> source.id.equals(id)).findFirst().orElseThrow(() -> RuleException.notFound("数据源不存在")); }
@@ -2718,8 +2685,8 @@ public final class Platform implements AutoCloseable {
     static String id() { return java.util.UUID.randomUUID().toString(); }
 
     private void load() throws Exception {
-        if (!Files.exists(file)) return;
-        loadRoot((ObjectNode) mapper.readTree(Files.readString(file)));
+        if (!Files.exists(services.file)) return;
+        loadRoot((ObjectNode) services.mapper.readTree(Files.readString(services.file)));
     }
 
     private void loadRoot(ObjectNode root) {
@@ -2818,17 +2785,17 @@ public final class Platform implements AutoCloseable {
 
     private void save() {
         try {
-            ObjectNode root = catalogExtras == null ? mapper.createObjectNode() : catalogExtras.deepCopy();
+            ObjectNode root = catalogExtras == null ? services.mapper.createObjectNode() : catalogExtras.deepCopy();
             root.put("schemaVersion", 2);
             ArrayNode appNodes = root.putArray("apps");
             for (App app : apps) CatalogCodec.writeApp(appNodes, app);
             ArrayNode sourceNodes = root.putArray("sources");
             for (Source source : sources) CatalogCodec.writeSource(sourceNodes, source);
             ArrayNode endpointNodes = root.putArray("endpoints");
-            for (Endpoint endpoint : endpoints) endpointNodes.add(mapper.valueToTree(endpointRecord(endpoint)));
-            (callOwner == null ? this : callOwner).pools.retainKeys(livePoolKeys());
+            for (Endpoint endpoint : endpoints) endpointNodes.add(services.mapper.valueToTree(endpointRecord(endpoint)));
+            (callOwner == null ? this : callOwner).services.pools.retainKeys(livePoolKeys());
             if (catalogSession != null) catalogSession.save(root);
-            else Files.writeString(file, mapper.writeValueAsString(root));
+            else Files.writeString(services.file, services.mapper.writeValueAsString(root));
         } catch (RuleException e) {
             throw e;
         } catch (Exception e) {
@@ -2837,7 +2804,7 @@ public final class Platform implements AutoCloseable {
     }
 
     private Map<String, Object> endpointRecord(Endpoint endpoint) {
-        Map<String, Object> row = CatalogCodec.extensionsRow(endpoint.extensions, mapper);
+        Map<String, Object> row = CatalogCodec.extensionsRow(endpoint.extensions, services.mapper);
         row.putAll(endpointView(endpoint));
         row.remove("testCurrent");
         row.remove("publishedContract");
@@ -2854,12 +2821,12 @@ public final class Platform implements AutoCloseable {
         row.put("frozenWorkflow",endpoint.frozenWorkflow);
         row.put("testedSourceVersion", endpoint.testedSourceVersion);
         row.put("rowVersion", endpoint.rowVersion);
-        if (endpoint.publishedSnapshot != null) row.put("publishedSnapshot", CatalogCodec.writeSnapshot(endpoint.publishedSnapshot, mapper));
+        if (endpoint.publishedSnapshot != null) row.put("publishedSnapshot", CatalogCodec.writeSnapshot(endpoint.publishedSnapshot, services.mapper));
         else row.remove("publishedSnapshot");
         row.remove("revisionHistory");
         if (endpoint.revisionHistory != null && !endpoint.revisionHistory.isEmpty()) {
             List<Map<String, Object>> hist = new ArrayList<>();
-            for (PublishedSnapshot snap : endpoint.revisionHistory) hist.add(CatalogCodec.writeSnapshot(snap, mapper));
+            for (PublishedSnapshot snap : endpoint.revisionHistory) hist.add(CatalogCodec.writeSnapshot(snap, services.mapper));
             row.put("revisionHistory", hist);
         }
         return row;
@@ -2937,16 +2904,16 @@ public final class Platform implements AutoCloseable {
     }
     public Map<String, Object> offline(String appId, String id) { return catalogOperation(() -> offlineLocal(appId, id)); }
     public Map<String, Object> refreshEndpointCache(String appId, String id) {
-        if (!routeCache.enabled()) throw new RuleException(503, "已发布接口缓存未启用", null, null, null, RuleException.newErrorId(), "ROUTE_CACHE_UNAVAILABLE");
+        if (!services.routeCache.enabled()) throw new RuleException(503, "已发布接口缓存未启用", null, null, null, RuleException.newErrorId(), "ROUTE_CACHE_UNAVAILABLE");
         return catalogRead(current -> {
             Endpoint endpoint = current.requireEndpoint(appId, id);
             String path = current.publishedRoutePath(endpoint);
             if (path == null) throw RuleException.bad("接口当前未发布");
-            PublishedRouteCache.RefreshResult refreshed = routeRecovery.recoverNow();
+            PublishedRouteCache.RefreshResult refreshed = services.routeRecovery.recoverNow();
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("cacheReady", refreshed.cacheReady()); result.put("requestPath", path);
             result.put("message", refreshed.cacheReady() ? "接口缓存已刷新" : "接口缓存同步未完成，将自动恢复");
-            if (refreshed.cacheReady()) routeCache.metadata(path, endpoint.id).ifPresent(metadata -> {
+            if (refreshed.cacheReady()) services.routeCache.metadata(path, endpoint.id).ifPresent(metadata -> {
                 result.put("cacheRefreshedAt", metadata.loadedAt());
                 result.put("cacheRevisionNumber", metadata.revisionNumber());
             });
@@ -2954,22 +2921,22 @@ public final class Platform implements AutoCloseable {
         });
     }
     public Map<String, Object> refreshPublishedRouteCache() {
-        if (!routeCache.enabled()) throw new RuleException(503, "已发布接口缓存未启用", null, null, null, RuleException.newErrorId(), "ROUTE_CACHE_UNAVAILABLE");
-        PublishedRouteCache.RefreshResult result = routeRecovery.recoverNow();
+        if (!services.routeCache.enabled()) throw new RuleException(503, "已发布接口缓存未启用", null, null, null, RuleException.newErrorId(), "ROUTE_CACHE_UNAVAILABLE");
+        PublishedRouteCache.RefreshResult result = services.routeRecovery.recoverNow();
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("cacheReady", result.cacheReady()); response.put("written", result.written());
         response.put("failed", result.failed()); response.put("namespace", result.namespace());
         response.put("message", result.cacheReady() ? "已完成全部接口缓存刷新" : "全量缓存刷新失败");
         return response;
     }
-    public Map<String, Object> publishedRouteCacheStatus() { return routeCache.status(); }
+    public Map<String, Object> publishedRouteCacheStatus() { return services.routeCache.status(); }
     public Map<String, Object> rollback(String appId, String id, JsonNode body) { return catalogOperation(() -> rollbackLocal(appId, id, body)); }
     public Map<String, Object> rollbackAndPublish(String appId, String id, JsonNode body) {
         Map<String, Object> result = catalogOperation(() -> rollbackAndPublishLocal(appId, id, body));
-        if (Boolean.TRUE.equals(result.get("cacheReady")) && routeCache.enabled()) {
+        if (Boolean.TRUE.equals(result.get("cacheReady")) && services.routeCache.enabled()) {
             Object path = result.get("requestPath");
             if (path != null) {
-                routeCache.metadata(String.valueOf(path), id).ifPresent(metadata -> {
+                services.routeCache.metadata(String.valueOf(path), id).ifPresent(metadata -> {
                     result.put("cacheRefreshedAt", metadata.loadedAt());
                     result.put("cacheRevisionNumber", metadata.revisionNumber());
                 });
@@ -2993,7 +2960,7 @@ public final class Platform implements AutoCloseable {
         return executionOperation(request -> request.testRevisionLocal(appId, endpointId, revisionId, body, requestId));
     }
     private ArrayNode sqlAssets() {
-        if(catalogExtras==null)catalogExtras=mapper.createObjectNode();
+        if(catalogExtras==null)catalogExtras=services.mapper.createObjectNode();
         if(!catalogExtras.path("sqlAssets").isArray())catalogExtras.putArray("sqlAssets");
         return (ArrayNode)catalogExtras.get("sqlAssets");
     }
@@ -3027,7 +2994,7 @@ public final class Platform implements AutoCloseable {
         for(String pair:query.split("&")){String[] kv=pair.split("=",2);String key=java.net.URLDecoder.decode(kv[0],StandardCharsets.UTF_8);if(result.containsKey(key))throw RuleException.bad("查询参数不可重复："+key);result.put(key,java.net.URLDecoder.decode(kv.length==2?kv[1]:"",StandardCharsets.UTF_8));}return result;
     }
     private Map<String,Object> workflowTestResult(WorkflowEngine.Result r, int successStatus) {
-        Map<String,Object> out=new LinkedHashMap<>();out.put("committed",r.committed());out.put("rolledBack",r.rolledBack());out.put("transactionStatus",r.transactionStatus());out.put("outcome",r.ok()?"passed":"unknown".equals(r.transactionStatus())?"unknown":"failed");out.put("testedAt",now());out.put("limitExceeded","TIMEOUT".equals(r.code())?"timeout":null);out.put("statements",List.of());out.put("outputFields",List.of());out.put("workflowSteps",r.steps());out.put("failedStep",r.failedStep());out.put("code",r.code());out.put("message",r.error());out.put("responsePreview",renderer.preview(r.ok()?successStatus:"TIMEOUT".equals(r.code())?504:"unknown".equals(r.transactionStatus())?500:400,r.ok()?r.body():Map.of("message",r.error()==null?"执行失败":r.error())));return out;
+        Map<String,Object> out=new LinkedHashMap<>();out.put("committed",r.committed());out.put("rolledBack",r.rolledBack());out.put("transactionStatus",r.transactionStatus());out.put("outcome",r.ok()?"passed":"unknown".equals(r.transactionStatus())?"unknown":"failed");out.put("testedAt",now());out.put("limitExceeded","TIMEOUT".equals(r.code())?"timeout":null);out.put("statements",List.of());out.put("outputFields",List.of());out.put("workflowSteps",r.steps());out.put("failedStep",r.failedStep());out.put("code",r.code());out.put("message",r.error());out.put("responsePreview",services.renderer.preview(r.ok()?successStatus:"TIMEOUT".equals(r.code())?504:"unknown".equals(r.transactionStatus())?500:400,r.ok()?r.body():Map.of("message",r.error()==null?"执行失败":r.error())));return out;
     }
     private WorkflowEngine.Result executeWorkflowTest(JsonNode plan, WorkflowEngine.Request request, ScriptExecutor.Limits limits, Source source, String encoding, long deadline) {
         SqlSession session;
@@ -3036,7 +3003,7 @@ public final class Platform implements AutoCloseable {
         return WorkflowEngine.execute(plan, request, limits, session, false, encoding, deadline);
     }
     private Map<String,Object> testWorkflow(String appId,String id,JsonNode body,Endpoint saved,String requestId) {
-        ObjectNode merged=mapper.valueToTree(endpointView(saved));for(var entry:body.properties())merged.set(entry.getKey(),entry.getValue());
+        ObjectNode merged=services.mapper.valueToTree(endpointView(saved));for(var entry:body.properties())merged.set(entry.getKey(),entry.getValue());
         Endpoint temporary=endpointFrom(appId,id,merged,saved);Source source=sourceSnapshot(temporary.datasourceId);long version=source.configVersion;
         Map<String,Object> requestBody=payload(body.path("payload"));Map<String,Object> query=body.path("query").isObject()?payload(body.path("query")):"GET".equals(temporary.method)?requestBody:Map.of();
         long deadline=operationDeadline(temporary.timeoutSec);
@@ -3046,7 +3013,7 @@ public final class Platform implements AutoCloseable {
             boolean matches=Objects.equals(current.revisionId,saved.revisionId)&&ConfigFingerprint.of(temporary).equals(ConfigFingerprint.of(current))&&!body.path("draft").asBoolean(false)&&(!body.has("revisionId")||saved.revisionId.equals(body.path("revisionId").asString()))&&sources.stream().anyMatch(s->s.id.equals(temporary.datasourceId)&&s.configVersion==version&&"connected".equals(s.status));
             result.put("draft",!matches);result.put("revisionId",saved.revisionId);result.put("revisionNumber",saved.revisionNumber);result.put("testedRevisionId",matches?current.revisionId:null);result.put("testedRevisionNumber",matches?current.revisionNumber:null);
             if(matches){current.testStatus=String.valueOf(result.get("outcome"));current.testedAt=String.valueOf(result.get("testedAt"));current.testedRevisionId=current.revisionId;current.testedRevisionNumber=current.revisionNumber;current.testedStamp=current.revisionId;current.testedSourceVersion=version;
-                Map<String,Object> summary=new LinkedHashMap<>(result);summary.remove("responsePreview");summary.remove("workflowSteps");current.lastTest=mapper.writeValueAsString(summary);save();}
+                Map<String,Object> summary=new LinkedHashMap<>(result);summary.remove("responsePreview");summary.remove("workflowSteps");current.lastTest=services.mapper.writeValueAsString(summary);save();}
             return result;
         }});
     }
@@ -3081,7 +3048,7 @@ public final class Platform implements AutoCloseable {
         com.lingye.server.http.InvocationChannel lane = channel == null ? com.lingye.server.http.InvocationChannel.LOCAL : channel;
         java.util.function.Function<ExecutionAttempt, InvocationResponse> invocation = attempt -> invocationOperation(method, rawPath, p -> {
             try {
-                return p.dispatch(method, rawPath, body == null ? p.mapper.createObjectNode() : body, null, address, query, headers, requestId, lane, attempt);
+                return p.dispatch(method, rawPath, body == null ? p.services.mapper.createObjectNode() : body, null, address, query, headers, requestId, lane, attempt);
             } catch (RuleException e) {
                 RuleException err = e.errorId == null ? e.withErrorId() : e;
                 Object shell = err.responseShell != null ? err.responseShell : p.failureShell(null, err);
@@ -3089,14 +3056,14 @@ public final class Platform implements AutoCloseable {
             }
         });
         if (lane == com.lingye.server.http.InvocationChannel.LOCAL) {
-            return idempotentInvocation(method, rawPath, body == null ? "{}" : mapper.writeValueAsString(body), query, headers, invocation);
+            return idempotentInvocation(method, rawPath, body == null ? "{}" : services.mapper.writeValueAsString(body), query, headers, invocation);
         }
         return invocationOperation(method, rawPath, p -> {
             if (p.transportDenied(lane, method, rawPath)) return p.missingInterface();
-            return p.idempotentInvocation(method, rawPath, body == null ? "{}" : mapper.writeValueAsString(body), query, headers,
+            return p.idempotentInvocation(method, rawPath, body == null ? "{}" : services.mapper.writeValueAsString(body), query, headers,
                     attempt -> {
                         try {
-                            return p.dispatch(method, rawPath, body == null ? p.mapper.createObjectNode() : body, null, address, query, headers, requestId, lane, attempt);
+                            return p.dispatch(method, rawPath, body == null ? p.services.mapper.createObjectNode() : body, null, address, query, headers, requestId, lane, attempt);
                         } catch (RuleException e) {
                             RuleException err = e.errorId == null ? e.withErrorId() : e;
                             Object shell = err.responseShell != null ? err.responseShell : p.failureShell(null, err);
@@ -3109,7 +3076,7 @@ public final class Platform implements AutoCloseable {
     private InvocationResponse idempotentInvocation(String method, String path, String body, String query,
             Map<String, Object> headers, java.util.function.Function<ExecutionAttempt, InvocationResponse> invocation) {
         try {
-            var identity = com.lingye.server.http.InvocationRequestIdentity.prepare(method, path, body, query, headers, requireIdempotencyKey);
+            var identity = com.lingye.server.http.InvocationRequestIdentity.prepare(method, path, body, query, headers, services.requireIdempotencyKey);
             if (identity == null) return invocation.apply(null);
             var result = invocationIdempotency().execute(identity.scope(), identity.key(), identity.fingerprint(), attempt -> {
                 InvocationResponse response;
@@ -3119,11 +3086,11 @@ public final class Platform implements AutoCloseable {
                     response = new InvocationResponse(error.status,
                             numbered.responseShell == null ? failureShell(null, numbered) : numbered.responseShell);
                 }
-                ResponseBudget.configured().check(mapper, response.body());
+                ResponseBudget.configured().check(services.mapper, response.body());
                 return new com.lingye.server.idempotency.InvocationIdempotency.StoredResponse(
-                        response.status(), mapper.writeValueAsString(response.body()));
+                        response.status(), services.mapper.writeValueAsString(response.body()));
             });
-            return new InvocationResponse(result.status(), mapper.readTree(result.body()));
+            return new InvocationResponse(result.status(), services.mapper.readTree(result.body()));
         } catch (RuleException error) {
             RuleException numbered = error.withErrorId();
             return new InvocationResponse(numbered.status,
@@ -3132,18 +3099,18 @@ public final class Platform implements AutoCloseable {
     }
 
     private com.lingye.server.idempotency.InvocationIdempotency invocationIdempotency() {
-        var current = invocationIdempotency.get();
+        var current = services.invocationIdempotency.get();
         if (current != null) return current;
-        synchronized (invocationIdempotency) {
-            current = invocationIdempotency.get();
+        synchronized (services.invocationIdempotency) {
+            current = services.invocationIdempotency.get();
             if (current == null) {
                 var limits = com.lingye.server.idempotency.IdempotencyLimits.configured();
                 com.lingye.server.idempotency.InvocationIdempotencyStore store =
-                        repository instanceof com.lingye.server.store.PostgresCatalogRepository postgres
+                        services.repository instanceof com.lingye.server.store.PostgresCatalogRepository postgres
                         ? new com.lingye.server.idempotency.PostgresInvocationIdempotencyStore(postgres.maintenanceDataSource(), limits)
-                        : new com.lingye.server.idempotency.FileInvocationIdempotencyStore(dataDir.resolve("invocation-idempotency"), limits);
-                current = new com.lingye.server.idempotency.InvocationIdempotency(store, secrets, limits);
-                invocationIdempotency.set(current);
+                        : new com.lingye.server.idempotency.FileInvocationIdempotencyStore(services.dataDir.resolve("invocation-idempotency"), limits);
+                current = new com.lingye.server.idempotency.InvocationIdempotency(store, services.secrets, limits);
+                services.invocationIdempotency.set(current);
             }
             return current;
         }
