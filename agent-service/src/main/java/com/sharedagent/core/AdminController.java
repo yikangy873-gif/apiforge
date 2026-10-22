@@ -19,6 +19,7 @@ public class AdminController {
     @PostMapping("/admin/v1/model-connections") @ResponseStatus(HttpStatus.CREATED) public ObjectNode createProfile(@RequestBody JsonNode n){return catalog.saveProfile(null,n);}
     @PutMapping("/admin/v1/model-connections/{id}") public ObjectNode updateProfile(@PathVariable("id")String id,@RequestBody JsonNode n){return catalog.saveProfile(id,n);}
     @DeleteMapping("/admin/v1/model-connections/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deleteProfile(@PathVariable("id")String id,@RequestParam("version")long version){catalog.deleteProfile(id,version);}
+    @PostMapping("/admin/v1/model-connections/draft-test") public ObjectNode testDraft(@RequestBody JsonNode n)throws InterruptedException{return catalog.testDraft(n);}
     @PostMapping("/admin/v1/model-connections/{id}/test") public ObjectNode testProfile(@PathVariable("id")String id,@RequestBody JsonNode n)throws InterruptedException{return catalog.testProfile(id,n);}
     @GetMapping("/admin/v1/clients") public List<ObjectNode> clients(){return catalog.clients();}
     @PostMapping("/admin/v1/clients") @ResponseStatus(HttpStatus.CREATED) public ObjectNode createClient(@RequestBody JsonNode n){return catalog.saveClient(null,n);}

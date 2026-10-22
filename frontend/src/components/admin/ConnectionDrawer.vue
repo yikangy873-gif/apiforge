@@ -7,6 +7,7 @@ import type {
 } from '../../api/admin'
 import {
   testModelConnection,
+  testDraftModelConnection,
   listModelConnections,
 } from '../../api/admin'
 import {
@@ -105,6 +106,18 @@ function getCurrentFormConfigString(): string {
   })
 }
 
+/** 测试结果对应的配置签名（含本次输入的密钥）：表单再改动后，旧结果自动视为未测试。 */
+const connectionTestedFor = ref('')
+const outputTestedFor = ref('')
+
+function currentSignature(): string {
+  return JSON.stringify([getCurrentFormConfigString(), form.apiKey?.trim() || '', !!form.clearApiKey])
+}
+
+function savedSignature(conn: Connection): string {
+  return JSON.stringify([getConnectionConfigString(conn), '', false])
+}
+
 let testSeq = 0
 let isDisposed = false
 
@@ -139,6 +152,7 @@ function resetForm() {
     connectionTestStatus.value = props.connection.connectionTest
     outputTestStatus.value = props.connection.outputTest
     savedConfigSnapshot.value = getConnectionConfigString(props.connection)
+    connectionTestedFor.value = outputTestedFor.value = savedSignature(props.connection)
   } else {
     activeEditingId.value = undefined
     form.id = undefined
@@ -159,6 +173,7 @@ function resetForm() {
     connectionTestStatus.value = 'untested'
     outputTestStatus.value = 'untested'
     savedConfigSnapshot.value = ''
+    connectionTestedFor.value = outputTestedFor.value = ''
   }
 }
 
@@ -215,6 +230,7 @@ watch(
     }
     connectionTestStatus.value = newConn.connectionTest
     outputTestStatus.value = newConn.outputTest
+    connectionTestedFor.value = outputTestedFor.value = savedSignature(newConn)
   },
   { deep: true }
 )
@@ -229,11 +245,15 @@ const isConfigDirty = computed(() => {
   )
 })
 
-const canEnable = computed(() => {
-  if (!isEditing.value || !form.id) return false
-  if (isConfigDirty.value) return false
-  return connectionTestStatus.value === 'passed' && outputTestStatus.value === 'passed'
-})
+/** 当前表单配置下的测试状态：测试结果只对测试时的那份配置有效。 */
+const connectionStatus = computed<TestStatus>(() => connectionTestedFor.value === currentSignature() ? connectionTestStatus.value : 'untested')
+const outputStatus = computed<TestStatus>(() => outputTestedFor.value === currentSignature() ? outputTestStatus.value : 'untested')
+const testsPassed = computed(() => connectionStatus.value === 'passed' && outputStatus.value === 'passed')
+/** 新建或改了配置：保存前必须先在当前表单配置下通过两项测试（先测试、后保存）。 */
+const needsTests = computed(() => !isEditing.value || isConfigDirty.value)
+const canTest = computed(() => !!form.baseUrl.trim() && !!form.modelId.trim())
+
+const canEnable = computed(() => testsPassed.value)
 
 const activeError = computed(() => localError.value || props.saveError)
 
@@ -251,8 +271,14 @@ function handleSubmit() {
     localError.value = '请输入模型标识 (Model ID)'
     return
   }
+  if (needsTests.value && !testsPassed.value) {
+    localError.value = isEditing.value
+      ? '配置已修改，请先通过连接测试和输出测试，再保存。'
+      : '请先通过连接测试和输出测试，再保存新连接。'
+    return
+  }
   if (form.enabled && !canEnable.value) {
-    localError.value = '必须先保存并测试通过连接测试和输出测试，方可开启启用。'
+    localError.value = '须在当前配置下通过连接测试和输出测试，方可启用。'
     return
   }
 
@@ -274,84 +300,78 @@ function handleSubmit() {
   })
 }
 
-async function handleTestConnection() {
-  if (!form.id || !isEditing.value) return
-  if (isConfigDirty.value || testingConnection.value || testingOutput.value || props.saving) return
+/**
+ * 配置未改动时测试已保存的配置并记入服务端；新建或改了配置时测试表单上的草稿，
+ * 服务端只记下草稿证明，保存同一份配置时才记为已测试。
+ */
+async function runTest(kind: 'connection' | 'output') {
+  if (testingConnection.value || testingOutput.value || props.saving || !canTest.value) return
+  const draft = needsTests.value
+  if (!draft && !form.id) return
 
   const targetId = form.id
+  const signature = currentSignature()
   const currentSeq = ++testSeq
+  const testing = kind === 'connection' ? testingConnection : testingOutput
+  const status = kind === 'connection' ? connectionTestStatus : outputTestStatus
+  const testedFor = kind === 'connection' ? connectionTestedFor : outputTestedFor
+  const message = kind === 'connection' ? connectionTestMsg : outputTestMsg
+  const latency = kind === 'connection' ? connectionLatency : outputLatency
+  const label = kind === 'connection' ? '连接测试' : '输出能力测试'
+  const stale = () => isDisposed || testSeq !== currentSeq || !props.open || form.id !== targetId || activeEditingId.value !== targetId
+
   localError.value = null
-  testingConnection.value = true
-  connectionTestMsg.value = ''
-  connectionLatency.value = null
+  testing.value = true
+  message.value = ''
+  latency.value = null
 
   try {
-    const res = await testModelConnection(targetId, 'connection')
-    if (isDisposed || testSeq !== currentSeq || !props.open || form.id !== targetId || activeEditingId.value !== targetId) return
+    const res = draft
+      ? await testDraftModelConnection({ ...form }, kind)
+      : await testModelConnection(targetId!, kind)
+    if (stale()) return
 
-    connectionTestStatus.value = res.passed ? 'passed' : 'failed'
-    connectionTestMsg.value = res.message || (res.passed ? '连接测试通过' : '连接测试失败')
-    connectionLatency.value = res.latencyMs
+    status.value = res.passed ? 'passed' : 'failed'
+    testedFor.value = signature
+    message.value = res.message || (res.passed ? `${label}通过` : `${label}失败`)
+    latency.value = res.latencyMs
 
+    if (draft) return
     const list = await listModelConnections()
-    if (isDisposed || testSeq !== currentSeq || !props.open || form.id !== targetId || activeEditingId.value !== targetId) return
+    if (stale()) return
     const updated = list.find((c) => c.id === targetId)
     if (updated) {
       emit('updated', updated)
     }
   } catch (err: any) {
-    if (!isDisposed && testSeq === currentSeq && props.open && form.id === targetId && activeEditingId.value === targetId) {
-      connectionTestStatus.value = 'failed'
-      connectionTestMsg.value = err?.message || '测试连接发生异常'
+    if (!stale()) {
+      status.value = 'failed'
+      testedFor.value = signature
+      message.value = err?.message || `${label}发生异常`
     }
   } finally {
     if (!isDisposed && testSeq === currentSeq && form.id === targetId) {
-      testingConnection.value = false
+      testing.value = false
     }
   }
 }
 
-async function handleTestOutput() {
-  if (!form.id || !isEditing.value) return
-  if (isConfigDirty.value || testingConnection.value || testingOutput.value || props.saving) return
+function handleTestConnection() {
+  return runTest('connection')
+}
 
-  const targetId = form.id
-  const currentSeq = ++testSeq
-  localError.value = null
-  testingOutput.value = true
-  outputTestMsg.value = ''
-  outputLatency.value = null
-
-  try {
-    const res = await testModelConnection(targetId, 'output')
-    if (isDisposed || testSeq !== currentSeq || !props.open || form.id !== targetId || activeEditingId.value !== targetId) return
-
-    outputTestStatus.value = res.passed ? 'passed' : 'failed'
-    outputTestMsg.value = res.message || (res.passed ? '输出能力测试通过' : '输出测试失败')
-    outputLatency.value = res.latencyMs
-
-    const list = await listModelConnections()
-    if (isDisposed || testSeq !== currentSeq || !props.open || form.id !== targetId || activeEditingId.value !== targetId) return
-    const updated = list.find((c) => c.id === targetId)
-    if (updated) {
-      emit('updated', updated)
-    }
-  } catch (err: any) {
-    if (!isDisposed && testSeq === currentSeq && props.open && form.id === targetId && activeEditingId.value === targetId) {
-      outputTestStatus.value = 'failed'
-      outputTestMsg.value = err?.message || '测试输出发生异常'
-    }
-  } finally {
-    if (!isDisposed && testSeq === currentSeq && form.id === targetId) {
-      testingOutput.value = false
-    }
-  }
+function handleTestOutput() {
+  return runTest('output')
 }
 
 defineExpose({
   form,
   isConfigDirty,
   canEnable,
+  needsTests,
+  testsPassed,
+  connectionStatus,
+  outputStatus,
   handleSubmit,
   handleTestConnection,
   handleTestOutput,
@@ -540,16 +560,16 @@ defineExpose({
           </label>
           <div v-if="!canEnable" class="enable-hint">
             <AlertTriangle :size="13" />
-            <span>须先保存并在当前配置下完成连接测试和输出测试通过，方可开启启用。</span>
+            <span>须在当前配置下通过连接测试和输出测试，方可启用。</span>
           </div>
         </div>
 
-        <!-- 测试面板（仅针对已有保存记录展示） -->
-        <div v-if="isEditing && form.id" class="tests-card">
+        <!-- 测试面板：先测试、后保存（新建与改动后测的是表单上的配置） -->
+        <div class="tests-card">
           <div class="tests-header">
             <span class="tests-title">模型可用性测试</span>
-            <span v-if="isConfigDirty" class="dirty-hint">
-              ⚠️ 配置已修改，须先保存配置才能测试
+            <span v-if="needsTests && !testsPassed" class="dirty-hint">
+              ⚠️ {{ isEditing ? '配置已修改，请先测试通过再保存' : '新连接请先测试通过再保存' }}
             </span>
           </div>
 
@@ -560,18 +580,18 @@ defineExpose({
                 校验服务地址、认证与握手响应
                 <span v-if="connectionLatency !== null"> (耗时 {{ connectionLatency }}ms)</span>
               </div>
-              <div v-if="connectionTestMsg" class="test-msg" :class="connectionTestStatus">
+              <div v-if="connectionTestMsg && connectionStatus !== 'untested'" class="test-msg" :class="connectionStatus">
                 {{ connectionTestMsg }}
               </div>
             </div>
             <div class="test-action">
-              <span class="test-status-pill" :class="connectionTestStatus">
-                {{ connectionTestStatus === 'passed' ? '已通过' : connectionTestStatus === 'failed' ? '失败' : '未测试' }}
+              <span class="test-status-pill" :class="connectionStatus">
+                {{ connectionStatus === 'passed' ? '已通过' : connectionStatus === 'failed' ? '失败' : '未测试' }}
               </span>
               <button
                 type="button"
                 class="btn btn-sm secondary"
-                :disabled="isConfigDirty || testingConnection || testingOutput || saving"
+                :disabled="!canTest || testingConnection || testingOutput || saving"
                 @click="handleTestConnection"
               >
                 <Loader2 v-if="testingConnection" :size="12" class="spinning" />
@@ -587,18 +607,18 @@ defineExpose({
                 校验当前输出模式（如结构化 JSON）能否成功生成
                 <span v-if="outputLatency !== null"> (耗时 {{ outputLatency }}ms)</span>
               </div>
-              <div v-if="outputTestMsg" class="test-msg" :class="outputTestStatus">
+              <div v-if="outputTestMsg && outputStatus !== 'untested'" class="test-msg" :class="outputStatus">
                 {{ outputTestMsg }}
               </div>
             </div>
             <div class="test-action">
-              <span class="test-status-pill" :class="outputTestStatus">
-                {{ outputTestStatus === 'passed' ? '已通过' : outputTestStatus === 'failed' ? '失败' : '未测试' }}
+              <span class="test-status-pill" :class="outputStatus">
+                {{ outputStatus === 'passed' ? '已通过' : outputStatus === 'failed' ? '失败' : '未测试' }}
               </span>
               <button
                 type="button"
                 class="btn btn-sm secondary"
-                :disabled="isConfigDirty || testingConnection || testingOutput || saving"
+                :disabled="!canTest || testingConnection || testingOutput || saving"
                 @click="handleTestOutput"
               >
                 <Loader2 v-if="testingOutput" :size="12" class="spinning" />
@@ -614,7 +634,12 @@ defineExpose({
           <button type="button" class="btn secondary" @click="emit('close')">
             取消
           </button>
-          <button type="submit" class="btn primary" :disabled="saving">
+          <button
+            type="submit"
+            class="btn primary"
+            :disabled="saving || (needsTests && !testsPassed)"
+            :title="needsTests && !testsPassed ? '请先通过连接测试和输出测试，再保存' : undefined"
+          >
             <Loader2 v-if="saving" :size="14" class="spinning" />
             <span>{{ saving ? '保存中...' : '保存配置' }}</span>
           </button>

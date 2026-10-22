@@ -328,6 +328,18 @@ export async function testModelConnection(
   })
 }
 
+/** 测试表单上尚未保存的配置（先测试、后保存）：不写入服务端；两项都通过后保存同一份配置即记为已测试 */
+export async function testDraftModelConnection(
+  data: ConnectionFormData,
+  kind: 'connection' | 'output'
+): Promise<ConnectionTestResult> {
+  const { name: _name, enabled: _enabled, version: _version, ...config } = toConnectionPayload(data)
+  return adminRequest<ConnectionTestResult>('/admin/v1/model-connections/draft-test', {
+    method: 'POST',
+    body: JSON.stringify({ kind, ...(data.id ? { id: data.id } : {}), ...config }),
+  })
+}
+
 /** 接入系统 Client 列表 */
 export async function listAdminClients(): Promise<AdminClient[]> {
   return adminRequest<AdminClient[]>('/admin/v1/clients')

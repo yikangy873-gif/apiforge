@@ -94,7 +94,7 @@ java -jar agent-service/target/agent-service-0.1.0-SNAPSHOT.jar
 
 ## 配置模型与接入系统
 
-管理员登录后创建模型连接，填写 Chat Completions 或 Responses 协议、实际 base URL 与模型 ID。API Key 只在管理 API 写入，AES-GCM 加密保存在专库中，读取只返回是否已配置。连接配置先禁用保存，完成连接测试和结构化输出测试后再启用；测试会调用配置的模型，可能计费。地址的 origin 必须属于部署白名单，修改白名单需重启。
+管理员登录后创建模型连接，填写 Chat Completions 或 Responses 协议、实际 base URL 与模型 ID。API Key 只在管理 API 写入，AES-GCM 加密保存在专库中，读取只返回是否已配置。新建或修改连接配置时先在表单上完成连接测试和结构化输出测试，两项通过后才能保存（草稿测试证明只在内存保留 15 分钟），启用中的连接因此可以直接换模型；测试会调用配置的模型，可能计费。地址的 origin 必须属于部署白名单，修改白名单需重启。
 
 随后创建接入系统并安全保存只展示一次的凭据，限定 tenant 和模型授权，在 Agent 配置中为该 client + tenant 选择 SQL 默认模型并启用。接入凭据只放业务后端环境。真实工作台结构读取、参数映射、应用前校验及执行测试属于接入系统，详见 [工作台适配器合同](contracts/workbench-adapter.md)。
 

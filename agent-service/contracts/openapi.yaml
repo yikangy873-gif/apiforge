@@ -425,6 +425,41 @@ paths:
           $ref: '#/components/responses/Error500'
       parameters:
       - $ref: '#/components/parameters/Version'
+  /admin/v1/model-connections/draft-test:
+    post:
+      operationId: testDraftModelConnection
+      tags:
+      - Admin models
+      security: *id003
+      description: Probes an unsaved configuration (test first, then save). Nothing is persisted. A pass is
+        remembered in memory for 15 minutes; saving exactly that configuration (same profile, fields and
+        effective key) after both kinds passed records it as tested, so an enabled connection can switch
+        models without being disabled.
+      responses:
+        '200':
+          description: Probe result for the draft configuration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeResult'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DraftProbeRequest'
   /admin/v1/model-connections/{id}/test:
     parameters:
     - $ref: '#/components/parameters/Id'
@@ -1343,6 +1378,40 @@ components:
       - testedAt
       additionalProperties: false
       description: No stored plaintext key or encryptedKey is ever returned.
+    DraftProbeRequest:
+      type: object
+      description: Unsaved connection fields. id selects the stored key when apiKey is blank; omit id for a new connection.
+      properties:
+        kind:
+          type: string
+          enum:
+          - connection
+          - output
+        id:
+          type: string
+          maxLength: 128
+        protocol: *id008
+        baseUrl: *id009
+        modelId: *id010
+        authMode: *id011
+        apiKey:
+          type: string
+          maxLength: 4096
+        clearApiKey: *id005
+        outputMode: *id012
+        timeoutSec: *id013
+        maxOutputTokens: *id014
+        reasoningEffort: *id015
+      required:
+      - kind
+      - protocol
+      - baseUrl
+      - modelId
+      - authMode
+      - outputMode
+      - timeoutSec
+      - maxOutputTokens
+      additionalProperties: false
     ProbeRequest:
       type: object
       properties:
