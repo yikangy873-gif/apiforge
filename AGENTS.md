@@ -12,7 +12,7 @@
 - 当前仓库是 SQL 接口配置平台，含公共 Agent 服务和独立模型管理台。公共 Agent 一期已合入主分支并在本机运行；灵页 Vue Agent 属第二阶段，尚未接入，不自动开展其改造。
 - 模块边界：后端 `server/`，公共 Agent `agent-service/` 与 `deploy/agent-service/`，前端 `frontend/` 与模型管理台 `agent-console/`；公共合同与集成跨模块时由一个整合步骤收口。由谁、用什么工具实现属于个人本地约定，写在被 Git 忽略的 `AGENTS.local.md`（可能不存在），不入库。
 - 同一共享文件由一个整合步骤修改；保留其他会话未提交文件。不得对主目录执行破坏性的 reset、clean 或无差别 stash。
-- 独立工作树 `/Users/yangyikang/.codex/worktrees/shared-agent-phase1/lingye` 和备份均保留。主目录 `/Users/yangyikang/lp/lingye` 接收已验证提交，通过 Git 对齐，不整目录覆盖共享文件。两处 HEAD 可能不同，使用前分别核对。
+- 已验证提交合入 `main`，通过 Git 对齐，不整目录覆盖共享文件。另建工作树时，各处 HEAD 可能不同，使用前分别核对。
 
 ## 已有授权与运行保护
 
