@@ -170,4 +170,9 @@ class SqlQueryPlanTest {
                 "SELECT \"phone\" AS \"p\" FROM \"ids_busi\".\"bfm_staff\" WHERE CAST(\"phone\" AS pg_catalog.text) = :id"))
             assertThrows(RuntimeException.class,()->new SqlAstValidator(c).validate(sql),sql);
     }
+    @Test void timestampWithPrecisionIsAPreciseDatetimeColumn() {
+        assertEquals("datetime",SqlQueryPlan.type("timestamp(6) without time zone").valueType());
+        assertEquals("timestamp",SqlQueryPlan.type("timestamp(3)").cast());
+        assertEquals("string",SqlQueryPlan.outputType("timestamp(6) with time zone").valueType(),"带时区的仍按文本输出");
+    }
 }

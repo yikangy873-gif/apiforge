@@ -168,6 +168,8 @@ public final class SqlQueryPlan {
             case "timestamp","timestamp without time zone" -> new DbType("datetime","timestamp");
             case "uuid" -> new DbType("uuid","uuid");
             default -> {
+                // information_schema 常带精度，如 timestamp(6) without time zone；与 timestamp 同类
+                if(t.matches("timestamp\\(\\d\\)(?: without time zone)?"))yield new DbType("datetime","timestamp");
                 if(t.matches("(?:text|varchar|character varying|character|char|bpchar)(?:\\(\\d+\\))?"))yield new DbType("string","text");
                 if(t.matches("(?:numeric|decimal)(?:\\(\\d+,\\s*0\\))"))yield new DbType("integer","numeric");
                 if(t.matches("(?:numeric|decimal)(?:\\(\\d+(?:,\\s*\\d+)?\\))?"))yield new DbType("number","numeric");
