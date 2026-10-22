@@ -28,16 +28,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
           cache-dependency-path: server/pom.xml
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
@@ -50,10 +50,27 @@ jobs:
         run: npm ci
 
       - name: 安装 Playwright
+        id: playwright
         working-directory: e2e
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: 缓存浏览器
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      # 运行机已有 Chromium 所需的系统库；install-deps 主要补字体，走 apt 时快时慢（曾用 6 分钟），只在启动不了时才装。
+      - name: 安装 Chromium
+        working-directory: e2e
+        run: |
+          npx playwright install chromium
+          if ! node -e "require('@playwright/test').chromium.launch().then(b => b.close())"; then
+            echo "Chromium 启动失败，安装系统依赖后重试"
+            npx playwright install-deps chromium
+          fi
 
       - name: 运行冒烟测试
         working-directory: e2e
@@ -61,7 +78,7 @@ jobs:
 
       - name: 上传失败现场（截图、录像、trace）
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: smoke-report
           path: |
