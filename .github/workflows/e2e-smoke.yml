@@ -1,0 +1,70 @@
+name: 冒烟测试
+
+# 主链路：新建 → 保存 → 测试 → 发布 → 调用 → 回退。后端、前端或测试本身有改动时自动运行。
+on:
+  push:
+    branches: [main]
+    paths:
+      - server/**
+      - frontend/**
+      - e2e/**
+      - scripts/runtime.sh
+      - .github/workflows/e2e-smoke.yml
+  pull_request:
+    paths:
+      - server/**
+      - frontend/**
+      - e2e/**
+      - scripts/runtime.sh
+      - .github/workflows/e2e-smoke.yml
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: server/pom.xml
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            e2e/package-lock.json
+
+      - name: 安装前端依赖
+        working-directory: frontend
+        run: npm ci
+
+      - name: 安装 Playwright
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: 运行冒烟测试
+        working-directory: e2e
+        run: npx playwright test
+
+      - name: 上传失败现场（截图、录像、trace）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
