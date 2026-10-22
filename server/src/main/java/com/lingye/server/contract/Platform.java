@@ -65,12 +65,10 @@ public final class Platform implements AutoCloseable {
     private static final Pattern PATH = Pattern.compile("/[A-Za-z0-9/_\\-]{0,120}");
 
     private com.lingye.server.store.CatalogRepository.Session catalogSession;
-    private ObjectNode catalogExtras;
     /** 进程内共享依赖；请求视图与主实例共用同一份。 */
     final PlatformServices services;
-    private final List<App> apps = new ArrayList<>();
-    private final List<Source> sources = new ArrayList<>();
-    private final List<Endpoint> endpoints = new ArrayList<>();
+    /** 本实例的目录状态；请求视图各有一份，从快照加载。 */
+    final CatalogState state = new CatalogState();
     private final ConnectionProofs proofs = new ConnectionProofs();
     private Platform callOwner;
     private long executionStartedNanos;
@@ -774,14 +772,14 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private List<Map<String, Object>> listAppsLocal() { return apps.stream().map(this::appView).toList(); }
+    private List<Map<String, Object>> listAppsLocal() { return state.apps.stream().map(this::appView).toList(); }
     private Map<String, Object> getAppLocal(String id) { return appView(requireApp(id)); }
 
     private Map<String, Object> createAppLocal(JsonNode body) {
         String name = requiredName(body, "应用名称");
         String code = requiredCode(body, null);
         App app = new App(id(), name, code, now());
-        apps.add(app);
+        state.apps.add(app);
         note("app.create", name, "created");
         save();
         return appView(app);
@@ -789,7 +787,7 @@ public final class Platform implements AutoCloseable {
 
     private synchronized Map<String, Object> updateAppLocal(String id, JsonNode body) {
         App app = requireApp(id);
-        List<String> oldPublishedPaths = endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).map(this::publishedRoutePath).filter(Objects::nonNull).toList();
+        List<String> oldPublishedPaths = state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).map(this::publishedRoutePath).filter(Objects::nonNull).toList();
         RowVersions.requireCurrent(body, app.rowVersion);
         long updatedVersion = RowVersions.next(app.rowVersion);
         String name = requiredName(body, "应用名称");
@@ -813,36 +811,36 @@ public final class Platform implements AutoCloseable {
             throw e;
         }
         oldPublishedPaths.forEach(this::markCacheInvalidate);
-        endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).map(this::publishedRoutePath).filter(Objects::nonNull).forEach(this::markCacheRefresh);
+        state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).map(this::publishedRoutePath).filter(Objects::nonNull).forEach(this::markCacheRefresh);
         note("app.update", app.name, "updated");
         return appView(app);
     }
 
     private synchronized void deleteAppLocal(String id) {
         App app = requireApp(id);
-        long endpointCount = endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).count();
+        long endpointCount = state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(id)).count();
         if (endpointCount > 0) {
             throw RuleException.conflict("应用下仍有接口，请先删除所有接口后再删除应用",
                     Map.of("deleted", false, "endpointCount", endpointCount));
         }
-        int appIndex = apps.indexOf(app);
-        List<Endpoint> previousEndpoints = new ArrayList<>(endpoints);
-        ObjectNode previousExtras = catalogExtras == null ? null : catalogExtras.deepCopy();
-        endpoints.removeIf(endpoint -> endpoint.appId.equals(id));
+        int appIndex = state.apps.indexOf(app);
+        List<Endpoint> previousEndpoints = new ArrayList<>(state.endpoints);
+        ObjectNode previousExtras = state.extras == null ? null : state.extras.deepCopy();
+        state.endpoints.removeIf(endpoint -> endpoint.appId.equals(id));
         ArrayNode assets=sqlAssets(); for(int i=assets.size()-1;i>=0;i--)if(assets.get(i).path("appId").asString().equals(id))assets.remove(i);
-        apps.remove(app);
+        state.apps.remove(app);
         try { save(); }
         catch (RuntimeException error) {
-            apps.add(appIndex, app);
-            endpoints.clear();
-            endpoints.addAll(previousEndpoints);
-            catalogExtras = previousExtras;
+            state.apps.add(appIndex, app);
+            state.endpoints.clear();
+            state.endpoints.addAll(previousEndpoints);
+            state.extras = previousExtras;
             throw error;
         }
         note("app.delete", app.name, "deleted");
     }
 
-    private List<Map<String, Object>> listSourcesLocal() { return sources.stream().map(this::sourceView).toList(); }
+    private List<Map<String, Object>> listSourcesLocal() { return state.sources.stream().map(this::sourceView).toList(); }
     private Map<String, Object> getSourceLocal(String id) { return sourceView(requireSource(id)); }
     private List<Map<String, Object>> referencesLocal(String id) { return referenceViews(requireSource(id)); }
 
@@ -866,7 +864,7 @@ public final class Platform implements AutoCloseable {
             return Map.of("ok", false, "reason", reason);
         }
         services.versions.recordLive(probe.major());
-        if (candidate.revision != null && !catalogRead(current -> current.sources.stream()
+        if (candidate.revision != null && !catalogRead(current -> current.state.sources.stream()
                 .anyMatch(source -> source.id.equals(existingId) && source.configVersion == candidate.revision))) {
             return Map.of("ok", false, "reason", "连接测试期间数据源配置已变化，请重新测试");
         }
@@ -885,7 +883,7 @@ public final class Platform implements AutoCloseable {
         Source source = new Source(id(), draft, now());
         source.passwordCipher = services.secrets.encrypt(draft.password());
         proofs.apply(source, draft, TAIPEI, STAMP);
-        sources.add(source);
+        state.sources.add(source);
         note("datasource.create", source.name, source.status);
         save();
         return sourceView(source);
@@ -928,14 +926,14 @@ public final class Platform implements AutoCloseable {
                 source.forceStale = false;
             }
         }
-        List<Endpoint> previousEndpoints = new ArrayList<>(endpoints);
-        sources.set(sources.indexOf(previous), source);
+        List<Endpoint> previousEndpoints = new ArrayList<>(state.endpoints);
+        state.sources.set(state.sources.indexOf(previous), source);
         try {
             if (materialChanged) detachPublishedDrafts(id);
             save();
         } catch (RuntimeException error) {
-            sources.set(sources.indexOf(source), previous);
-            endpoints.clear(); endpoints.addAll(previousEndpoints);
+            state.sources.set(state.sources.indexOf(source), previous);
+            state.endpoints.clear(); state.endpoints.addAll(previousEndpoints);
             throw error;
         }
         note("datasource.update", source.name, source.status);
@@ -944,8 +942,8 @@ public final class Platform implements AutoCloseable {
 
     /** A changed source must not give an already archived logical revision a different frozen configuration. */
     private void detachPublishedDrafts(String sourceId) {
-        for (int index = 0; index < endpoints.size(); index++) {
-            Endpoint previous = endpoints.get(index);
+        for (int index = 0; index < state.endpoints.size(); index++) {
+            Endpoint previous = state.endpoints.get(index);
             if (!Objects.equals(sourceId, previous.datasourceId)
                     || RevisionHistory.find(previous, previous.revisionId) == null) continue;
             Endpoint endpoint = endpointNode(services.mapper.valueToTree(endpointRecord(previous)));
@@ -961,7 +959,7 @@ public final class Platform implements AutoCloseable {
             endpoint.testedSourceVersion = null;
             endpoint.outputFields = List.of();
             endpoint.lastTest = null;
-            endpoints.set(index, endpoint);
+            state.endpoints.set(index, endpoint);
         }
     }
 
@@ -991,14 +989,14 @@ public final class Platform implements AutoCloseable {
         source.status = "stale";
         source.invalidatedAt = Instant.now();
         source.updatedAt = now();
-        List<Endpoint> previousEndpoints = new ArrayList<>(endpoints);
-        sources.set(sources.indexOf(previous), source);
+        List<Endpoint> previousEndpoints = new ArrayList<>(state.endpoints);
+        state.sources.set(state.sources.indexOf(previous), source);
         try {
             detachPublishedDrafts(id);
             save();
         } catch (RuntimeException error) {
-            sources.set(sources.indexOf(source), previous);
-            endpoints.clear(); endpoints.addAll(previousEndpoints);
+            state.sources.set(state.sources.indexOf(source), previous);
+            state.endpoints.clear(); state.endpoints.addAll(previousEndpoints);
             throw error;
         }
         note("datasource.invalidateActive", source.name, "stale");
@@ -1017,7 +1015,7 @@ public final class Platform implements AutoCloseable {
             throw RuleException.conflict("SQL 资产或流程修订仍引用此数据源",Map.of("deleted",false,"references",refs));
         if (!refs.isEmpty() && !force) throw RuleException.conflict("还有接口在用这个数据源", Map.of("deleted", false, "references", refs));
         if (force) {
-            for (Endpoint endpoint : endpoints) {
+            for (Endpoint endpoint : state.endpoints) {
                 if (id.equals(endpoint.datasourceId)) {
                     endpoint.datasourceId = null;
                     endpoint.agentContext = null;
@@ -1029,7 +1027,7 @@ public final class Platform implements AutoCloseable {
                 }
             }
         }
-        sources.remove(source);
+        state.sources.remove(source);
         note("datasource.delete", source.name, force ? "forced" : "deleted");
         save();
         return Map.of("deleted", true, "references", refs);
@@ -1037,7 +1035,7 @@ public final class Platform implements AutoCloseable {
 
     private List<Map<String, Object>> listEndpointsLocal(String appId) {
         requireApp(appId);
-        return endpoints.stream().filter(endpoint -> endpoint.appId.equals(appId)).map(this::endpointSummary).toList();
+        return state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(appId)).map(this::endpointSummary).toList();
     }
 
     private Map<String, Object> getEndpointLocal(String appId, String id) { return endpointView(requireEndpoint(appId, id)); }
@@ -1048,7 +1046,7 @@ public final class Platform implements AutoCloseable {
         endpoint.revisionId = id();
         endpoint.revisionNumber = null;
         endpoint.revisionSeq = 0L;
-        endpoints.add(endpoint);
+        state.endpoints.add(endpoint);
         note("endpoint.create", endpoint.name, endpoint.testStatus);
         save();
         return endpointView(endpoint);
@@ -1089,9 +1087,9 @@ public final class Platform implements AutoCloseable {
             next.lastTest = current.lastTest;
         }
         next.rowVersion = updatedVersion;
-        int currentIndex = endpoints.indexOf(current);
-        endpoints.set(currentIndex, next);
-        try { save(); } catch (RuntimeException error) { endpoints.set(currentIndex, current); throw error; }
+        int currentIndex = state.endpoints.indexOf(current);
+        state.endpoints.set(currentIndex, next);
+        try { save(); } catch (RuntimeException error) { state.endpoints.set(currentIndex, current); throw error; }
         note("endpoint.update", next.name, next.testStatus);
         Map<String, Object> view = endpointView(next);
         boolean draftDiffers = next.published && next.publishedStamp != null && !publishedConfigMatches(next);
@@ -1104,10 +1102,10 @@ public final class Platform implements AutoCloseable {
     private synchronized void deleteEndpointLocal(String appId, String id) {
         Endpoint endpoint = requireEndpoint(appId, id);
         String publishedPath = publishedRoutePath(endpoint);
-        int index = endpoints.indexOf(endpoint);
-        endpoints.remove(endpoint);
+        int index = state.endpoints.indexOf(endpoint);
+        state.endpoints.remove(endpoint);
         try { save(); }
-        catch (RuntimeException error) { endpoints.add(index, endpoint); throw error; }
+        catch (RuntimeException error) { state.endpoints.add(index, endpoint); throw error; }
         markCacheInvalidate(publishedPath);
         note("endpoint.delete", endpoint.name, "deleted");
     }
@@ -1182,7 +1180,7 @@ public final class Platform implements AutoCloseable {
                 endpoint.jsonExample, datasourceId, params, response, "script", null, null, routeMode, routeStatus, routeTransport));
         Endpoint current = requireEndpoint(appId, id);
         boolean matchesSaved = Objects.equals(current.revisionId, endpoint.revisionId)
-                && (pureScript("script", sql, response.responseScript()) || sources.stream().anyMatch(item -> item.id.equals(datasourceId) && item.configVersion == testedSourceVersion && "connected".equals(item.status)))
+                && (pureScript("script", sql, response.responseScript()) || state.sources.stream().anyMatch(item -> item.id.equals(datasourceId) && item.configVersion == testedSourceVersion && "connected".equals(item.status)))
                 && draftStamp.equals(ConfigFingerprint.of(current))
                 && response.equals(endpoint.responseConfig())
                 && !body.path("draft").asBoolean(false)
@@ -1346,9 +1344,9 @@ public final class Platform implements AutoCloseable {
         endpoint.testedRevisionNumber = null;
         endpoint.rowVersion = updatedVersion;
         endpoint.updatedAt = now();
-        int currentIndex = endpoints.indexOf(previous);
-        endpoints.set(currentIndex, endpoint);
-        try { save(); } catch (RuntimeException error) { endpoints.set(currentIndex, previous); throw error; }
+        int currentIndex = state.endpoints.indexOf(previous);
+        state.endpoints.set(currentIndex, endpoint);
+        try { save(); } catch (RuntimeException error) { state.endpoints.set(currentIndex, previous); throw error; }
         note("endpoint.rollback", endpoint.name, "from:" + targetRev + "->draft:" + endpoint.revisionId);
         Map<String, Object> view = endpointView(endpoint);
         view.put("ok", true);
@@ -1404,13 +1402,13 @@ public final class Platform implements AutoCloseable {
         ensureRoutesUnique();
         String callUrl = buildCallUrl(next);
         String requestPath = publishedRoutePath(next);
-        int currentIndex = endpoints.indexOf(previous);
-        endpoints.set(currentIndex, next);
+        int currentIndex = state.endpoints.indexOf(previous);
+        state.endpoints.set(currentIndex, next);
         try {
             markCacheRefresh(requestPath);
             save();
         } catch (RuntimeException error) {
-            endpoints.set(currentIndex, previous);
+            state.endpoints.set(currentIndex, previous);
             throw error;
         }
         note("endpoint.rollback-publish", next.name, "from:" + targetRev + "->" + next.revisionId);
@@ -1477,7 +1475,7 @@ public final class Platform implements AutoCloseable {
         String frozenName = snap.frozenSource != null && snap.frozenSource.path("name").isString() ? snap.frozenSource.path("name").asString().trim() : "";
         String liveName = "";
         if (snap.datasourceId != null) {
-            liveName = sources.stream().filter(source -> source.id.equals(snap.datasourceId)).map(source -> source.name).findFirst().orElse("");
+            liveName = state.sources.stream().filter(source -> source.id.equals(snap.datasourceId)).map(source -> source.name).findFirst().orElse("");
         }
         String datasourceName = !frozenName.isEmpty() ? frozenName : liveName;
         Source source = null;
@@ -1749,7 +1747,7 @@ public final class Platform implements AutoCloseable {
         }
         boolean missingSnap = false;
         Endpoint unpublished = null;
-        for (Endpoint item : endpoints) {
+        for (Endpoint item : state.endpoints) {
             App app = requireApp(item.appId);
             String draftPath = EndpointRoutePolicy.requestPath(app.code, item.pathMode, item.path);
             String publishedPath = item.publishedSnapshot == null ? null : EndpointRoutePolicy.requestPath(app.code, item.publishedSnapshot.pathMode, item.publishedSnapshot.path);
@@ -1772,7 +1770,7 @@ public final class Platform implements AutoCloseable {
     }
 
     private PublishedRoutes.Choice choose(com.lingye.server.http.InvocationChannel channel, String httpMethod, String requestPath) {
-        return PublishedRoutes.choose(endpoints, appId -> requireApp(appId).code, channel, httpMethod, requestPath);
+        return PublishedRoutes.choose(state.endpoints, appId -> requireApp(appId).code, channel, httpMethod, requestPath);
     }
 
     private InvocationResponse missingInterface() {
@@ -1817,12 +1815,12 @@ public final class Platform implements AutoCloseable {
     }
 
     private synchronized boolean publishedHit(String httpMethod, String rawPath) {
-        return PublishedRoutes.exists(endpoints, appId -> requireApp(appId).code, httpMethod, rawPath);
+        return PublishedRoutes.exists(state.endpoints, appId -> requireApp(appId).code, httpMethod, rawPath);
     }
 
     private void ensureRoutesUnique() {
         Map<String, String> seen = new LinkedHashMap<>();
-        for (Endpoint endpoint : endpoints) {
+        for (Endpoint endpoint : state.endpoints) {
             if (!endpoint.published || endpoint.publishedSnapshot == null) continue;
             PublishedSnapshot snap = endpoint.publishedSnapshot;
             String key = snap.method.toUpperCase(java.util.Locale.ROOT) + " " + EndpointRoutePolicy.requestPath(requireApp(endpoint.appId).code, snap.pathMode, snap.path);
@@ -1886,9 +1884,9 @@ public final class Platform implements AutoCloseable {
         if (slash <= 0 || slash == appCodeAndPath.length() - 1) return null;
         String code = appCodeAndPath.substring(0, slash);
         String endpointPath = appCodeAndPath.substring(slash);
-        App app = apps.stream().filter(item -> item.code.equals(code)).findFirst().orElse(null);
+        App app = state.apps.stream().filter(item -> item.code.equals(code)).findFirst().orElse(null);
         if (app == null) return null;
-        List<Endpoint> live = endpoints.stream().filter(item -> item.appId.equals(app.id) && item.published && item.publishedSnapshot != null && item.publishedSnapshot.path.equals(endpointPath)).toList();
+        List<Endpoint> live = state.endpoints.stream().filter(item -> item.appId.equals(app.id) && item.published && item.publishedSnapshot != null && item.publishedSnapshot.path.equals(endpointPath)).toList();
         return live.size() == 1 ? live.get(0) : null;
     }
 
@@ -2500,7 +2498,7 @@ public final class Platform implements AutoCloseable {
     private Map<String, Object> appView(App app) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("rowVersion", app.rowVersion);
-        view.put("id", app.id); view.put("name", app.name); view.put("code", app.code); view.put("endpointCount", endpoints.stream().filter(endpoint -> endpoint.appId.equals(app.id)).count()); view.put("createdAt", app.createdAt); view.put("updatedAt", app.updatedAt);
+        view.put("id", app.id); view.put("name", app.name); view.put("code", app.code); view.put("endpointCount", state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(app.id)).count()); view.put("createdAt", app.createdAt); view.put("updatedAt", app.updatedAt);
         return view;
     }
 
@@ -2508,7 +2506,7 @@ public final class Platform implements AutoCloseable {
 
     private List<Map<String, Object>> referenceViews(Source source) {
         List<Map<String, Object>> refs = new ArrayList<>();
-        for (Endpoint endpoint : endpoints) {
+        for (Endpoint endpoint : state.endpoints) {
             App app = requireApp(endpoint.appId);
             if(source.id.equals(endpoint.datasourceId))refs.add(Map.of("appId",app.id,"appName",app.name,"endpointId",endpoint.id,"endpointName",endpoint.name,"path",endpoint.path,"mode",endpoint.mode,"kind","draft"));
             List<PublishedSnapshot> snapshots=new ArrayList<>(endpoint.revisionHistory);
@@ -2526,7 +2524,7 @@ public final class Platform implements AutoCloseable {
     private boolean hasCurrentTest(Endpoint endpoint) {
         return "passed".equals(endpoint.testStatus) && endpoint.testedRevisionId != null
                 && endpoint.testedRevisionId.equals(endpoint.revisionId) && endpoint.testedSourceVersion != null
-                && (pureScript(endpoint.mode, endpoint.sql, endpoint.responseScript) || sources.stream().anyMatch(source -> source.id.equals(endpoint.datasourceId)
+                && (pureScript(endpoint.mode, endpoint.sql, endpoint.responseScript) || state.sources.stream().anyMatch(source -> source.id.equals(endpoint.datasourceId)
                     && "connected".equals(source.status) && source.configVersion == endpoint.testedSourceVersion))
                 && (!usesHttp(endpoint.responseConfig()) || currentHttpProof(endpoint));
     }
@@ -2538,7 +2536,7 @@ public final class Platform implements AutoCloseable {
         putRoute(view, endpoint);
         String datasourceName = "";
         if (endpoint.datasourceId != null) {
-            datasourceName = sources.stream().filter(source -> source.id.equals(endpoint.datasourceId)).map(source -> source.name).findFirst().orElse("");
+            datasourceName = state.sources.stream().filter(source -> source.id.equals(endpoint.datasourceId)).map(source -> source.name).findFirst().orElse("");
         }
         view.put("datasourceName", datasourceName);
         view.put("testStatus", endpoint.testStatus);
@@ -2641,7 +2639,7 @@ public final class Platform implements AutoCloseable {
         return contract;
     }
 
-    private App requireApp(String id) { return apps.stream().filter(app -> app.id.equals(id)).findFirst().orElseThrow(() -> RuleException.notFound("应用不存在")); }
+    private App requireApp(String id) { return state.requireApp(id); }
     private synchronized Endpoint testConfiguration(String appId, String id) {
         Endpoint current = requireEndpoint(appId, id);
         Endpoint copy = new Endpoint(current.id,current.appId,current.name,current.path,current.method,current.contentType,
@@ -2670,12 +2668,12 @@ public final class Platform implements AutoCloseable {
                 services.secrets.decrypt(source.passwordCipher), DatasourceRules.parseOptions(source.options));
     }
 
-    private Source requireSource(String id) { return sources.stream().filter(source -> source.id.equals(id)).findFirst().orElseThrow(() -> RuleException.notFound("数据源不存在")); }
-    private Endpoint requireEndpoint(String appId, String id) { requireApp(appId); return endpoints.stream().filter(endpoint -> endpoint.appId.equals(appId) && endpoint.id.equals(id)).findFirst().orElseThrow(() -> RuleException.notFound("接口不存在")); }
+    private Source requireSource(String id) { return state.requireSource(id); }
+    private Endpoint requireEndpoint(String appId, String id) { requireApp(appId); return state.endpoints.stream().filter(endpoint -> endpoint.appId.equals(appId) && endpoint.id.equals(id)).findFirst().orElseThrow(() -> RuleException.notFound("接口不存在")); }
         private String requiredCode(JsonNode body, String ignoreId) {
         String code = body.path("code").asString("").trim();
         if (!code.matches("[A-Za-z][A-Za-z0-9_-]*")) throw RuleException.bad("标识要用字母开头，只能含字母、数字、下划线和中划线", "code");
-        if (apps.stream().anyMatch(app -> app.code.equals(code) && (ignoreId == null || !app.id.equals(ignoreId)))) throw RuleException.bad("标识已存在", "code");
+        if (state.apps.stream().anyMatch(app -> app.code.equals(code) && (ignoreId == null || !app.id.equals(ignoreId)))) throw RuleException.bad("标识已存在", "code");
         return code;
     }
 
@@ -2690,14 +2688,14 @@ public final class Platform implements AutoCloseable {
     }
 
     private void loadRoot(ObjectNode root) {
-        catalogExtras = root.deepCopy();
-        apps.clear(); sources.clear(); endpoints.clear();
+        state.extras = root.deepCopy();
+        state.clear();
         for (JsonNode node : root.path("apps")) {
-            apps.add(CatalogCodec.readApp(node));
+            state.apps.add(CatalogCodec.readApp(node));
         }
         for (JsonNode node : root.path("sources")) {
             Source source = sourceNode(node);
-            sources.add(source);
+            state.sources.add(source);
         }
         for (JsonNode node : root.path("endpoints")) {
             Endpoint endpoint = endpointNode(node);
@@ -2706,7 +2704,7 @@ public final class Platform implements AutoCloseable {
                 endpoint.publishedSnapshot = CatalogCodec.freezeLegacyResultCodes(endpoint, endpoint.publishedSnapshot);
             }
             RevisionHistory.assignNumbers(endpoint);
-            endpoints.add(endpoint);
+            state.endpoints.add(endpoint);
         }
     }
 
@@ -2774,8 +2772,8 @@ public final class Platform implements AutoCloseable {
 
     private synchronized Set<String> livePoolKeys() {
         Set<String> keys = new java.util.HashSet<>();
-        for (Source source : sources) keys.add(source.id + "@" + source.configVersion);
-        for (Endpoint endpoint : endpoints) if (endpoint.published && endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.frozenSource != null) {
+        for (Source source : state.sources) keys.add(source.id + "@" + source.configVersion);
+        for (Endpoint endpoint : state.endpoints) if (endpoint.published && endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.frozenSource != null) {
             JsonNode frozen = endpoint.publishedSnapshot.frozenSource;
             keys.add(frozen.path("id").asString() + "@" + frozen.path("configVersion").asLong(1));
         }
@@ -2785,14 +2783,14 @@ public final class Platform implements AutoCloseable {
 
     private void save() {
         try {
-            ObjectNode root = catalogExtras == null ? services.mapper.createObjectNode() : catalogExtras.deepCopy();
+            ObjectNode root = state.extras == null ? services.mapper.createObjectNode() : state.extras.deepCopy();
             root.put("schemaVersion", 2);
             ArrayNode appNodes = root.putArray("apps");
-            for (App app : apps) CatalogCodec.writeApp(appNodes, app);
+            for (App app : state.apps) CatalogCodec.writeApp(appNodes, app);
             ArrayNode sourceNodes = root.putArray("sources");
-            for (Source source : sources) CatalogCodec.writeSource(sourceNodes, source);
+            for (Source source : state.sources) CatalogCodec.writeSource(sourceNodes, source);
             ArrayNode endpointNodes = root.putArray("endpoints");
-            for (Endpoint endpoint : endpoints) endpointNodes.add(services.mapper.valueToTree(endpointRecord(endpoint)));
+            for (Endpoint endpoint : state.endpoints) endpointNodes.add(services.mapper.valueToTree(endpointRecord(endpoint)));
             (callOwner == null ? this : callOwner).services.pools.retainKeys(livePoolKeys());
             if (catalogSession != null) catalogSession.save(root);
             else Files.writeString(services.file, services.mapper.writeValueAsString(root));
@@ -2959,11 +2957,8 @@ public final class Platform implements AutoCloseable {
     public Map<String, Object> testRevision(String appId, String endpointId, String revisionId, JsonNode body, String requestId) {
         return executionOperation(request -> request.testRevisionLocal(appId, endpointId, revisionId, body, requestId));
     }
-    private ArrayNode sqlAssets() {
-        if(catalogExtras==null)catalogExtras=services.mapper.createObjectNode();
-        if(!catalogExtras.path("sqlAssets").isArray())catalogExtras.putArray("sqlAssets");
-        return (ArrayNode)catalogExtras.get("sqlAssets");
-    }
+    private ArrayNode sqlAssets() { return state.sqlAssets(); }
+
     private void validateAssetSource(JsonNode body) {
         Source source=requireSource(body.path("datasourceId").asString());
         if(!"connected".equals(source.status))throw RuleException.bad("数据源还没连接成功");
@@ -2976,7 +2971,7 @@ public final class Platform implements AutoCloseable {
     private boolean usesAsset(JsonNode workflow,String code) {if(workflow==null)return false;for(JsonNode step:workflow.path("steps"))if(code.equals(step.path("sqlAssetCode").asString()))return true;return false;}
     private List<Map<String,Object>> assetReferences(String appId,String id) {
         String code=SqlAssetLibrary.get(sqlAssets(),appId,id).path("code").asString();List<Map<String,Object>> refs=new ArrayList<>();
-        for(Endpoint e:endpoints)if(e.appId.equals(appId)){
+        for(Endpoint e:state.endpoints)if(e.appId.equals(appId)){
             if(usesAsset(e.workflow,code))refs.add(Map.of("endpointId",e.id,"name",e.name,"revisionId",e.revisionId,"kind","draft"));
             if(e.publishedSnapshot!=null&&usesAsset(e.publishedSnapshot.workflow,code))refs.add(Map.of("endpointId",e.id,"name",e.name,"revisionId",e.publishedSnapshot.revisionId,"kind","published"));
             for(PublishedSnapshot r:e.revisionHistory)if(usesAsset(r.workflow,code))refs.add(Map.of("endpointId",e.id,"name",e.name,"revisionId",r.revisionId,"kind","history"));
@@ -3010,7 +3005,7 @@ public final class Platform implements AutoCloseable {
         String requestPath=EndpointRoutePolicy.requestPath(requireApp(appId).code,temporary.pathMode,temporary.path);
         var result=workflowTestResult(executeWorkflowTest(temporary.frozenWorkflow,new WorkflowEngine.Request(requestBody,query,payload(body.path("headers")),ExecutionResults.workflowContext(requestId,temporary.method,requestPath)),new ScriptExecutor.Limits(temporary.timeoutSec,temporary.maxReturnRows,temporary.maxAffectedRows),source,temporary.responseEncoding,deadline),temporary.successHttpStatus);
         return catalogOperation(()->{synchronized(this){Endpoint current=requireEndpoint(appId,id);
-            boolean matches=Objects.equals(current.revisionId,saved.revisionId)&&ConfigFingerprint.of(temporary).equals(ConfigFingerprint.of(current))&&!body.path("draft").asBoolean(false)&&(!body.has("revisionId")||saved.revisionId.equals(body.path("revisionId").asString()))&&sources.stream().anyMatch(s->s.id.equals(temporary.datasourceId)&&s.configVersion==version&&"connected".equals(s.status));
+            boolean matches=Objects.equals(current.revisionId,saved.revisionId)&&ConfigFingerprint.of(temporary).equals(ConfigFingerprint.of(current))&&!body.path("draft").asBoolean(false)&&(!body.has("revisionId")||saved.revisionId.equals(body.path("revisionId").asString()))&&state.sources.stream().anyMatch(s->s.id.equals(temporary.datasourceId)&&s.configVersion==version&&"connected".equals(s.status));
             result.put("draft",!matches);result.put("revisionId",saved.revisionId);result.put("revisionNumber",saved.revisionNumber);result.put("testedRevisionId",matches?current.revisionId:null);result.put("testedRevisionNumber",matches?current.revisionNumber:null);
             if(matches){current.testStatus=String.valueOf(result.get("outcome"));current.testedAt=String.valueOf(result.get("testedAt"));current.testedRevisionId=current.revisionId;current.testedRevisionNumber=current.revisionNumber;current.testedStamp=current.revisionId;current.testedSourceVersion=version;
                 Map<String,Object> summary=new LinkedHashMap<>(result);summary.remove("responsePreview");summary.remove("workflowSteps");current.lastTest=services.mapper.writeValueAsString(summary);save();}
