@@ -1,4 +1,4 @@
-# Build the existing agy-owned Vue console without changing its source.
+# Build the existing Vue console without changing its source.
 FROM node:22-alpine AS build
 WORKDIR /build
 COPY agent-console/package.json agent-console/package-lock.json ./
