@@ -1,8 +1,14 @@
 package com.lingye.server.contract;
 
 import com.lingye.server.RuleException;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 接口配置字段的解析与规范化。保存（endpointFrom）与测试（testEndpointLocal）必须走同一组函数，
@@ -11,6 +17,7 @@ import tools.jackson.databind.JsonNode;
  */
 final class EndpointFields {
     static final Set<String> METHODS = Set.of("GET", "POST", "PUT", "DELETE");
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private EndpointFields() {}
 
@@ -47,4 +54,63 @@ final class EndpointFields {
     static int maxReturnRows(JsonNode body, Integer current) { return number(body, "maxReturnRows", current == null ? 1000 : current, 1, 100_000, "返回条数"); }
 
     static int maxAffectedRows(JsonNode body, Integer current) { return number(body, "maxAffectedRows", current == null ? 1 : current, 1, 100_000, "影响行数"); }
+
+    /** Selected table identifiers are editor-only context, not executable configuration. */
+    static ArrayNode selectedTables(JsonNode input) {
+        ArrayNode normalized = JSON.createArrayNode();
+        if (input == null || input.isNull()) return normalized;
+        if (!input.isArray() || input.size() > 100) throw RuleException.field("selectedTables", "数据表选择必须是数组，最多 100 张表");
+        Set<String> seen = new HashSet<>();
+        for (JsonNode table : input) {
+            if (!table.isObject() || !table.path("schema").isString() || !table.path("name").isString())
+                throw RuleException.field("selectedTables", "每张表需要 schema 和 name");
+            String schema = table.path("schema").asString(), name = table.path("name").asString();
+            if (schema.isEmpty() || name.isEmpty() || schema.length() > 256 || name.length() > 256 || schema.indexOf('\0') >= 0 || name.indexOf('\0') >= 0)
+                throw RuleException.field("selectedTables", "数据表标识不合法");
+            if (seen.add(schema + "\0" + name)) normalized.addObject().put("schema", schema).put("name", name);
+        }
+        return normalized;
+    }
+
+    /** Bounded editor-only requirements; never part of a runtime revision or published contract. */
+    static ObjectNode agentContext(JsonNode input, String datasourceId) {
+        if (input == null || input.isNull() || datasourceId == null) return null;
+        if (!input.isObject() || JSON.writeValueAsBytes(input).length > 65536)
+            throw RuleException.field("agentContext", "Agent 需求必须为不超过 64 KiB 的对象");
+        for (var entry : input.properties()) if (!Set.of("schemaVersion", "datasourceId", "requirements", "relations").contains(entry.getKey()))
+            throw RuleException.field("agentContext", "Agent 需求包含不支持的字段");
+        if (!input.path("schemaVersion").isIntegralNumber() || input.path("schemaVersion").asInt() != 1 || !input.path("datasourceId").isString())
+            throw RuleException.field("agentContext", "Agent 需求版本或数据源不合法");
+        if (!datasourceId.equals(input.path("datasourceId").asString())) return null;
+        JsonNode requirements = input.path("requirements");
+        if (!requirements.isObject()) throw RuleException.field("agentContext", "Agent 需求摘要必须为对象");
+        for (var entry : requirements.properties()) if (!Set.of("businessLogic", "inputs", "outputs").contains(entry.getKey()))
+            throw RuleException.field("agentContext", "Agent 需求摘要包含不支持的字段");
+        if (!requirements.path("businessLogic").isString() || requirements.path("businessLogic").asString().getBytes(StandardCharsets.UTF_8).length > 16384)
+            throw RuleException.field("agentContext", "业务逻辑说明不能超过 16 KiB");
+        for (JsonNode list : List.of(input.path("relations"), requirements.path("inputs"), requirements.path("outputs"))) {
+            if (!list.isArray() || list.size() > 100) throw RuleException.field("agentContext", "需求列表必须是最多 100 项的文本数组");
+            for (JsonNode item : list) if (!item.isString() || item.asString().getBytes(StandardCharsets.UTF_8).length > 4096)
+                throw RuleException.field("agentContext", "每条需求说明不能超过 4 KiB");
+        }
+        return ((ObjectNode) input).deepCopy();
+    }
+
+    /** Editor input is saved independently of executable configuration and public request examples. */
+    static ObjectNode testInput(JsonNode input) {
+        if (input == null || input.isNull()) return null;
+        if (!input.isObject()) throw RuleException.field("testInput", "测试输入必须是 JSON 对象");
+        ObjectNode normalized = JSON.createObjectNode();
+        for (String key : List.of("payload", "headers", "query")) {
+            JsonNode value = input.get(key);
+            if (value == null) value = JSON.createObjectNode();
+            if (!value.isObject()) throw RuleException.field("testInput." + key, "测试输入的 " + key + " 必须是 JSON 对象");
+            if ("headers".equals(key)) for (var header : value.properties()) {
+                if (!header.getValue().isString())
+                    throw RuleException.field("testInput.headers." + header.getKey(), "测试请求头的值必须是字符串");
+            }
+            normalized.set(key, value.deepCopy());
+        }
+        return normalized;
+    }
 }

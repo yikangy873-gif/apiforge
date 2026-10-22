@@ -72,6 +72,8 @@ public final class Platform implements AutoCloseable {
     final CatalogState state = new CatalogState();
     /** 基于本实例目录状态的只读视图。 */
     final EndpointViews views;
+    /** 本实例目录状态与根节点之间的读写。 */
+    final CatalogStore store;
     /** 请求视图专用：指回主实例（调用日志、幂等等归主实例所有）与本次请求开始时刻；主实例上为空。 */
     private Platform callOwner;
     private long executionStartedNanos;
@@ -99,6 +101,7 @@ public final class Platform implements AutoCloseable {
                     com.lingye.server.transform.GroovyHttpClient.Settings httpSettings) {
         this.services = new PlatformServices();
         this.views = new EndpointViews(services, state);
+        this.store = new CatalogStore(services, state, views, this::sourceSnapshot);
         services.repository = repository;
         services.businessSettings = businessSettings;
         services.sourceAdmission = new SourceAdmission(businessSettings.admission());
@@ -145,7 +148,7 @@ public final class Platform implements AutoCloseable {
             initializedCallLogs = services.callLogs;
             services.callLogQueries = new CallLogQueries(services.callLogs, services.mapper);
             if (repository == null) load();
-            else try (var transaction = repository.beginRead()) { loadRoot(transaction.read()); transaction.commit(); }
+            else try (var transaction = repository.beginRead()) { store.loadRoot(transaction.read()); transaction.commit(); }
             if (services.routeRecovery != null) services.routeRecovery.start();
         } catch (RuleException e) {
             try { if (initializedRecovery != null) initializedRecovery.close(); } catch (Exception shutdown) { e.addSuppressed(shutdown); }
@@ -171,9 +174,10 @@ public final class Platform implements AutoCloseable {
     private Platform(Platform owner, ObjectNode root, long started) {
         this.services = owner.services;
         this.views = new EndpointViews(services, state);
+        this.store = new CatalogStore(services, state, views, this::sourceSnapshot);
         this.callOwner = owner.callOwner == null ? owner : owner.callOwner;
         this.executionStartedNanos = started;
-        loadRoot(root);
+        store.loadRoot(root);
     }
 
     public static Platform open(Path dataDir) {
@@ -222,7 +226,7 @@ public final class Platform implements AutoCloseable {
         T result;
         try (var transaction = services.repository.begin()) {
             catalogSession = transaction;
-            loadRoot(transaction.read());
+            store.loadRoot(transaction.read());
             result = action.get();
             if (services.routeRecovery != null) services.routeRecovery.beforeCommit(transaction, journal);
             transaction.commit();
@@ -670,7 +674,7 @@ public final class Platform implements AutoCloseable {
             Endpoint previous = state.endpoints.get(index);
             if (!Objects.equals(sourceId, previous.datasourceId)
                     || RevisionHistory.find(previous, previous.revisionId) == null) continue;
-            Endpoint endpoint = endpointNode(services.mapper.valueToTree(endpointRecord(previous)));
+            Endpoint endpoint = store.endpointNode(services.mapper.valueToTree(store.endpointRecord(previous)));
             endpoint.rowVersion = RowVersions.next(previous.rowVersion);
             endpoint.revisionId = id();
             endpoint.revisionNumber = null;
@@ -977,13 +981,13 @@ public final class Platform implements AutoCloseable {
                 // Retrying an already published revision reuses its existing number.
                 if (endpoint.revisionNumber == null) endpoint.revisionNumber = RevisionHistory.allocateNext(endpoint);
                 endpoint.testedRevisionNumber = endpoint.revisionNumber;
-                RevisionHistory.remember(endpoint, endpoint.revisionId, () -> snapshotOf(endpoint)); // 发布瞬间归档当前修订
+                RevisionHistory.remember(endpoint, endpoint.revisionId, () -> store.snapshotOf(endpoint)); // 发布瞬间归档当前修订
                 endpoint.published = true;
                 endpoint.publishedAt = now();
                 endpoint.publishedStamp = ConfigFingerprint.of(endpoint);
                 endpoint.publishedRevisionId = endpoint.revisionId;
                 endpoint.publishedRevisionNumber = endpoint.revisionNumber;
-                endpoint.publishedSnapshot = snapshotOf(endpoint);
+                endpoint.publishedSnapshot = store.snapshotOf(endpoint);
                 endpoint.updatedAt = endpoint.publishedAt;
                 ensureRoutesUnique();
                 callUrl = views.buildCallUrl(endpoint);
@@ -1060,7 +1064,7 @@ public final class Platform implements AutoCloseable {
             throw RuleException.notFound("找不到修订 " + targetRev);
         }
         Endpoint previous = endpoint;
-        endpoint = endpointNode(services.mapper.valueToTree(endpointRecord(previous)));
+        endpoint = store.endpointNode(services.mapper.valueToTree(store.endpointRecord(previous)));
         // 被覆盖的未发布草稿不归档。只有已保留的历史或已发布快照能成为回退来源。
         Long fromNumber = snap.revisionNumber;
         applySnapshotAsNewDraft(endpoint, snap);
@@ -1104,7 +1108,7 @@ public final class Platform implements AutoCloseable {
         if (target == null) throw RuleException.notFound("找不到修订 " + targetRev);
 
         Endpoint previous = current;
-        Endpoint next = endpointNode(services.mapper.valueToTree(endpointRecord(previous)));
+        Endpoint next = store.endpointNode(services.mapper.valueToTree(store.endpointRecord(previous)));
         applySnapshotAsNewDraft(next, target);
         next.revisionNumber = RevisionHistory.allocateNext(next);
         next.testStatus = "passed";
@@ -1119,10 +1123,10 @@ public final class Platform implements AutoCloseable {
         next.publishedStamp = ConfigFingerprint.of(next);
         next.publishedRevisionId = next.revisionId;
         next.publishedRevisionNumber = next.revisionNumber;
-        next.publishedSnapshot = snapshotOf(next);
+        next.publishedSnapshot = store.snapshotOf(next);
         next.updatedAt = next.publishedAt;
         next.rowVersion = updatedVersion;
-        RevisionHistory.remember(next, next.revisionId, () -> snapshotOf(next));
+        RevisionHistory.remember(next, next.revisionId, () -> store.snapshotOf(next));
         ensureRoutesUnique();
         String callUrl = views.buildCallUrl(next);
         String requestPath = views.publishedRoutePath(next);
@@ -1162,7 +1166,7 @@ public final class Platform implements AutoCloseable {
             rows.add(RevisionHistory.summary(endpoint.publishedSnapshot, true, false, appCode));
         }
         if (endpoint.revisionId != null && seen.add(endpoint.revisionId)) {
-            rows.add(RevisionHistory.summary(snapshotOf(endpoint), endpoint.revisionId.equals(endpoint.publishedRevisionId), true, appCode));
+            rows.add(RevisionHistory.summary(store.snapshotOf(endpoint), endpoint.revisionId.equals(endpoint.publishedRevisionId), true, appCode));
         }
         return rows;
     }
@@ -1662,39 +1666,7 @@ public final class Platform implements AutoCloseable {
         endpoint.lastTest = null;
     }
 
-    private PublishedSnapshot snapshotOf(Endpoint endpoint) { return snapshotOf(endpoint, ConfigFingerprint.of(endpoint)); }
 
-    private PublishedSnapshot snapshotOf(Endpoint endpoint, String stamp) {
-        PublishedSnapshot snapshot = new PublishedSnapshot(
-                endpoint.revisionId,
-                stamp,
-                endpoint.method,
-                endpoint.path,
-                endpoint.contentType,
-                endpoint.datasourceId,
-                endpoint.sql,
-                List.copyOf(endpoint.params),
-                endpoint.timeoutSec,
-                endpoint.maxReturnRows,
-                endpoint.maxAffectedRows,
-                endpoint.responseShape,
-                endpoint.responseTemplate == null ? "" : endpoint.responseTemplate,
-                endpoint.successCode,
-                endpoint.successMessage,
-                endpoint.failureCode,
-                endpoint.failureMessage,
-                endpoint.jsonExample == null ? "" : endpoint.jsonExample,
-                endpoint.responseEncoding
-        );
-        snapshot.responseScript=endpoint.responseScript;
-        snapshot.mode=endpoint.mode; snapshot.workflow=endpoint.workflow; snapshot.responseMapping=endpoint.responseMapping; snapshot.frozenWorkflow=endpoint.frozenWorkflow;
-        snapshot.pathMode = endpoint.pathMode == null || endpoint.pathMode.isBlank() ? EndpointRoutePolicy.PREFIXED : endpoint.pathMode;
-        snapshot.successHttpStatus = endpoint.successHttpStatus == 0 ? 200 : endpoint.successHttpStatus;
-        snapshot.transport = com.lingye.server.http.EndpointTransport.stored(endpoint.transport);
-        snapshot.revisionNumber = endpoint.revisionNumber;
-        if (endpoint.datasourceId != null && !pureScript(endpoint.mode, endpoint.sql, endpoint.responseScript)) snapshot.frozenSource = services.mapper.valueToTree(sourceSnapshot(endpoint.datasourceId));
-        return snapshot;
-    }
 
     private static void requireReliableAffectedCount(ScriptPolicy.Prepared prepared) {
         for (ScriptPolicy.Stmt statement : prepared.statements()) {
@@ -1998,12 +1970,12 @@ public final class Platform implements AutoCloseable {
         int maxAffected = EndpointFields.maxAffectedRows(body, current == null ? null : current.maxAffectedRows);
         String now = now();
         Endpoint endpoint = new Endpoint(id, appId, name, path, method, contentType, datasourceId, jsonExample, params, sql, timeout, maxReturn, maxAffected, now);
-        endpoint.selectedTables = body.has("selectedTables") ? selectedTables(body.get("selectedTables"))
+        endpoint.selectedTables = body.has("selectedTables") ? EndpointFields.selectedTables(body.get("selectedTables"))
                 : current != null && Objects.equals(current.datasourceId, datasourceId) ? current.selectedTables.deepCopy() : services.mapper.createArrayNode();
         if (datasourceId == null) endpoint.selectedTables = services.mapper.createArrayNode();
-        endpoint.agentContext = body.has("agentContext") ? agentContext(body.get("agentContext"), datasourceId)
+        endpoint.agentContext = body.has("agentContext") ? EndpointFields.agentContext(body.get("agentContext"), datasourceId)
                 : current != null && Objects.equals(current.datasourceId, datasourceId) && current.agentContext != null ? current.agentContext.deepCopy() : null;
-        endpoint.testInput = body.has("testInput") ? testInput(body.get("testInput"))
+        endpoint.testInput = body.has("testInput") ? EndpointFields.testInput(body.get("testInput"))
                 : current == null || current.testInput == null ? null : current.testInput.deepCopy();
         endpoint.mode=text(body,"mode",current==null?"script":current.mode);
         if (!Set.of("script","workflow").contains(endpoint.mode)) throw RuleException.bad("mode 必须是 script 或 workflow");
@@ -2034,64 +2006,8 @@ public final class Platform implements AutoCloseable {
         return endpoint;
     }
 
-    /** Selected table identifiers are editor-only context, not executable configuration. */
-    private ArrayNode selectedTables(JsonNode input) {
-        ArrayNode normalized = services.mapper.createArrayNode();
-        if (input == null || input.isNull()) return normalized;
-        if (!input.isArray() || input.size() > 100) throw RuleException.field("selectedTables", "数据表选择必须是数组，最多 100 张表");
-        Set<String> seen = new HashSet<>();
-        for (JsonNode table : input) {
-            if (!table.isObject() || !table.path("schema").isString() || !table.path("name").isString())
-                throw RuleException.field("selectedTables", "每张表需要 schema 和 name");
-            String schema = table.path("schema").asString(), name = table.path("name").asString();
-            if (schema.isEmpty() || name.isEmpty() || schema.length() > 256 || name.length() > 256 || schema.indexOf('\0') >= 0 || name.indexOf('\0') >= 0)
-                throw RuleException.field("selectedTables", "数据表标识不合法");
-            if (seen.add(schema + "\0" + name)) normalized.addObject().put("schema", schema).put("name", name);
-        }
-        return normalized;
-    }
 
-    /** Bounded editor-only requirements; never part of a runtime revision or published contract. */
-    private ObjectNode agentContext(JsonNode input, String datasourceId) {
-        if (input == null || input.isNull() || datasourceId == null) return null;
-        if (!input.isObject() || services.mapper.writeValueAsBytes(input).length > 65536)
-            throw RuleException.field("agentContext", "Agent 需求必须为不超过 64 KiB 的对象");
-        for (var entry : input.properties()) if (!Set.of("schemaVersion", "datasourceId", "requirements", "relations").contains(entry.getKey()))
-            throw RuleException.field("agentContext", "Agent 需求包含不支持的字段");
-        if (!input.path("schemaVersion").isIntegralNumber() || input.path("schemaVersion").asInt() != 1 || !input.path("datasourceId").isString())
-            throw RuleException.field("agentContext", "Agent 需求版本或数据源不合法");
-        if (!datasourceId.equals(input.path("datasourceId").asString())) return null;
-        JsonNode requirements = input.path("requirements");
-        if (!requirements.isObject()) throw RuleException.field("agentContext", "Agent 需求摘要必须为对象");
-        for (var entry : requirements.properties()) if (!Set.of("businessLogic", "inputs", "outputs").contains(entry.getKey()))
-            throw RuleException.field("agentContext", "Agent 需求摘要包含不支持的字段");
-        if (!requirements.path("businessLogic").isString() || requirements.path("businessLogic").asString().getBytes(StandardCharsets.UTF_8).length > 16384)
-            throw RuleException.field("agentContext", "业务逻辑说明不能超过 16 KiB");
-        for (JsonNode list : List.of(input.path("relations"), requirements.path("inputs"), requirements.path("outputs"))) {
-            if (!list.isArray() || list.size() > 100) throw RuleException.field("agentContext", "需求列表必须是最多 100 项的文本数组");
-            for (JsonNode item : list) if (!item.isString() || item.asString().getBytes(StandardCharsets.UTF_8).length > 4096)
-                throw RuleException.field("agentContext", "每条需求说明不能超过 4 KiB");
-        }
-        return ((ObjectNode) input).deepCopy();
-    }
 
-    /** Editor input is saved independently of executable configuration and public request examples. */
-    private ObjectNode testInput(JsonNode input) {
-        if (input == null || input.isNull()) return null;
-        if (!input.isObject()) throw RuleException.field("testInput", "测试输入必须是 JSON 对象");
-        ObjectNode normalized = services.mapper.createObjectNode();
-        for (String key : List.of("payload", "headers", "query")) {
-            JsonNode value = input.get(key);
-            if (value == null) value = services.mapper.createObjectNode();
-            if (!value.isObject()) throw RuleException.field("testInput." + key, "测试输入的 " + key + " 必须是 JSON 对象");
-            if ("headers".equals(key)) for (var header : value.properties()) {
-                if (!header.getValue().isString())
-                    throw RuleException.field("testInput.headers." + header.getKey(), "测试请求头的值必须是字符串");
-            }
-            normalized.set(key, value.deepCopy());
-        }
-        return normalized;
-    }
 
     private static String responseScript(JsonNode body, Endpoint current) {
         String value = current == null ? "" : current.responseScript;
@@ -2240,113 +2156,19 @@ public final class Platform implements AutoCloseable {
 
     private void load() throws Exception {
         if (!Files.exists(services.file)) return;
-        loadRoot((ObjectNode) services.mapper.readTree(Files.readString(services.file)));
+        store.loadRoot((ObjectNode) services.mapper.readTree(Files.readString(services.file)));
     }
 
-    private void loadRoot(ObjectNode root) {
-        state.extras = root.deepCopy();
-        state.clear();
-        for (JsonNode node : root.path("apps")) {
-            state.apps.add(CatalogCodec.readApp(node));
-        }
-        for (JsonNode node : root.path("sources")) {
-            Source source = sourceNode(node);
-            state.sources.add(source);
-        }
-        for (JsonNode node : root.path("endpoints")) {
-            Endpoint endpoint = endpointNode(node);
-            if (root.path("schemaVersion").asInt(1) < 2 && endpoint.published && endpoint.publishedSnapshot != null) {
-                // Legacy live codes overrode the old snapshot. Freeze that effective behavior once; history is untouched.
-                endpoint.publishedSnapshot = CatalogCodec.freezeLegacyResultCodes(endpoint, endpoint.publishedSnapshot);
-            }
-            RevisionHistory.assignNumbers(endpoint);
-            state.endpoints.add(endpoint);
-        }
-    }
 
     private Source sourceNode(JsonNode node) { return DatasourceRules.fromNode(node); }
 
-    private Endpoint endpointNode(JsonNode node) {
-        List<Param> params = params(node.path("params"), false);
-        List<String> fields = new ArrayList<>();
-        for (JsonNode item : node.path("outputFields")) fields.add(item.asString());
-        Endpoint endpoint = new Endpoint(node.path("id").asString(), node.path("appId").asString(), node.path("name").asString(), node.path("path").asString(), node.path("method").asString(), node.path("contentType").asString(), node.path("datasourceId").isNull() ? null : node.path("datasourceId").asString(), node.path("jsonExample").asString(""), params, node.path("sql").asString(""), node.path("timeoutSec").asInt(), node.path("maxReturnRows").asInt(), node.path("maxAffectedRows").asInt(), node.path("createdAt").asString());
-        endpoint.testInput = testInput(node.get("testInput"));
-        endpoint.selectedTables = selectedTables(node.get("selectedTables"));
-        endpoint.agentContext = agentContext(node.get("agentContext"), endpoint.datasourceId);
-        endpoint.mode=node.path("mode").asString("script"); endpoint.workflow=node.get("workflow"); endpoint.responseMapping=node.get("responseMapping"); endpoint.frozenWorkflow=node.get("frozenWorkflow");
-        endpoint.extensions = node.isObject() ? ((ObjectNode)node).deepCopy() : null;
-        endpoint.updatedAt = node.path("updatedAt").asString();
-        endpoint.testedSourceVersion = node.path("testedSourceVersion").isNumber() ? node.path("testedSourceVersion").asLong() : null;
-        endpoint.testStatus = node.path("testStatus").asString("untested");
-        endpoint.testedStamp = node.path("testedStamp").isNull() || node.path("testedStamp").asString().isBlank() ? null : node.path("testedStamp").asString();
-        endpoint.testedAt = node.path("testedAt").isNull() || node.path("testedAt").asString().isBlank() ? null : node.path("testedAt").asString();
-        endpoint.testedRevisionId = node.path("testedRevisionId").isNull() || node.path("testedRevisionId").asString().isBlank() ? null : node.path("testedRevisionId").asString();
-        endpoint.testedRevisionNumber = CatalogCodec.validRevisionNumber(node.get("testedRevisionNumber"));
-        endpoint.revisionId = node.path("revisionId").isNull() || node.path("revisionId").asString().isBlank() ? id() : node.path("revisionId").asString();
-        endpoint.revisionNumber = CatalogCodec.validRevisionNumber(node.get("revisionNumber"));
-        endpoint.revisionSeq = node.path("revisionSeq").isIntegralNumber() ? Math.max(0L, node.path("revisionSeq").asLong()) : 0L;
-        endpoint.outputFields = fields;
-        endpoint.lastTest = node.path("lastTest").isNull() ? null : node.path("lastTest").asString();
-        endpoint.published = node.path("published").asBoolean(false);
-        JsonNode publishedAt = node.path("publishedAt");
-        endpoint.publishedAt = publishedAt.isMissingNode() || publishedAt.isNull() || publishedAt.asString().isBlank() ? null : publishedAt.asString();
-        JsonNode publishedStamp = node.path("publishedStamp");
-        endpoint.publishedStamp = publishedStamp.isMissingNode() || publishedStamp.isNull() || publishedStamp.asString().isBlank() ? null : publishedStamp.asString();
-        endpoint.publishedRevisionId = node.path("publishedRevisionId").isNull() || node.path("publishedRevisionId").asString().isBlank() ? null : node.path("publishedRevisionId").asString();
-        endpoint.publishedRevisionNumber = CatalogCodec.validRevisionNumber(node.get("publishedRevisionNumber"));
-        endpoint.responseScript = node.path("responseScript").asString("");
-        endpoint.responseEncoding = node.path("responseEncoding").asString("legacy");
-        endpoint.responseShape = CatalogCodec.storedShape(node);
-        JsonNode template = node.path("responseTemplate");
-        endpoint.responseTemplate = template.isString() ? template.asString() : "";
-        endpoint.successCode = CatalogCodec.storedResult(node, "successCode", "0000");
-        endpoint.successMessage = CatalogCodec.storedResult(node, "successMessage", "成功");
-        endpoint.failureCode = CatalogCodec.storedResult(node, "failureCode", "9999");
-        endpoint.failureMessage = CatalogCodec.storedResult(node, "failureMessage", "失败");
-        endpoint.pathMode = CatalogCodec.storedMode(node);
-        endpoint.successHttpStatus = CatalogCodec.storedStatus(node);
-        endpoint.transport = com.lingye.server.http.EndpointTransport.stored(node);
-        if (node.path("publishedSnapshot").isObject()) {
-            endpoint.publishedSnapshot = CatalogCodec.readSnapshot(node.path("publishedSnapshot"));
-        } else if (endpoint.published && endpoint.publishedStamp != null) {
-            // 旧目录无 snapshot：用当前字段重建，保证演示已发布接口仍可调
-            endpoint.publishedSnapshot = snapshotOf(endpoint, endpoint.publishedStamp);
-        }
-        endpoint.rowVersion = RowVersions.stored(node, 1);
-        endpoint.revisionHistory = new ArrayList<>();
-        if (node.path("revisionHistory").isArray()) {
-            for (JsonNode item : node.path("revisionHistory")) {
-                if (item.isObject()) endpoint.revisionHistory.add(CatalogCodec.readSnapshot(item));
-            }
-        } else if (endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.revisionId != null) {
-            // 旧目录无历史：用已发布快照作为可回退起点
-            endpoint.revisionHistory.add(endpoint.publishedSnapshot);
-        }
-        return endpoint;
-    }
 
-    private synchronized Set<String> livePoolKeys() {
-        Set<String> keys = new java.util.HashSet<>();
-        for (Source source : state.sources) keys.add(source.id + "@" + source.configVersion);
-        for (Endpoint endpoint : state.endpoints) if (endpoint.published && endpoint.publishedSnapshot != null && endpoint.publishedSnapshot.frozenSource != null) {
-            JsonNode frozen = endpoint.publishedSnapshot.frozenSource;
-            keys.add(frozen.path("id").asString() + "@" + frozen.path("configVersion").asLong(1));
-        }
-        for (String key : List.copyOf(keys)) keys.add(key + "#test");
-        return keys;
-    }
+    private synchronized Set<String> livePoolKeys() { return store.livePoolKeys(); }
+
 
     private void save() {
         try {
-            ObjectNode root = state.extras == null ? services.mapper.createObjectNode() : state.extras.deepCopy();
-            root.put("schemaVersion", 2);
-            ArrayNode appNodes = root.putArray("apps");
-            for (App app : state.apps) CatalogCodec.writeApp(appNodes, app);
-            ArrayNode sourceNodes = root.putArray("sources");
-            for (Source source : state.sources) CatalogCodec.writeSource(sourceNodes, source);
-            ArrayNode endpointNodes = root.putArray("endpoints");
-            for (Endpoint endpoint : state.endpoints) endpointNodes.add(services.mapper.valueToTree(endpointRecord(endpoint)));
+            ObjectNode root = store.composeRoot();
             (callOwner == null ? this : callOwner).services.pools.retainKeys(livePoolKeys());
             if (catalogSession != null) catalogSession.save(root);
             else Files.writeString(services.file, services.mapper.writeValueAsString(root));
@@ -2357,34 +2179,6 @@ public final class Platform implements AutoCloseable {
         }
     }
 
-    private Map<String, Object> endpointRecord(Endpoint endpoint) {
-        Map<String, Object> row = CatalogCodec.extensionsRow(endpoint.extensions, services.mapper);
-        row.putAll(views.endpointView(endpoint));
-        row.remove("testCurrent");
-        row.remove("publishedContract");
-        row.put("lastTest", endpoint.lastTest);
-        row.put("publishedStamp", endpoint.publishedStamp);
-        row.put("publishedRevisionId", endpoint.publishedRevisionId);
-        row.put("revisionId", endpoint.revisionId);
-        row.put("revisionNumber", endpoint.revisionNumber);
-        row.put("revisionSeq", endpoint.revisionSeq);
-        row.put("testedAt", endpoint.testedAt);
-        row.put("testedRevisionId", endpoint.testedRevisionId);
-        row.put("testedRevisionNumber", endpoint.testedRevisionNumber);
-        row.put("publishedRevisionNumber", endpoint.publishedRevisionNumber);
-        row.put("frozenWorkflow",endpoint.frozenWorkflow);
-        row.put("testedSourceVersion", endpoint.testedSourceVersion);
-        row.put("rowVersion", endpoint.rowVersion);
-        if (endpoint.publishedSnapshot != null) row.put("publishedSnapshot", CatalogCodec.writeSnapshot(endpoint.publishedSnapshot, services.mapper));
-        else row.remove("publishedSnapshot");
-        row.remove("revisionHistory");
-        if (endpoint.revisionHistory != null && !endpoint.revisionHistory.isEmpty()) {
-            List<Map<String, Object>> hist = new ArrayList<>();
-            for (PublishedSnapshot snap : endpoint.revisionHistory) hist.add(CatalogCodec.writeSnapshot(snap, services.mapper));
-            row.put("revisionHistory", hist);
-        }
-        return row;
-    }
 
     /** HTTP-only page: serialize its Iterable items directly; do not convert the whole body to a tree first. */
     public Map<String, Object> listCallLogsStreamed(String appId, String endpointId, String outcome,
