@@ -218,6 +218,11 @@ class CallLogDatabaseInvocationTest {
                     assertEquals(Map.of("local/NOT_FOUND/", 1L, "local/METHOD_NOT_ALLOWED/" + endpoint, 1L,
                             "public_http/PROTOCOL_MISMATCH/", 1L, "local/IDEMPOTENCY_CONFLICT/", 1L), counts);
                 }
+                // 页面查询也带回重放标记与幂等键摘要。
+                JsonNode replayRow = json.valueToTree(platform.searchCallLogs(new com.lingye.server.contract.CallLogSearch(null, null, null, null, null,
+                        null, null, null, null, null, null, null, null, null, "replay", null, null, null))).path("items").get(0);
+                assertTrue(replayRow.path("replayed").asBoolean(), replayRow.toString());
+                assertEquals(64, replayRow.path("idempotencyKeyHash").asString().length(), replayRow.toString());
                 Map<?, ?> stats = platform.callLogStats(null, null);
                 assertEquals(4L, ((Number) ((Map<?, ?>) stats.get("rejections")).get("total")).longValue());
             } finally {

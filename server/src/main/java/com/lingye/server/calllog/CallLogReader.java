@@ -38,7 +38,7 @@ public final class CallLogReader {
     private static final String STATEMENT_TIMEOUT = "10s";
     private static final String COLUMNS = "i.id, i.called_at, i.request_id, i.error_id, i.trace_id, i.app_id, i.app_code, i.app_name, "
             + "i.endpoint_id, i.endpoint_name, i.method, i.path, i.revision_id, i.revision_number, i.mode, i.datasource_id, i.channel, "
-            + "i.client_ip, i.peer_address, i.user_agent, i.caller_id, i.request_bytes, i.response_bytes, i.replayed, i.outcome, "
+            + "i.client_ip, i.peer_address, i.user_agent, i.caller_id, i.request_bytes, i.response_bytes, i.replayed, i.idempotency_key_hash, i.outcome, "
             + "i.http_status, i.result_code, i.error_code, i.error_message, i.duration_ms, i.returned_rows, i.affected_rows, "
             + "i.transaction_status, i.external_calls, i.server_instance";
 
@@ -315,6 +315,7 @@ public final class CallLogReader {
         put(row, "requestBytes", rows.getObject("request_bytes"));
         put(row, "responseBytes", rows.getObject("response_bytes"));
         row.put("replayed", rows.getBoolean("replayed"));
+        put(row, "idempotencyKeyHash", rows.getString("idempotency_key_hash"));
         row.put("outcome", rows.getString("outcome"));
         put(row, "resultCode", rows.getString("result_code"));
         put(row, "httpStatus", rows.getObject("http_status") instanceof Number n ? n.intValue() : null);
