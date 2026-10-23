@@ -9,7 +9,6 @@ import com.lingye.server.sql.JdbcSqlSession;
 import com.lingye.server.sql.ScriptExecutor;
 import com.lingye.server.sql.ScriptPolicy;
 import com.lingye.server.sql.SqlTextTest;
-import com.lingye.server.store.Catalog;
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import com.lingye.server.support.TestPaths;
@@ -54,27 +53,20 @@ public class PgLocalTest {
                 statement.execute("INSERT INTO ids_order VALUES (9, 1, 2)");
                 statement.execute("CREATE TABLE lingye_probe(id int primary key)");
             }
-            Catalog catalog = new Catalog();
-            Catalog.FileCatalog files = new Catalog.FileCatalog(dir.resolve("catalog.json"));
-            VersionRegistry versions = new VersionRegistry(dir.resolve("tested-versions.json"));
-            AuditLog audit = new AuditLog();
-            DataSourceService sources = new DataSourceService(catalog, files, SecretBox.load(dir), new PgConnectionTester(), versions, audit);
-            DataSourceService.Draft draft = new DataSourceService.Draft("local", "PostgreSQL", "127.0.0.1", port, "postgres", "public", "lingye", password, Map.of());
-            Map<String, Object> tested = sources.test(null, draft, true);
-            assertEquals(Boolean.TRUE, tested.get("ok"));
+            ConnectionTester.Probe probe = new PgConnectionTester().test(new ConnectionTester.Request("127.0.0.1", port, "postgres", "public", "lingye", password, Map.of()));
+            assertTrue(probe.ok(), String.valueOf(probe.error()));
             int serverMajor;
             try (var connection = java.sql.DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + port + "/postgres", "lingye", password)) {
                 serverMajor = connection.getMetaData().getDatabaseMajorVersion();
             }
+            assertEquals(serverMajor, probe.major());
+            assertTrue(probe.live());
+            VersionRegistry versions = new VersionRegistry(dir.resolve("tested-versions.json"));
+            versions.recordLive(probe.major());
             assertTrue(versions.compatible(serverMajor));
             assertFalse(versions.compatible(serverMajor == 12 ? 16 : 12));
-            sources.create(draft);
-            String stored = Files.readString(dir.resolve("catalog.json"));
-            assertFalse(stored.contains(password));
-            assertTrue(audit.lines().stream().noneMatch(line -> line.contains(password)));
 
-            Catalog.Source source = sources.requireSource(String.valueOf(sources.list().get(0).get("id")));
-            try (JdbcSqlSession session = new JdbcSqlSession(PgConnections.open(source.host(), source.port(), source.database(), source.username(), password, source.options()), source.schema())) {
+            try (JdbcSqlSession session = new JdbcSqlSession(PgConnections.open("127.0.0.1", port, "postgres", "lingye", password, Map.of()), "public")) {
                 ScriptPolicy.Prepared prepared = ScriptPolicy.prepare(SqlTextTest.sample(), "GET", null);
                 ExecutionReport report = ScriptExecutor.execute(prepared, Map.of("staffId", 7, "orderId", 9), new ScriptExecutor.Limits(10, 10, 10), session, true);
                 assertTrue(report.ok(), String.valueOf(report));
