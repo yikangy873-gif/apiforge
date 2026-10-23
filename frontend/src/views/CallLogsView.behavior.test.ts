@@ -9,16 +9,16 @@ import { transformSync } from 'esbuild'
 const descriptor = parse(readFileSync(new URL('./CallLogsView.vue', import.meta.url), 'utf8')).descriptor
 const script = compileScript(descriptor, { id: 'log-persistence-behavior', genDefaultAs: 'component' })
 const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
-const factory = new Function('context', `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, useRoute, useRouter, api, formatAuditTime, copyText, parseCallLogsQuery, serializeCallLogsQuery, createRequestSequenceGuard, computePagination, normalizePageBound, deriveAppOptions, deriveEndpointOptions, callLogPersistenceWarning, PAGE_SIZE } = context; const _defineComponent=defineComponent; const ScrollText={},RefreshCw={},ChevronLeft={},ChevronRight={},AlertCircle={},AlertTriangle={},Check={},Copy={},X={},Loader2={},Search={},RotateCcw={},UiSelect={}; ${code}; return component`)
+const factory = new Function('context', `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, useRoute, useRouter, api, formatAuditTime, copyText, parseCallLogsQuery, serializeCallLogsQuery, createRequestSequenceGuard, computePagination, normalizePageBound, deriveAppOptions, deriveEndpointOptions, callLogPersistenceWarning, PAGE_SIZE, COUNT_CAP } = context; const _defineComponent=defineComponent; const ScrollText={},RefreshCw={},ChevronLeft={},ChevronRight={},AlertCircle={},AlertTriangle={},Check={},Copy={},X={},Loader2={},Search={},RotateCcw={},UiSelect={}; ${code}; return component`)
 const renderer = Vue.createRenderer<any, any>({ createElement: () => ({}), createText: () => ({}), createComment: () => ({}), insert: () => {}, remove: () => {}, setText: () => {}, setElementText: () => {}, patchProp: () => {}, parentNode: () => null, nextSibling: () => null })
 const persistence = (patch: Record<string, unknown> = {}) => ({ durable: false, failureCount: 1, pendingCount: 2, pendingLimit: 100, droppedCount: 0, lastFailureAt: '2026-10-15T04:00:00Z', lastFailureCode: 'LOG_PERSIST_FAILED', ...patch })
 const tick = async () => { await Promise.resolve(); await Vue.nextTick(); await Promise.resolve(); await Vue.nextTick() }
 let unmount: (() => void) | undefined
 afterEach(() => { unmount?.(); unmount = undefined; vi.unstubAllGlobals() })
 
-function mount(status: Record<string, unknown>) {
+function mount(status: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
   vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
-  const api = { listApps: vi.fn(async () => []), listEndpoints: vi.fn(async () => []), listCallLogs: vi.fn(async () => normalizeCallLogsResult({ items: [{ id: 'log', outcome: 'success', requestId: 'req-one', durable: false }], total: 1, persistence: status })) }
+  const api = { listApps: vi.fn(async () => []), listEndpoints: vi.fn(async () => []), listCallLogs: vi.fn(async () => normalizeCallLogsResult({ items: [{ id: 'log', outcome: 'success', requestId: 'req-one', durable: false }], total: 1, persistence: status })), ...overrides } as any
   const component = factory({ ...Vue, ...stateHelpers, api, formatAuditTime, copyText, useRoute: () => ({ path: '/call-logs', query: {} }), useRouter: () => ({ push: () => Promise.resolve(), replace: () => Promise.resolve() }) })
   let state: any
   const app = renderer.createApp({ setup: () => { state = component.setup({}, { expose: () => {}, emit: () => {} }); return () => Vue.h('div') } })
@@ -287,4 +287,66 @@ it('onSearch and onResetFilters forward time range and fuzzy keywords to listCal
     limit: 50,
     offset: 0,
   })
+})
+
+const databaseStatus = (patch: Record<string, unknown> = {}) => ({ store: 'postgres', durable: true, failureCount: 0, droppedCount: 0,
+  database: { ready: true, lastError: null, unshippedBytes: 0, lagMillis: 0, droppedCount: 0, full: false, onBufferFull: 'drop', ...patch } })
+
+it('shows the database backlog and dropped logs instead of the file-journal wording', async () => {
+  const { state } = mount(databaseStatus({ ready: true, lastError: 'SQLException: Connection refused', unshippedBytes: 3 * 1024 * 1024, droppedCount: 4 }))
+  await tick()
+  expect(state.persistenceWarning.value).toContain('日志库暂时写不进去')
+  expect(state.persistenceWarning.value).toContain('3.0 MB')
+  expect(state.persistenceWarning.value).toContain('4 条日志未保存')
+  expect(state.persistenceWarning.value).not.toContain('等待保存')
+})
+
+it('caps page numbers at 10,000 records and keeps paging forward with the cursor', async () => {
+  const page = (id: string, nextBefore: string) => normalizeCallLogsResult({ items: [{ id, outcome: 'success' }], total: 10000, totalCapped: true,
+    nextBefore, limit: 50, offset: 0, range: { start: '2026-10-22T10:00:00+08:00', end: '2026-10-23T10:00:00+08:00', defaulted: true }, persistence: databaseStatus() })
+  const listCallLogs = vi.fn(async () => page('first', 'c-1'))
+  const { state } = mount(databaseStatus(), { listCallLogs })
+  await tick()
+  expect(state.totalLabel.value).toBe('1 万+')
+  expect(state.jumpablePages.value).toBe(200)
+  expect(state.rangeHint.value).toContain('最近 24 小时')
+
+  state.onGoToPage(200); await tick()
+  expect(listCallLogs).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 9950, before: undefined }))
+  listCallLogs.mockResolvedValueOnce(page('beyond', 'c-2'))
+  state.onNextPage(); await tick()
+  expect(state.currentPage.value).toBe(201)
+  expect(listCallLogs).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, before: 'c-1' }))
+  listCallLogs.mockResolvedValueOnce(page('further', 'c-3'))
+  state.onNextPage(); await tick()
+  expect(listCallLogs).toHaveBeenLastCalledWith(expect.objectContaining({ before: 'c-2' }))
+  state.onPrevPage(); await tick()
+  expect(state.currentPage.value).toBe(201)
+  expect(listCallLogs).toHaveBeenLastCalledWith(expect.objectContaining({ before: 'c-1' }))
+  // 改筛选条件后游标作废，回到第 1 页。
+  state.onSearch(); await tick()
+  expect(state.currentPage.value).toBe(1)
+  expect(listCallLogs).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, before: undefined }))
+})
+
+it('loads the payload on demand for database rows and the full body only when asked', async () => {
+  const deferred = normalizeCallLogsResult({ items: [{ id: 'db-1', at: '2026-10-23T10:00:00.123+08:00', outcome: 'success', payloadDeferred: true }], total: 1 }).items[0]
+  const getCallLog = vi.fn(async (_id: string, _at: string, full?: boolean) => normalizeCallLogsResult({ items: [full
+    ? { id: 'db-1', at: deferred.at, outcome: 'success', requestParams: { a: 1 }, responseBody: { data: 'x'.repeat(10) } }
+    : { id: 'db-1', at: deferred.at, outcome: 'success', requestParams: { a: 1 }, responsePreview: '{"data":"xxx', responseTruncated: true, responseBytes: 200000 }] }).items[0])
+  const { state } = mount(databaseStatus(), { getCallLog })
+  await tick()
+  await state.openDetail(deferred)
+  expect(getCallLog).toHaveBeenCalledWith('db-1', '2026-10-23T10:00:00.123+08:00')
+  expect(state.detailLog.value.responseTruncated).toBe(true)
+  expect(state.detailLog.value.responsePreview).toContain('"data"')
+  await state.loadFullDetail()
+  expect(getCallLog).toHaveBeenLastCalledWith('db-1', deferred.at, true)
+  expect(state.detailLog.value.responseBody).toEqual({ data: 'xxxxxxxxxx' })
+  expect(state.detailLog.value.responseTruncated).toBe(false)
+
+  // 文件模式的记录本身带报文，不再请求详情。
+  getCallLog.mockClear()
+  await state.openDetail(normalizeCallLogsResult({ items: [{ id: 'file-1', responseBody: { ok: true } }] }).items[0])
+  expect(getCallLog).not.toHaveBeenCalled()
 })

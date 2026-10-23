@@ -158,9 +158,23 @@ public class AdminCompatController {
                                         @RequestParam(required = false) String responseKeyword,
                                         @RequestParam(required = false) String startTime,
                                         @RequestParam(required = false) String endTime,
+                                        @RequestParam(required = false) String httpStatus,
+                                        @RequestParam(required = false) String channel,
+                                        @RequestParam(required = false) String requestId,
+                                        @RequestParam(required = false) String errorId,
+                                        @RequestParam(required = false) String lookup,
+                                        @RequestParam(required = false) String before,
                                         @RequestParam(required = false) String limit,
                                         @RequestParam(required = false) String offset) {
-        return platform.listCallLogsStreamed(appId, endpointId, outcome, appKeyword, endpointKeyword, payloadKeyword, requestKeyword, responseKeyword, startTime, endTime, limit, offset);
+        return platform.searchCallLogs(new com.lingye.server.contract.CallLogSearch(appId, endpointId, outcome, appKeyword, endpointKeyword,
+                payloadKeyword, requestKeyword, responseKeyword, startTime, endTime, httpStatus, channel, requestId, errorId, lookup, before,
+                limit, offset));
+    }
+
+    @GetMapping("/api/admin/call-logs/{id}")
+    public Map<String, Object> callLog(@PathVariable String id, @RequestParam(required = false) String at,
+                                       @RequestParam(defaultValue = "false") boolean full) {
+        return platform.getCallLog(id, at, full);
     }
 
     @GetMapping("/api/datasources")

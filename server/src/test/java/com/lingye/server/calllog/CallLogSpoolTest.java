@@ -29,6 +29,23 @@ class CallLogSpoolTest {
         fail("spool did not persist " + expectedLines + " lines");
     }
 
+    @Test void enqueueCompletesOnceTheLineIsOnDiskAndMemoryIsBounded(@TempDir Path dir) throws Exception {
+        try (CallLogSpool spool = new CallLogSpool(dir, 1 << 20, 1 << 20, 100, Clock.systemUTC())) {
+            // 单条超过内存上限时，队列为空也照样接收，不会永远写不进。
+            byte[] big = ("{\"pad\":\"" + "x".repeat(500) + "\"}").getBytes(StandardCharsets.UTF_8);
+            assertTrue(spool.enqueue(big).get(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(1, spool.read(Integer.MAX_VALUE, Long.MAX_VALUE, 0).lines().size(), "完成时已经落盘");
+            // 写盘跟不上时，内存里等待落盘的字节不超过上限，多出的丢弃并计数。
+            List<java.util.concurrent.CompletableFuture<Boolean>> results = new ArrayList<>();
+            for (int i = 0; i < 2_000; i++) results.add(spool.enqueue(line(i)));
+            int written = 0, refused = 0;
+            for (var result : results) { if (result.get(5, java.util.concurrent.TimeUnit.SECONDS)) written++; else refused++; }
+            assertTrue(refused > 0, "burst should exceed the 100-byte queue");
+            assertEquals(1 + written, spool.read(Integer.MAX_VALUE, Long.MAX_VALUE, 0).lines().size());
+            assertEquals((long) refused, spool.status().get("droppedCount"));
+        }
+    }
+
     @Test void readsInOrderAndResumesFromTheCommittedPositionAfterRestart(@TempDir Path dir) throws Exception {
         try (CallLogSpool spool = new CallLogSpool(dir, 1 << 20, 1 << 20, Clock.systemUTC())) {
             for (int i = 0; i < 5; i++) assertTrue(spool.offer(line(i)));

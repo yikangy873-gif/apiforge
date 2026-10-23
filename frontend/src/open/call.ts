@@ -3,7 +3,7 @@
  * 不写死某一个应用。后端若已经给出调用地址，用后端的。
  * 没有该字段时不报错。不把发布状态写进 localStorage。
  */
-import type { ResponseShape, CallLogPersistence } from '../types'
+import type { ResponseShape, CallLogPersistence, CallLogsRange } from '../types'
 import { effectiveRequestPath, type PathMode } from '../endpointRoute'
 import { validRevisionNumber } from '../revisionNumber'
 
@@ -750,6 +750,28 @@ export type NormalizedEndpointCall = {
   revisionLabel: string
   errorId: string
   source: string
+  /** 原始调用时间（ISO），查询详情时回传 */
+  at: string
+  /** 日志库列表只含摘要，报文需调用详情接口读取 */
+  payloadDeferred: boolean
+  /** 报文超过 64 KB 时只给前 64 KB 文本 */
+  requestPreview: string | null
+  requestTruncated: boolean
+  responsePreview: string | null
+  responseTruncated: boolean
+  requestBytes: number | null
+  responseBytes: number | null
+  channel: string
+  clientIp: string
+  peerAddress: string
+  userAgent: string
+  traceId: string
+  transactionStatus: string
+  errorCode: string
+  mode: string
+  returnedRows: number | null
+  affectedRows: number | null
+  serverInstance: string
 }
 
 /** 把一条调用记录规范成展示用字段（兼容常见别名）。 */
@@ -838,6 +860,25 @@ export function normalizeEndpointCall(raw: unknown): NormalizedEndpointCall {
     revisionLabel,
     errorId,
     source,
+    at: pickString(r.at),
+    payloadDeferred: r.payloadDeferred === true,
+    requestPreview: typeof r.requestPreview === 'string' ? r.requestPreview : null,
+    requestTruncated: r.requestTruncated === true,
+    responsePreview: typeof r.responsePreview === 'string' ? r.responsePreview : null,
+    responseTruncated: r.responseTruncated === true,
+    requestBytes: pickNumber(r.requestBytes),
+    responseBytes: pickNumber(r.responseBytes),
+    channel: pickString(r.channel),
+    clientIp: pickString(r.clientIp),
+    peerAddress: pickString(r.peerAddress),
+    userAgent: pickString(r.userAgent),
+    traceId: pickString(r.traceId),
+    transactionStatus: pickString(r.transactionStatus),
+    errorCode: pickString(r.errorCode),
+    mode: pickString(r.mode),
+    returnedRows: pickNumber(r.returnedRows),
+    affectedRows: pickNumber(r.affectedRows),
+    serverInstance: pickString(r.serverInstance),
   }
 }
 
@@ -846,6 +887,9 @@ export interface CallLogsResultPayload {
   total: number
   limit: number
   offset: number
+  totalCapped?: boolean
+  nextBefore?: string | null
+  range?: CallLogsRange
   persistence?: CallLogPersistence
 }
 
@@ -853,7 +897,7 @@ export function normalizeCallLogPersistence(raw: unknown): CallLogPersistence | 
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const r = raw as Record<string, unknown>
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
-  return {
+  const result: CallLogPersistence = {
     durable: typeof r.durable === 'boolean' ? r.durable : null,
     failureCount: count(r.failureCount),
     pendingCount: count(r.pendingCount),
@@ -862,6 +906,23 @@ export function normalizeCallLogPersistence(raw: unknown): CallLogPersistence | 
     lastFailureAt: pickString(r.lastFailureAt) || null,
     lastFailureCode: pickString(r.lastFailureCode) || null,
   }
+  if (typeof r.store === 'string' && r.store) result.store = r.store
+  const db = r.database
+  if (db && typeof db === 'object' && !Array.isArray(db)) {
+    const d = db as Record<string, unknown>
+    result.database = {
+      ready: typeof d.ready === 'boolean' ? d.ready : null,
+      lastError: pickString(d.lastError) || null,
+      maintenanceError: pickString(d.maintenanceError) || null,
+      unshippedBytes: count(d.unshippedBytes),
+      lagMillis: count(d.lagMillis),
+      droppedCount: count(d.droppedCount),
+      lastDroppedAt: pickString(d.lastDroppedAt) || null,
+      full: typeof d.full === 'boolean' ? d.full : null,
+      onBufferFull: pickString(d.onBufferFull) || null,
+    }
+  }
+  return result
 }
 
 /** 规范化全局调用日志列表响应 */
@@ -876,7 +937,17 @@ export function normalizeCallLogsResult(data: unknown): CallLogsResultPayload {
   const limit = typeof r.limit === 'number' && Number.isFinite(r.limit) && r.limit > 0 ? r.limit : 50
   const offset = typeof r.offset === 'number' && Number.isFinite(r.offset) && r.offset >= 0 ? r.offset : 0
   const persistence = normalizeCallLogPersistence(r.persistence)
-  return { items, total, limit, offset, ...(persistence ? { persistence } : {}) }
+  const result: CallLogsResultPayload = { items, total, limit, offset, ...(persistence ? { persistence } : {}) }
+  if (r.totalCapped === true) result.totalCapped = true
+  if (typeof r.nextBefore === 'string' && r.nextBefore) result.nextBefore = r.nextBefore
+  const range = r.range
+  if (range && typeof range === 'object' && !Array.isArray(range)) {
+    const g = range as Record<string, unknown>
+    if (typeof g.start === 'string' && typeof g.end === 'string') {
+      result.range = { start: g.start, end: g.end, defaulted: g.defaulted === true }
+    }
+  }
+  return result
 }
 
 /** 从调用记录列表响应里抽出数组；支持 items/calls/data/rows 或裸数组。 */

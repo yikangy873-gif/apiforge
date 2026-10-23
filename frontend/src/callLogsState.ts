@@ -5,6 +5,7 @@ export type CallLogOutcomeFilter = 'all' | 'success' | 'failed' | 'unknown'
 
 export function callLogPersistenceWarning(status?: CallLogPersistence | null): string {
   if (!status) return ''
+  if (status.database) return callLogDatabaseWarning(status.database)
   const pending = status.pendingCount ?? 0
   const dropped = status.droppedCount ?? 0
   if (status.durable !== false && pending === 0 && dropped === 0) return ''
@@ -13,6 +14,34 @@ export function callLogPersistenceWarning(status?: CallLogPersistence | null): s
   if (dropped > 0) details.push(`${dropped} 条未保留`)
   return `日志保存异常，当前列表可能不完整。${details.length ? `${details.join('，')}。` : ''}刷新可查看保存状态；请勿因日志缺失重复提交请求。`
 }
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
+
+/** 日志库模式：写库失败时日志先存在本地缓冲；缓冲写满后按配置丢弃或拒绝调用。 */
+function callLogDatabaseWarning(db: NonNullable<CallLogPersistence['database']>): string {
+  const parts: string[] = []
+  const backlog = db.unshippedBytes ?? 0
+  const lagSeconds = Math.round((db.lagMillis ?? 0) / 1000)
+  if (db.ready === false || db.lastError) {
+    parts.push(`日志库暂时写不进去${db.lastError ? `（${db.lastError}）` : ''}，新日志先存在本地缓冲${backlog > 0 ? `（${formatBytes(backlog)}）` : ''}，恢复后自动补写，列表暂时看不到最新的调用。`)
+  } else if (lagSeconds >= 60) {
+    parts.push(`日志写库延迟约 ${lagSeconds} 秒，最新的调用稍后才会出现在列表里。`)
+  }
+  const dropped = db.droppedCount ?? 0
+  if (dropped > 0) {
+    parts.push(`本地缓冲曾经写满，已有 ${dropped} 条日志未保存${db.lastDroppedAt ? `（最近一次 ${db.lastDroppedAt}）` : ''}。`)
+  }
+  if (db.full && db.onBufferFull === 'reject') parts.push('当前缓冲已满，新调用会返回 429，直到日志写入恢复。')
+  return parts.join('')
+}
+
+/** 日志库模式下精确计数与按页码跳转的上限，超过后只能“下一页”往后翻。 */
+export const COUNT_CAP = 10000
 
 export interface CallLogsFilter {
   appId: string
@@ -26,6 +55,9 @@ export interface CallLogsFilter {
   responseKeyword?: string
   startTime?: string
   endTime?: string
+  httpStatus?: string
+  channel?: string
+  lookup?: string
   pageSize?: number
 }
 
@@ -90,6 +122,12 @@ export function parseCallLogsQuery(query: Record<string, unknown>): CallLogsFilt
   if (responseKeyword) result.responseKeyword = responseKeyword
   if (startTime) result.startTime = startTime
   if (endTime) result.endTime = endTime
+  const httpStatus = typeof query.httpStatus === 'string' ? query.httpStatus.trim() : ''
+  if (/^[1-5]\d{2}$/.test(httpStatus)) result.httpStatus = httpStatus
+  const channel = typeof query.channel === 'string' ? query.channel.trim() : ''
+  if (channel === 'local' || channel === 'public_https' || channel === 'public_http') result.channel = channel
+  const lookup = typeof query.lookup === 'string' ? query.lookup.trim() : ''
+  if (lookup) result.lookup = lookup
   if (query.pageSize !== undefined) {
     const size = typeof query.pageSize === 'number' ? query.pageSize : Number(String(query.pageSize).trim())
     if (size === 10 || size === 20 || size === 50) {
@@ -116,6 +154,9 @@ export function serializeCallLogsQuery(filter: {
   responseKeyword?: string
   startTime?: string
   endTime?: string
+  httpStatus?: string
+  channel?: string
+  lookup?: string
   pageSize?: number
 }): Record<string, string> {
   const q: Record<string, string> = {}
@@ -148,6 +189,15 @@ export function serializeCallLogsQuery(filter: {
   }
   if (filter.endTime?.trim()) {
     q.endTime = filter.endTime.trim()
+  }
+  if (filter.httpStatus?.trim()) {
+    q.httpStatus = filter.httpStatus.trim()
+  }
+  if (filter.channel?.trim()) {
+    q.channel = filter.channel.trim()
+  }
+  if (filter.lookup?.trim()) {
+    q.lookup = filter.lookup.trim()
   }
   if (filter.page !== undefined && filter.page > 1) {
     q.page = String(filter.page)

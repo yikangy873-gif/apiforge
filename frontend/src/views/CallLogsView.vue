@@ -22,10 +22,11 @@ import {
   deriveEndpointOptions,
   callLogPersistenceWarning,
   PAGE_SIZE,
+  COUNT_CAP,
   type CallLogOutcomeFilter,
 } from '../callLogsState'
 import UiSelect, { type SelectOption } from '../components/UiSelect.vue'
-import type { App, EndpointSummary, CallLogPersistence } from '../types'
+import type { App, EndpointSummary, CallLogPersistence, CallLogsRange } from '../types'
 
 const route = useRoute()
 const router = useRouter()
@@ -53,6 +54,9 @@ const filterRequestKeyword = ref(initialQuery.requestKeyword ?? '')
 const filterResponseKeyword = ref(initialQuery.responseKeyword ?? '')
 const filterStartTime = ref(initialQuery.startTime ?? '')
 const filterEndTime = ref(initialQuery.endTime ?? '')
+const filterHttpStatus = ref(initialQuery.httpStatus ?? '')
+const filterChannel = ref(initialQuery.channel ?? '')
+const filterLookup = ref(initialQuery.lookup ?? '')
 const currentPage = ref(initialQuery.page)
 const initialPageSize = initialQuery.pageSize && [10, 20, 50].includes(initialQuery.pageSize)
   ? initialQuery.pageSize
@@ -65,8 +69,20 @@ const loading = ref(false)
 const loadError = ref('')
 const persistence = ref<CallLogPersistence | null>(null)
 const persistenceWarning = computed(() => callLogPersistenceWarning(persistence.value))
+/** 日志库模式：总数超过 1 万时只显示“1 万+”，页码跳转限前 1 万条，之后用游标往后翻 */
+const totalCapped = ref(false)
+const nextBefore = ref<string | null>(null)
+const queryRange = ref<CallLogsRange | null>(null)
+/** 超出页码范围后各页使用的游标：cursorTrail[i] 对应第 offsetPageLimit + i + 1 页 */
+const cursorTrail = ref<string[]>([])
+const offsetPageLimit = computed(() => Math.max(1, Math.floor(COUNT_CAP / pageSize.value)))
+const inCursorMode = computed(() => currentPage.value > offsetPageLimit.value)
 
 const detailLog = ref<NormalizedEndpointCall | null>(null)
+const detailLoading = ref(false)
+const detailError = ref('')
+const fullPayloadLoading = ref(false)
+let detailSeq = 0
 const copiedField = ref('')
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -130,6 +146,63 @@ const uiEndpointOptions = computed<SelectOption[]>(() => [
   })),
 ])
 
+const channelOptions: SelectOption[] = [
+  { label: '全部入口', value: '' },
+  { label: '公网 HTTPS', value: 'public_https' },
+  { label: '公网 HTTP', value: 'public_http' },
+  { label: '本机 / 内网', value: 'local' },
+]
+
+const CHANNEL_LABELS: Record<string, string> = {
+  public_https: '公网 HTTPS',
+  public_http: '公网 HTTP',
+  local: '本机 / 内网',
+}
+
+function channelLabel(value: string): string {
+  return CHANNEL_LABELS[value] || value || '—'
+}
+
+const TRANSACTION_LABELS: Record<string, string> = {
+  committed: '已提交',
+  rolled_back: '已回滚',
+  unknown: '结果未知',
+  none: '无事务',
+}
+
+function transactionLabel(value: string): string {
+  return TRANSACTION_LABELS[value] || value || '—'
+}
+
+const MODE_LABELS: Record<string, string> = { sql: 'SQL', groovy: 'Groovy 脚本', workflow: '流程编排' }
+
+function formatBytesLabel(bytes: number | null): string {
+  if (bytes === null) return '—'
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${bytes} B`
+}
+
+/** 经受信代理转发时直连地址与真实客户端 IP 不同，才单独显示转发方。 */
+function forwardedPeer(log: NormalizedEndpointCall): boolean {
+  return Boolean(log.peerAddress) && log.peerAddress !== (log.clientIp || log.clientAddress)
+}
+
+const totalLabel = computed(() => (totalCapped.value ? '1 万+' : String(total.value)))
+
+/** 后端返回的实际查询时间范围（日志库模式）；未选时间时说明默认范围。 */
+const rangeHint = computed(() => {
+  const range = queryRange.value
+  if (!range) return ''
+  const text = `${formatAuditTime(range.start) || range.start} 至 ${formatAuditTime(range.end) || range.end}`
+  if (!range.defaulted) return ''
+  if (filterLookup.value.trim()) return `按 requestId / errorId 查询，范围为整个保留期（${text}）`
+  if (filterRequestKeyword.value.trim() || filterResponseKeyword.value.trim() || filterPayloadKeyword.value.trim()) {
+    return `按报文内容检索，未选时间时${filterEndpointId.value ? '查最近 24 小时' : '查最近 1 小时（选择接口后可放宽到 24 小时）'}：${text}`
+  }
+  return `未选时间，显示最近 24 小时：${text}`
+})
+
 const outcomeOptions: SelectOption[] = [
   { label: '全部结果', value: 'all' },
   { label: '成功', value: 'success' },
@@ -148,7 +221,10 @@ const hasActiveFilters = computed(() =>
     filterRequestKeyword.value.trim() ||
     filterResponseKeyword.value.trim() ||
     filterStartTime.value.trim() ||
-    filterEndTime.value.trim()
+    filterEndTime.value.trim() ||
+    filterHttpStatus.value.trim() ||
+    filterChannel.value ||
+    filterLookup.value.trim()
   )
 )
 
@@ -161,6 +237,13 @@ const pagination = computed(() => {
 })
 
 const totalPages = computed(() => pagination.value.totalPages)
+/** 页码按钮只覆盖前 1 万条 */
+const jumpablePages = computed(() => (totalCapped.value ? Math.min(totalPages.value, offsetPageLimit.value) : totalPages.value))
+const canGoPrev = computed(() => currentPage.value > 1)
+const canGoNext = computed(() => {
+  if (totalCapped.value && currentPage.value >= offsetPageLimit.value) return Boolean(nextBefore.value)
+  return pagination.value.hasNext
+})
 
 async function loadApps() {
   appsLoading.value = true
@@ -232,6 +315,7 @@ function updateUrlQuery(opts?: { mode?: 'push' | 'replace'; pageReset?: boolean 
   const mode = opts?.mode ?? 'push'
   if (opts?.pageReset) {
     currentPage.value = 1
+    cursorTrail.value = []
   }
 
   const query = serializeCallLogsQuery({
@@ -245,7 +329,11 @@ function updateUrlQuery(opts?: { mode?: 'push' | 'replace'; pageReset?: boolean 
     responseKeyword: filterResponseKeyword.value,
     startTime: filterStartTime.value,
     endTime: filterEndTime.value,
-    page: currentPage.value,
+    httpStatus: filterHttpStatus.value,
+    channel: filterChannel.value,
+    lookup: filterLookup.value,
+    // 游标页不能从链接恢复，链接里只记录可直接跳转的页码。
+    page: Math.min(currentPage.value, offsetPageLimit.value),
     pageSize: pageSize.value,
   })
 
@@ -258,7 +346,16 @@ function updateUrlQuery(opts?: { mode?: 'push' | 'replace'; pageReset?: boolean 
 
 async function fetchLogs(targetPage?: number) {
   const seq = sequenceGuard.next()
-  const pageToFetch = typeof targetPage === 'number' ? targetPage : currentPage.value
+  let pageToFetch = typeof targetPage === 'number' ? targetPage : currentPage.value
+  let before: string | undefined
+  if (pageToFetch > offsetPageLimit.value) {
+    before = cursorTrail.value[pageToFetch - offsetPageLimit.value - 1]
+    if (!before) {
+      // 没有游标（例如从链接打开）：回到可直接跳转的最后一页。
+      pageToFetch = offsetPageLimit.value
+      currentPage.value = pageToFetch
+    }
+  }
 
   loading.value = true
   loadError.value = ''
@@ -275,8 +372,12 @@ async function fetchLogs(targetPage?: number) {
       responseKeyword: filterResponseKeyword.value.trim() || undefined,
       startTime: filterStartTime.value.trim() || undefined,
       endTime: filterEndTime.value.trim() || undefined,
+      httpStatus: filterHttpStatus.value.trim() || undefined,
+      channel: filterChannel.value || undefined,
+      lookup: filterLookup.value.trim() || undefined,
+      before,
       limit: pageSize.value,
-      offset: Math.max(0, (pageToFetch - 1) * pageSize.value),
+      offset: before ? 0 : Math.max(0, (pageToFetch - 1) * pageSize.value),
     })
 
     if (!sequenceGuard.isLatest(seq) || isUnmounted) {
@@ -286,6 +387,10 @@ async function fetchLogs(targetPage?: number) {
     items.value = Array.isArray(res?.items) ? res.items : []
     total.value = typeof res?.total === 'number' ? res.total : 0
     persistence.value = res.persistence ?? null
+    totalCapped.value = res.totalCapped === true
+    nextBefore.value = res.nextBefore ?? null
+    queryRange.value = res.range ?? null
+    if (before) return
 
     // 针对被删除记录导致的页码越界做幂等校正（静默 replace URL）
     const bound = normalizePageBound(pageToFetch, total.value, pageSize.value)
@@ -303,6 +408,9 @@ async function fetchLogs(targetPage?: number) {
     loadError.value = `获取调用日志失败: ${message}`
     items.value = []
     total.value = 0
+    totalCapped.value = false
+    nextBefore.value = null
+    queryRange.value = null
   } finally {
     if (sequenceGuard.isLatest(seq) && !isUnmounted) {
       loading.value = false
@@ -399,6 +507,9 @@ function onResetFilters() {
   filterResponseKeyword.value = ''
   filterStartTime.value = ''
   filterEndTime.value = ''
+  filterHttpStatus.value = ''
+  filterChannel.value = ''
+  filterLookup.value = ''
   activeTimePreset.value = ''
   if (hadApp) {
     metadataSequenceGuard.invalidate()
@@ -410,7 +521,16 @@ function onResetFilters() {
   void fetchLogs(1)
 }
 
-function clearKeywordField(field: 'app' | 'endpoint' | 'payload' | 'request' | 'response') {
+function onChannelChange(val?: unknown) {
+  if (typeof val === 'string') {
+    filterChannel.value = val
+  }
+  onSearch()
+}
+
+function clearKeywordField(field: 'app' | 'endpoint' | 'payload' | 'request' | 'response' | 'lookup' | 'status') {
+  if (field === 'lookup') filterLookup.value = ''
+  if (field === 'status') filterHttpStatus.value = ''
   if (field === 'app') filterAppKeyword.value = ''
   if (field === 'endpoint') filterEndpointKeyword.value = ''
   if (field === 'payload') filterPayloadKeyword.value = ''
@@ -464,19 +584,27 @@ function onRefresh() {
 }
 
 function onPrevPage() {
-  if (pagination.value.hasPrev && !loading.value) {
+  if (canGoPrev.value && !loading.value) {
     currentPage.value -= 1
-    updateUrlQuery({ mode: 'push', pageReset: false })
+    updateUrlQuery({ mode: inCursorMode.value ? 'replace' : 'push', pageReset: false })
     void fetchLogs(currentPage.value)
   }
 }
 
 function onNextPage() {
-  if (pagination.value.hasNext && !loading.value) {
+  if (!canGoNext.value || loading.value) return
+  if (totalCapped.value && currentPage.value >= offsetPageLimit.value) {
+    // 超过 1 万条：用本页最后一条作为游标往后翻。
+    const index = currentPage.value - offsetPageLimit.value
+    cursorTrail.value = [...cursorTrail.value.slice(0, index), nextBefore.value as string]
     currentPage.value += 1
-    updateUrlQuery({ mode: 'push', pageReset: false })
+    updateUrlQuery({ mode: 'replace', pageReset: false })
     void fetchLogs(currentPage.value)
+    return
   }
+  currentPage.value += 1
+  updateUrlQuery({ mode: 'push', pageReset: false })
+  void fetchLogs(currentPage.value)
 }
 
 function onPageSizeChange(e?: Event) {
@@ -493,8 +621,8 @@ function onPageSizeChange(e?: Event) {
 }
 
 const visiblePages = computed(() => {
-  const current = currentPage.value
-  const count = totalPages.value
+  const current = Math.min(currentPage.value, jumpablePages.value)
+  const count = jumpablePages.value
   if (count <= 7) {
     return Array.from({ length: count }, (_, i) => i + 1)
   }
@@ -516,7 +644,7 @@ const visiblePages = computed(() => {
 
 function onGoToPage(targetPage: number) {
   if (targetPage === currentPage.value || loading.value) return
-  if (targetPage >= 1 && targetPage <= totalPages.value) {
+  if (targetPage >= 1 && targetPage <= jumpablePages.value) {
     currentPage.value = targetPage
     updateUrlQuery({ mode: 'push', pageReset: false })
     void fetchLogs(targetPage)
@@ -526,20 +654,75 @@ function onGoToPage(targetPage: number) {
 const jumpPageInput = ref('')
 function onJumpSubmit() {
   const num = parseInt(jumpPageInput.value.trim(), 10)
-  if (!Number.isNaN(num) && num >= 1 && num <= totalPages.value) {
+  if (!Number.isNaN(num) && num >= 1 && num <= jumpablePages.value) {
     onGoToPage(num)
   }
   jumpPageInput.value = ''
 }
 
-function openDetail(log: NormalizedEndpointCall) {
+/** 日志库模式的列表只有摘要：打开详情时再读脱敏后的报文（超过 64 KB 先给前 64 KB）。 */
+async function openDetail(log: NormalizedEndpointCall) {
+  const seq = ++detailSeq
   detailLog.value = log
+  detailError.value = ''
   requestViewMode.value = 'code'
   responseViewMode.value = 'code'
+  if (!log.payloadDeferred) return
+  detailLoading.value = true
+  try {
+    const loaded = await api.getCallLog(log.id, log.at)
+    if (seq !== detailSeq || isUnmounted) return
+    detailLog.value = loaded
+  } catch (err: unknown) {
+    if (seq !== detailSeq || isUnmounted) return
+    detailError.value = `报文加载失败：${err instanceof Error ? err.message : String(err)}`
+  } finally {
+    if (seq === detailSeq && !isUnmounted) detailLoading.value = false
+  }
+}
+
+async function loadFullDetail(): Promise<NormalizedEndpointCall | null> {
+  const current = detailLog.value
+  if (!current) return null
+  if (!current.requestTruncated && !current.responseTruncated) return current
+  const seq = detailSeq
+  fullPayloadLoading.value = true
+  try {
+    const loaded = await api.getCallLog(current.id, current.at, true)
+    if (seq !== detailSeq || isUnmounted) return null
+    detailLog.value = loaded
+    return loaded
+  } catch (err: unknown) {
+    if (seq === detailSeq && !isUnmounted) detailError.value = `完整报文加载失败：${err instanceof Error ? err.message : String(err)}`
+    return null
+  } finally {
+    if (seq === detailSeq && !isUnmounted) fullPayloadLoading.value = false
+  }
+}
+
+/** 下载完整报文（JSON 文件），大报文先读取完整内容。 */
+async function downloadPayload(kind: 'request' | 'response') {
+  const log = await loadFullDetail()
+  if (!log) return
+  const value = kind === 'request' ? log.params : log.responseBody
+  const text = kind === 'request' ? formatJson(value) : formatResponseBodyText(value)
+  const blob = new Blob([text], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${log.requestId || log.id}-${kind}.json`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
 function closeDetail() {
+  detailSeq++
   detailLog.value = null
+  detailLoading.value = false
+  detailError.value = ''
+  fullPayloadLoading.value = false
 }
 
 async function doCopy(text: string, fieldName: string) {
@@ -962,6 +1145,69 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div class="filter-group">
+          <label class="filter-label">状态码</label>
+          <div class="input-with-clear status-input-wrap">
+            <input
+              v-model="filterHttpStatus"
+              type="text"
+              inputmode="numeric"
+              maxlength="3"
+              class="filter-input status-input"
+              placeholder="如 500"
+              aria-label="HTTP 状态码"
+              @keydown.enter.prevent="onSearch"
+            />
+            <button
+              v-if="filterHttpStatus"
+              type="button"
+              class="input-clear-btn"
+              title="清空状态码"
+              @click="clearKeywordField('status')"
+            >
+              <X :size="12" />
+            </button>
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label">来源入口</label>
+          <div class="select-wrapper narrow-plus">
+            <UiSelect
+              class="filter-select"
+              align="left"
+              :model-value="filterChannel"
+              :options="channelOptions"
+              placeholder="全部入口"
+              aria-label="来源入口"
+              @update:model-value="onChannelChange"
+            />
+          </div>
+        </div>
+
+        <div class="filter-group lookup-filter-group">
+          <label class="filter-label">请求定位</label>
+          <div class="input-with-clear payload-input-wrap">
+            <input
+              v-model="filterLookup"
+              type="text"
+              class="filter-input"
+              placeholder="requestId / errorId，查整个保留期"
+              aria-label="按 requestId 或 errorId 定位"
+              @keydown.enter.prevent="onSearch"
+            />
+            <button
+              v-if="filterLookup"
+              type="button"
+              class="input-clear-btn"
+              title="清空请求定位"
+              @click="clearKeywordField('lookup')"
+            >
+              <X :size="12" />
+            </button>
+          </div>
+        </div>
+
         <div class="filter-actions">
           <button
             type="button"
@@ -983,6 +1229,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
+      <p v-if="rangeHint" class="range-hint">{{ rangeHint }}</p>
     </section>
 
     <!-- Main Content Area -->
@@ -1089,7 +1336,7 @@ onBeforeUnmount(() => {
       <!-- Pagination Footer -->
       <footer class="logs-pagination-bar">
         <div class="pagination-info">
-          <span class="total-badge">共 <strong class="num">{{ total }}</strong> 条记录</span>
+          <span class="total-badge" :title="totalCapped ? '超过 1 万条只显示“1 万+”；缩小时间范围或筛选条件可得到精确数字' : undefined">共 <strong class="num">{{ totalLabel }}</strong> 条记录</span>
           <div class="page-size-selector">
             <select
               v-model.number="pageSize"
@@ -1102,13 +1349,14 @@ onBeforeUnmount(() => {
               <option :value="50">50 条 / 页</option>
             </select>
           </div>
-          <span v-if="totalPages > 1" class="page-range">第 {{ currentPage }} / {{ totalPages }} 页</span>
+          <span v-if="totalCapped" class="page-range">第 {{ currentPage }} 页<template v-if="inCursorMode">（已超过前 1 万条，只能逐页翻）</template></span>
+          <span v-else-if="totalPages > 1" class="page-range">第 {{ currentPage }} / {{ totalPages }} 页</span>
         </div>
         <div class="pagination-controls">
           <button
             type="button"
             class="pagination-nav-btn prev"
-            :disabled="!pagination.hasPrev || loading"
+            :disabled="!canGoPrev || loading"
             @click="onPrevPage"
             title="上一页"
           >
@@ -1122,7 +1370,7 @@ onBeforeUnmount(() => {
                 v-else
                 type="button"
                 class="page-num-btn"
-                :class="{ active: p === currentPage }"
+                :class="{ active: p === currentPage && !inCursorMode }"
                 :disabled="loading"
                 @click="onGoToPage(p)"
               >
@@ -1134,20 +1382,20 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="pagination-nav-btn next"
-            :disabled="!pagination.hasNext || loading"
+            :disabled="!canGoNext || loading"
             @click="onNextPage"
             title="下一页"
           >
             <span>下一页</span> <ChevronRight :size="13" />
           </button>
 
-          <div v-if="totalPages > 1" class="jump-box">
+          <div v-if="jumpablePages > 1" class="jump-box">
             <span>跳至</span>
             <input
               v-model="jumpPageInput"
               type="number"
               min="1"
-              :max="totalPages"
+              :max="jumpablePages"
               class="jump-input"
               @keydown.enter.prevent="onJumpSubmit"
               @blur="onJumpSubmit"
@@ -1175,6 +1423,14 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="drawer-body">
+          <div v-if="detailError" class="detail-error-card" role="alert">
+            <AlertTriangle :size="18" class="text-danger" />
+            <div class="detail-error-content">
+              <span class="detail-error-title">读取失败</span>
+              <p class="detail-error-text">{{ detailError }}</p>
+            </div>
+          </div>
+
           <!-- Error Alert Banner -->
           <div v-if="detailLog.failed" class="detail-error-card">
             <AlertTriangle :size="18" class="text-danger" />
@@ -1219,8 +1475,11 @@ onBeforeUnmount(() => {
               <span class="metric-val font-mono text-highlight">{{ detailLog.durationLabel }}</span>
             </div>
             <div class="metric-item">
-              <span class="metric-label">影响行数</span>
-              <span class="metric-val font-mono">{{ detailLog.rowOrAffectedCount ?? '—' }}</span>
+              <span class="metric-label">{{ detailLog.returnedRows !== null || detailLog.affectedRows !== null ? '返回 / 影响行数' : '影响行数' }}</span>
+              <span v-if="detailLog.returnedRows !== null || detailLog.affectedRows !== null" class="metric-val font-mono">
+                {{ detailLog.returnedRows ?? '—' }} / {{ detailLog.affectedRows ?? '—' }}
+              </span>
+              <span v-else class="metric-val font-mono">{{ detailLog.rowOrAffectedCount ?? '—' }}</span>
             </div>
             <div class="metric-item">
               <span class="metric-label">生效版本</span>
@@ -1259,8 +1518,49 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <div class="kv-item">
-                <span class="kv-label">客户端地址</span>
-                <span class="kv-value font-mono">{{ detailLog.clientAddress || '—' }}</span>
+                <span class="kv-label">{{ forwardedPeer(detailLog) ? '真实客户端 IP' : '客户端地址' }}</span>
+                <span class="kv-value font-mono">{{ detailLog.clientIp || detailLog.clientAddress || '—' }}</span>
+              </div>
+              <div v-if="forwardedPeer(detailLog)" class="kv-item">
+                <span class="kv-label">直连地址（转发方）</span>
+                <span class="kv-value font-mono">{{ detailLog.peerAddress }}</span>
+              </div>
+              <div v-if="detailLog.channel" class="kv-item">
+                <span class="kv-label">来源入口</span>
+                <span class="kv-value">{{ channelLabel(detailLog.channel) }}</span>
+              </div>
+              <div v-if="detailLog.mode" class="kv-item">
+                <span class="kv-label">执行方式</span>
+                <span class="kv-value">{{ MODE_LABELS[detailLog.mode] || detailLog.mode }}</span>
+              </div>
+              <div v-if="detailLog.transactionStatus" class="kv-item">
+                <span class="kv-label">事务状态</span>
+                <span class="kv-value">{{ transactionLabel(detailLog.transactionStatus) }}</span>
+              </div>
+              <div v-if="detailLog.errorCode" class="kv-item">
+                <span class="kv-label">平台错误码</span>
+                <span class="kv-value font-mono text-danger">{{ detailLog.errorCode }}</span>
+              </div>
+              <div v-if="detailLog.requestBytes !== null || detailLog.responseBytes !== null" class="kv-item">
+                <span class="kv-label">请求 / 响应大小</span>
+                <span class="kv-value font-mono">{{ formatBytesLabel(detailLog.requestBytes) }} / {{ formatBytesLabel(detailLog.responseBytes) }}</span>
+              </div>
+              <div v-if="detailLog.serverInstance" class="kv-item">
+                <span class="kv-label">处理实例</span>
+                <span class="kv-value font-mono">{{ detailLog.serverInstance }}</span>
+              </div>
+              <div v-if="detailLog.userAgent" class="kv-item col-2">
+                <span class="kv-label">User-Agent</span>
+                <span class="kv-value font-mono cell-break">{{ detailLog.userAgent }}</span>
+              </div>
+              <div v-if="detailLog.traceId" class="kv-item col-2">
+                <span class="kv-label">链路追踪 ID (traceId)</span>
+                <span class="kv-value font-mono code-copy-row">
+                  <span>{{ detailLog.traceId }}</span>
+                  <button type="button" class="btn-copy-icon" @click="doCopy(detailLog.traceId, 'traceId')" title="复制链路追踪 ID">
+                    <Check v-if="copiedField === 'traceId'" :size="12" class="text-success" /><Copy v-else :size="12" />
+                  </button>
+                </span>
               </div>
               <div class="kv-item">
                 <span class="kv-label">日志保存状态</span>
@@ -1318,6 +1618,14 @@ onBeforeUnmount(() => {
                   >结构化数据</button>
                 </div>
                 <button
+                  v-if="!detailLoading && detailLog.params !== undefined"
+                  type="button"
+                  class="btn ghost btn-xs"
+                  title="下载请求入参 JSON"
+                  @click="downloadPayload('request')"
+                >下载</button>
+                <button
+                  v-if="detailLog.requestPreview === null"
                   type="button"
                   class="btn ghost btn-xs btn-copy-action"
                   @click="doCopy(formatJson(detailLog.params), 'params')"
@@ -1329,8 +1637,26 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
+            <div v-if="detailLoading" class="empty-code-card">
+              <Loader2 :size="16" class="spin-animate text-muted" />
+              <span>正在读取报文…</span>
+            </div>
+
+            <!-- Large payload preview (first 64 KB) -->
+            <div v-else-if="detailLog.requestPreview !== null" class="payload-preview">
+              <div v-if="detailLog.requestTruncated" class="payload-preview-notice">
+                <AlertCircle :size="14" />
+                <span>报文较大（{{ formatBytesLabel(detailLog.requestBytes) }}），已显示前 64 KB。</span>
+                <button type="button" class="btn ghost btn-xs" :disabled="fullPayloadLoading" @click="loadFullDetail">
+                  <Loader2 v-if="fullPayloadLoading" :size="12" class="spin-animate" />加载完整报文
+                </button>
+                <button type="button" class="btn ghost btn-xs" :disabled="fullPayloadLoading" @click="downloadPayload('request')">下载</button>
+              </div>
+              <pre class="code-block payload-preview-text">{{ detailLog.requestPreview }}</pre>
+            </div>
+
             <!-- Structured View -->
-            <div v-if="requestViewMode === 'structure' && isStructuredAvailable(detailLog.params)" class="structured-card-box">
+            <div v-else-if="requestViewMode === 'structure' && isStructuredAvailable(detailLog.params)" class="structured-card-box">
               <table v-if="requestStructured.type === 'object'" class="structured-table">
                 <thead>
                   <tr>
@@ -1413,6 +1739,13 @@ onBeforeUnmount(() => {
                   >结构化数据</button>
                 </div>
                 <button
+                  v-if="!detailLoading && detailLog.responseBody !== undefined"
+                  type="button"
+                  class="btn ghost btn-xs"
+                  title="下载返回报文 JSON"
+                  @click="downloadPayload('response')"
+                >下载</button>
+                <button
                   v-if="detailLog.responseBody !== undefined"
                   type="button"
                   class="btn ghost btn-xs btn-copy-action"
@@ -1426,8 +1759,26 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
+            <div v-if="detailLoading" class="empty-code-card">
+              <Loader2 :size="16" class="spin-animate text-muted" />
+              <span>正在读取报文…</span>
+            </div>
+
+            <!-- Large payload preview (first 64 KB) -->
+            <div v-else-if="detailLog.responsePreview !== null" class="payload-preview">
+              <div v-if="detailLog.responseTruncated" class="payload-preview-notice">
+                <AlertCircle :size="14" />
+                <span>报文较大（{{ formatBytesLabel(detailLog.responseBytes) }}），已显示前 64 KB。</span>
+                <button type="button" class="btn ghost btn-xs" :disabled="fullPayloadLoading" @click="loadFullDetail">
+                  <Loader2 v-if="fullPayloadLoading" :size="12" class="spin-animate" />加载完整报文
+                </button>
+                <button type="button" class="btn ghost btn-xs" :disabled="fullPayloadLoading" @click="downloadPayload('response')">下载</button>
+              </div>
+              <pre class="code-block payload-preview-text">{{ detailLog.responsePreview }}</pre>
+            </div>
+
             <!-- Missing Response Body Placeholder -->
-            <div v-if="detailLog.responseBody === undefined" class="empty-code-card">
+            <div v-else-if="detailLog.responseBody === undefined" class="empty-code-card">
               <AlertCircle :size="16" class="text-muted" />
               <span>该调用未采集返回报文</span>
             </div>
@@ -1532,6 +1883,63 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.range-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.status-input-wrap {
+  width: 92px;
+}
+
+.select-wrapper.narrow-plus {
+  width: 132px;
+}
+
+.lookup-filter-group {
+  flex: 1;
+  min-width: 240px;
+}
+
+.payload-preview-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+}
+
+.status-input {
+  width: 100%;
+}
+
+.payload-preview-text {
+  margin: 0;
+  padding: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #0f172a;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.cell-break {
+  word-break: break-all;
+}
+
 .persistence-warning {
   display: flex;
   align-items: flex-start;

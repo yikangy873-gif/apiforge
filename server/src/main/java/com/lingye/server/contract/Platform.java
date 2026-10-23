@@ -145,15 +145,16 @@ public final class Platform implements AutoCloseable {
             services.versions = versions;
             services.pooledSessions = sessions == null;
             services.sessions = sessions;
-            services.callLogs = new com.lingye.server.store.DurableCallLogStore(dataDir, services.callLogMax, callLogRetention());
-            initializedCallLogs = services.callLogs;
             services.trustedProxies = com.lingye.server.http.TrustedProxies.configured();
-            // 重启时把本地文件里最近的记录补发一遍（写库按主键去重），覆盖上次进程退出前尚未落入发送缓冲的记录。
-            services.callLogDatabase = com.lingye.server.calllog.CallLogDatabase.startIfConfigured(dataDir, services.mapper,
-                    () -> services.callLogs.query(row -> true, services.callLogMax, 0).items());
+            // 启用日志库（LINGYE_CALL_LOG_STORE=postgres）后只写日志库，不再打开 open-calls.jsonl；旧文件原样保留。
+            services.callLogDatabase = com.lingye.server.calllog.CallLogDatabase.startIfConfigured(dataDir, services.mapper);
             initializedCallLogDatabase = services.callLogDatabase;
-            services.callLogQueries = new CallLogQueries(services.callLogs, services.mapper,
-                    services.callLogDatabase == null ? null : services.callLogDatabase::status);
+            if (services.callLogDatabase == null) {
+                services.callLogs = new com.lingye.server.store.DurableCallLogStore(dataDir, services.callLogMax, callLogRetention());
+                initializedCallLogs = services.callLogs;
+            }
+            services.callLogQueries = services.callLogDatabase == null ? new CallLogQueries(services.callLogs, services.mapper)
+                    : new CallLogQueries(services.callLogDatabase, services.mapper);
             if (repository == null) load();
             else try (var transaction = repository.beginRead()) { store.loadRoot(transaction.read()); transaction.commit(); }
             if (services.routeRecovery != null) services.routeRecovery.start();
@@ -226,7 +227,7 @@ public final class Platform implements AutoCloseable {
                     finally {
                         try { if (services.callLogDatabase != null) services.callLogDatabase.close(); }
                         catch (RuntimeException ignored) { /* 未写入数据库的记录留在本地缓冲，下次启动补写 */ }
-                        try { services.callLogs.close(); }
+                        try { if (services.callLogs != null) services.callLogs.close(); }
                         finally { try { services.routeCache.close(); } finally { if (services.repository != null) services.repository.release(); } }
                     }
                 }
@@ -787,6 +788,12 @@ public final class Platform implements AutoCloseable {
         return services.callLogQueries.logs(appId, endpointId, outcome, appKeyword, endpointKeyword, payloadKeyword, requestKeyword, responseKeyword,
                 startTime, endTime, limit, offset, true);
     }
+
+    /** 管理页调用日志查询（含状态码、来源入口、requestId / errorId 与游标），HTTP 直接序列化。 */
+    public Map<String, Object> searchCallLogs(CallLogSearch search) { return services.callLogQueries.logs(search, true); }
+
+    /** 单条调用日志详情（含脱敏报文）。at 为列表返回的调用时间；full 为 false 时大报文只返回前 64 KB。 */
+    public Map<String, Object> getCallLog(String id, String at, boolean full) { return services.callLogQueries.detail(id, at, full); }
 
     /** HTTP-only counterpart of listCalls; the direct API retains detached eager List semantics. */
     public Map<String, Object> listCallsStreamed(String appId, String endpointId, int limit, int offset) {

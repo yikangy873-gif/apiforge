@@ -553,6 +553,30 @@ export interface CallLogPersistence {
   droppedCount: number | null
   lastFailureAt: string | null
   lastFailureCode: string | null
+  /** 'postgres' 表示日志写入日志库；文件模式不返回 */
+  store?: string
+  /** 日志库写入状态（仅日志库模式） */
+  database?: CallLogDatabaseStatus
+}
+
+/** 日志库写入状态：后台写库、本地缓冲与丢弃计数 */
+export interface CallLogDatabaseStatus {
+  ready: boolean | null
+  lastError: string | null
+  maintenanceError: string | null
+  unshippedBytes: number | null
+  lagMillis: number | null
+  droppedCount: number | null
+  lastDroppedAt: string | null
+  full: boolean | null
+  onBufferFull: string | null
+}
+
+export interface CallLogsRange {
+  start: string
+  end: string
+  /** 未传开始时间，由后端按默认范围（最近 24 小时等）查询 */
+  defaulted: boolean
 }
 
 export interface CallLogsResult {
@@ -560,6 +584,11 @@ export interface CallLogsResult {
   total: number
   limit: number
   offset: number
+  /** 总数超过 1 万时为 true，total 停在 10000 */
+  totalCapped?: boolean
+  /** 下一页游标（日志库模式），超过 1 万条后用它往后翻 */
+  nextBefore?: string | null
+  range?: CallLogsRange
   persistence?: CallLogPersistence
 }
 
@@ -574,6 +603,11 @@ export interface ListCallLogsParams {
   responseKeyword?: string
   startTime?: string
   endTime?: string
+  httpStatus?: string
+  channel?: string
+  /** 按 requestId 或 errorId 精确定位 */
+  lookup?: string
+  before?: string
   limit?: number
   offset?: number
 }

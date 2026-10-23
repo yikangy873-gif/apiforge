@@ -27,9 +27,9 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * 调用日志写入 PostgreSQL（同库独立模式，见 docs/设计/2026-10-22-调用日志存储方案.md）。
- * 调用线程只把已脱敏的日志行放进本地缓冲 {@link CallLogSpool}；后台线程按顺序批量写入，
- * 以 (called_at, id) 去重，进程崩溃后从上次位置重发也不会重复。日志库不可用时缓冲累积，恢复后补写。
- * 这一层永不向业务调用抛异常。
+ * 启用后它是正式调用日志唯一的存储，不再写 open-calls.jsonl。调用线程把已脱敏的日志行放进本地缓冲
+ * {@link CallLogSpool} 并等到落盘（有上限）；后台线程按顺序批量写入，以 (called_at, id) 去重，进程崩溃后从上次位置重发
+ * 也不会重复。日志库不可用时缓冲累积，恢复后补写。写入这一侧永不向业务调用抛异常；查询见 {@link CallLogReader}。
  */
 public final class CallLogDatabase implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(CallLogDatabase.class);
@@ -39,6 +39,8 @@ public final class CallLogDatabase implements AutoCloseable {
     private static final Duration MAX_BACKOFF = Duration.ofSeconds(30);
     private static final Duration ENSURE_INTERVAL = Duration.ofHours(1);
     private static final Duration MAINTENANCE_RETRY = Duration.ofMinutes(5);
+    /** 业务响应最多等日志落到本地磁盘这么久；超时后日志仍在队列里，照常写盘。 */
+    private static final Duration APPEND_WAIT = Duration.ofSeconds(2);
 
     private final CallLogDatabaseSettings settings;
     private final ObjectMapper mapper;
@@ -46,6 +48,7 @@ public final class CallLogDatabase implements AutoCloseable {
     private final CallLogSpool spool;
     private final HikariDataSource dataSource;
     private final CallLogPartitions partitions;
+    private final CallLogReader reader;
     private final String insertInvocation;
     private final String insertPayload;
     private final Thread shipper;
@@ -81,6 +84,7 @@ public final class CallLogDatabase implements AutoCloseable {
         config.addDataSourceProperty("ApplicationName", "lingye-call-log");
         this.dataSource = new HikariDataSource(config);
         this.partitions = new CallLogPartitions(settings, dataSource);
+        this.reader = new CallLogReader(dataSource, settings, clock, mapper);
         String schema = settings.schema();
         this.insertInvocation = "INSERT INTO " + schema + ".invocation (id, called_at, request_id, error_id, trace_id, app_id, app_code, app_name, "
                 + "endpoint_id, endpoint_name, method, path, revision_id, revision_number, mode, datasource_id, channel, client_ip, peer_address, "
@@ -92,23 +96,16 @@ public final class CallLogDatabase implements AutoCloseable {
         this.shipper = Thread.ofPlatform().daemon().name("lingye-call-log-shipper").unstarted(this::shipLoop);
     }
 
-    /**
-     * 未启用（LINGYE_CALL_LOG_STORE 不是 postgres）时返回 null，且不调用 backfill。
-     * backfill：重启时补发本地文件里最近的记录，按主键去重；只在启用时读取，逐条放入缓冲。
-     */
-    public static CallLogDatabase startIfConfigured(Path dataDirectory, ObjectMapper mapper,
-                                                    java.util.function.Supplier<? extends Iterable<Map<String, Object>>> backfill) {
+    /** 未启用（LINGYE_CALL_LOG_STORE 不是 postgres）时返回 null。 */
+    public static CallLogDatabase startIfConfigured(Path dataDirectory, ObjectMapper mapper) {
         CallLogDatabaseSettings settings = CallLogDatabaseSettings.configured();
         if (settings == null) return null;
-        return start(settings, dataDirectory.resolve("call-log-spool"), mapper, Clock.systemDefaultZone(), 64L * 1024 * 1024,
-                backfill == null ? null : backfill.get());
+        return start(settings, dataDirectory.resolve("call-log-spool"), mapper, Clock.systemDefaultZone(), 64L * 1024 * 1024);
     }
 
-    static CallLogDatabase start(CallLogDatabaseSettings settings, Path spoolDirectory, ObjectMapper mapper, Clock clock,
-                                 long segmentBytes, Iterable<Map<String, Object>> backfill) {
+    static CallLogDatabase start(CallLogDatabaseSettings settings, Path spoolDirectory, ObjectMapper mapper, Clock clock, long segmentBytes) {
         try {
             CallLogDatabase database = new CallLogDatabase(settings, spoolDirectory, mapper, clock, segmentBytes);
-            if (backfill != null) for (Map<String, Object> row : backfill) database.offer(row);
             database.shipper.start();
             return database;
         } catch (IOException failure) {
@@ -116,7 +113,7 @@ public final class CallLogDatabase implements AutoCloseable {
         }
     }
 
-    /** 放入本地缓冲；缓冲已满时丢弃并计数。不会抛异常。 */
+    /** 放入本地缓冲，不等落盘；缓冲已满时丢弃并计数。不会抛异常。 */
     public void offer(Map<String, Object> row) {
         try {
             byte[] line = mapper.writeValueAsBytes(row);
@@ -125,6 +122,30 @@ public final class CallLogDatabase implements AutoCloseable {
             LOG.warn("call log could not be queued for the database", failure);
         }
     }
+
+    /**
+     * 正式调用写日志：放入本地缓冲并最多等 2 秒到它落盘，业务响应在日志落到本地磁盘后才返回。
+     * 返回是否已落盘；被丢弃（缓冲满）或等待超时返回 false。不会抛异常。
+     */
+    public boolean append(Map<String, Object> row) {
+        java.util.concurrent.CompletableFuture<Boolean> written;
+        try {
+            written = spool.enqueue(mapper.writeValueAsBytes(row));
+        } catch (RuntimeException failure) {
+            LOG.warn("call log could not be queued for the database", failure);
+            return false;
+        }
+        try {
+            return written.get(APPEND_WAIT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException slow) {
+            return false;
+        }
+    }
+
+    public CallLogReader reader() { return reader; }
 
     /** reject 模式下缓冲已满：调用方应返回 429 CALL_LOG_BUSY。drop 模式恒为 false。 */
     public boolean rejecting() { return settings.rejectWhenFull() && spool.full(); }

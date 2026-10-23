@@ -41,7 +41,7 @@ import type {
   TransportSchemeInfo,
 } from '../types'
 import type { PublishedContract } from '../publishedContract'
-import { extractEndpointCalls, normalizeCallLogsResult, normalizeCallLogPersistence } from '../open/call'
+import { extractEndpointCalls, normalizeCallLogsResult, normalizeCallLogPersistence, normalizeEndpointCall, type NormalizedEndpointCall } from '../open/call'
 import { validRevisionNumber } from '../revisionNumber'
 import { endpointRouteErrors, validSuccessHttpStatus, validTransport } from '../endpointRoute'
 
@@ -934,12 +934,29 @@ export async function listCallLogs(params?: ListCallLogsParams): Promise<CallLog
   if (params?.responseKeyword?.trim()) query.set('responseKeyword', params.responseKeyword.trim())
   if (params?.startTime?.trim()) query.set('startTime', params.startTime.trim())
   if (params?.endTime?.trim()) query.set('endTime', params.endTime.trim())
+  if (params?.httpStatus?.trim()) query.set('httpStatus', params.httpStatus.trim())
+  if (params?.channel?.trim()) query.set('channel', params.channel.trim())
+  if (params?.lookup?.trim()) query.set('lookup', params.lookup.trim())
+  if (params?.before?.trim()) query.set('before', params.before.trim())
   if (params?.limit !== undefined && Number.isFinite(params.limit)) query.set('limit', String(params.limit))
   if (params?.offset !== undefined && Number.isFinite(params.offset)) query.set('offset', String(params.offset))
   const qs = query.toString()
   const path = `/api/admin/call-logs${qs ? `?${qs}` : ''}`
   const data = await request<unknown>('GET', path)
   return normalizeCallLogsResult(data)
+}
+
+/**
+ * 单条调用日志详情（含脱敏报文）。GET /api/admin/call-logs/{id}?at=&full=
+ * full 为 false 时超过 64 KB 的报文只返回前 64 KB（requestPreview / responsePreview）。
+ */
+export async function getCallLog(id: string, at: string, full = false): Promise<NormalizedEndpointCall> {
+  const query = new URLSearchParams()
+  if (at) query.set('at', at)
+  if (full) query.set('full', 'true')
+  const qs = query.toString()
+  const data = await request<unknown>('GET', `/api/admin/call-logs/${encodeURIComponent(id)}${qs ? `?${qs}` : ''}`)
+  return normalizeEndpointCall(data)
 }
 
 export function analyzeSql(sql: string, method: import('../types').HttpMethod, params?: import('../types').ParamRow[]): Promise<SqlAnalysis> {

@@ -44,7 +44,7 @@ class CallLogDatabasePostgresTest {
     }
 
     private static CallLogDatabase open(CallLogDatabaseSettings settings, Path spool) {
-        return CallLogDatabase.start(settings, spool, new ObjectMapper(), Clock.system(ZONE), 1 << 20, List.of());
+        return CallLogDatabase.start(settings, spool, new ObjectMapper(), Clock.system(ZONE), 1 << 20);
     }
 
     private static Map<String, Object> row(OffsetDateTime at) {
@@ -234,7 +234,7 @@ class CallLogDatabasePostgresTest {
         try (IsolatedPostgres pg = new IsolatedPostgres(dir); Connection c = pg.connection(); Connection holder = pg.connection()) {
             MovableClock clock = new MovableClock();
             LocalDate today = LocalDate.now(clock);
-            try (CallLogDatabase db = CallLogDatabase.start(settings(pg, 1 << 24, false), dir.resolve("spool"), new ObjectMapper(), clock, 1 << 20, List.of())) {
+            try (CallLogDatabase db = CallLogDatabase.start(settings(pg, 1 << 24, false), dir.resolve("spool"), new ObjectMapper(), clock, 1 << 20)) {
                 db.offer(row(OffsetDateTime.now(ZONE)));
                 assertTrue(db.awaitShipped(Duration.ofSeconds(20)), String.valueOf(db.status()));
                 String future = "invocation_" + today.plusDays(7).toString().replace("-", "");

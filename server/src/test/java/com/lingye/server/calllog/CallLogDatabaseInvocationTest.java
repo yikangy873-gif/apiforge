@@ -76,7 +76,7 @@ class CallLogDatabaseInvocationTest {
                         "traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
                 assertEquals(200, platform.openHttp(InvocationChannel.PUBLIC_HTTPS, "POST", "/api/open/logs/echo", "{}", null, viaNginx, "10.0.0.5", "via-nginx").status());
                 // 直连地址不在受信名单：伪造的 X-Forwarded-For 无效。
-                assertEquals(200, platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{}", null,
+                assertEquals(200, platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{\"password\":\"secret-1\"}", null,
                         Map.of("x-forwarded-for", "1.1.1.1"), "203.0.113.9", "direct").status());
                 assertEquals(400, platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{\"fail\":true}", null, Map.of(), "127.0.0.1", "failed").status());
 
@@ -115,13 +115,30 @@ class CallLogDatabaseInvocationTest {
                     assertEquals("VALIDATION", r.getString(11));
                     assertFalse(r.next());
                 }
-                // 文件日志里也带上了新字段，页面的“客户端”显示真实 IP。
-                JsonNode logs = json.valueToTree(platform.listCallLogs(null, null, null, "20", "0").get("items"));
-                JsonNode nginxRow = null;
-                for (JsonNode item : logs) if ("via-nginx".equals(item.path("requestId").asString())) nginxRow = item;
-                assertNotNull(nginxRow, logs.toString());
+                // 页面查询读日志库：列表只有摘要，“客户端”显示真实 IP；详情再读脱敏后的报文。
+                JsonNode page = json.valueToTree(platform.listCallLogs(null, null, null, "20", "0"));
+                assertEquals(3, page.path("total").asInt(), page.toString());
+                assertTrue(page.path("range").path("defaulted").asBoolean());
+                assertEquals("postgres", page.path("persistence").path("store").asString());
+                JsonNode nginxRow = null, directRow = null;
+                for (JsonNode item : page.path("items")) {
+                    if ("via-nginx".equals(item.path("requestId").asString())) nginxRow = item;
+                    if ("direct".equals(item.path("requestId").asString())) directRow = item;
+                }
+                assertNotNull(nginxRow, page.toString());
                 assertEquals("198.51.100.7", nginxRow.path("clientAddress").asString());
                 assertEquals("public_https", nginxRow.path("channel").asString());
+                assertTrue(nginxRow.path("payloadDeferred").asBoolean());
+                assertTrue(nginxRow.path("requestParams").isMissingNode(), "列表不带报文");
+                JsonNode detail = json.valueToTree(platform.getCallLog(directRow.path("id").asString(), directRow.path("at").asString(), false));
+                assertEquals("***", detail.path("requestParams").path("password").asString(), detail.toString());
+                assertTrue(detail.path("responseBody").path("ok").asBoolean(), detail.toString());
+                JsonNode byStatus = json.valueToTree(platform.searchCallLogs(new com.lingye.server.contract.CallLogSearch(null, null, null, null, null,
+                        null, null, null, null, null, "400", null, null, null, null, null, null, null)));
+                assertEquals(1, byStatus.path("total").asInt());
+                assertEquals("failed", byStatus.path("items").get(0).path("requestId").asString());
+                // 启用日志库后不再写 open-calls.jsonl。
+                assertFalse(java.nio.file.Files.exists(dir.resolve("catalog").resolve("open-calls.jsonl")));
             } finally {
                 platform.close();
             }

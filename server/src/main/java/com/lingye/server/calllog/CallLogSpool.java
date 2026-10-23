@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -27,24 +28,30 @@ import org.slf4j.LoggerFactory;
 
 /**
  * 写库前的本地发送缓冲：按顺序追加的分段文件（每行一条 JSON）+ 已发送位置 checkpoint。
- * 写入线程独占追加与强制落盘，调用方只做非阻塞入队；发送线程只读已落盘的完整行，提交成功后推进位置并删除已发完的分段。
- * 未发送字节数超过上限时新记录丢弃并计数（由调用方决定是否改为拒绝调用）。
+ * 写入线程独占追加与强制落盘（多条合并一次落盘），调用方入队后可以等到本条落盘；发送线程只读已落盘的完整行，
+ * 提交成功后推进位置并删除已发完的分段。
+ * 未发送字节数超过上限、或内存中等待落盘的字节超过 queueByteLimit 时新记录丢弃并计数（由调用方决定是否改为拒绝调用）。
  */
 final class CallLogSpool implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(CallLogSpool.class);
     private static final Pattern SEGMENT = Pattern.compile("\\d{20}\\.seg");
     private static final int QUEUE_LIMIT = 20_000;
     private static final int DRAIN_LIMIT = 2_000;
+    static final long DEFAULT_QUEUE_BYTES = 64L * 1024 * 1024;
 
     record Position(long segment, long offset) {}
     record Batch(List<byte[]> lines, Position end) {}
+    /** 一条待落盘的记录；写入线程落盘后（或丢弃时）完成 done。 */
+    private record Pending(byte[] line, CompletableFuture<Boolean> done) {}
+    private static final CompletableFuture<Boolean> REFUSED = CompletableFuture.completedFuture(false);
 
     private final Path directory;
     private final Path checkpointFile;
     private final long maxBytes;
     private final long segmentBytes;
+    private final long queueByteLimit;
     private final Clock clock;
-    private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(QUEUE_LIMIT);
+    private final ArrayBlockingQueue<Pending> queue = new ArrayBlockingQueue<>(QUEUE_LIMIT);
     private final Object lock = new Object();
     /** 各分段已落盘的字节数；发送线程只读到这里，分界总在行尾。 */
     private final TreeMap<Long, Long> durableSizes = new TreeMap<>();
@@ -63,7 +70,12 @@ final class CallLogSpool implements AutoCloseable {
     private final Thread writer;
 
     CallLogSpool(Path directory, long maxBytes, long segmentBytes, Clock clock) throws IOException {
+        this(directory, maxBytes, segmentBytes, DEFAULT_QUEUE_BYTES, clock);
+    }
+
+    CallLogSpool(Path directory, long maxBytes, long segmentBytes, long queueByteLimit, Clock clock) throws IOException {
         this.directory = directory;
+        this.queueByteLimit = queueByteLimit;
         this.checkpointFile = directory.resolve("checkpoint");
         this.maxBytes = maxBytes;
         this.segmentBytes = segmentBytes;
@@ -75,22 +87,33 @@ final class CallLogSpool implements AutoCloseable {
 
     /** 非阻塞入队；超过容量或队列已满时丢弃并计数，返回 false。 */
     boolean offer(byte[] line) {
+        return enqueue(line) != REFUSED;
+    }
+
+    /**
+     * 入队并返回落盘结果：true 表示本条已强制写入本地分段文件；被丢弃或写盘失败为 false。
+     * 调用方可以有上限地等待它，让业务响应在日志落到本地磁盘之后返回。
+     */
+    CompletableFuture<Boolean> enqueue(byte[] line) {
         synchronized (lock) {
-            if (closing) { recordDropLocked(); return false; }
+            if (closing) { recordDropLocked(); return REFUSED; }
             if (unshippedLocked() + queuedBytes + line.length + 1 > maxBytes) {
                 saturated = true;
                 recordDropLocked();
-                return false;
+                return REFUSED;
             }
-            if (!queue.offer(line)) { recordDropLocked(); return false; }
+            // 写盘跟不上时不让等待落盘的日志占满内存。
+            if (queuedBytes > 0 && queuedBytes + line.length + 1 > queueByteLimit) { recordDropLocked(); return REFUSED; }
+            Pending pending = new Pending(line, new CompletableFuture<>());
+            if (!queue.offer(pending)) { recordDropLocked(); return REFUSED; }
             queuedBytes += line.length + 1L;
-            return true;
+            return pending.done();
         }
     }
 
-    /** 是否已满：因容量丢弃过记录且尚未消化到上限的 90% 以下。 */
+    /** 是否已满：因容量丢弃过记录且尚未消化到上限的 90% 以下，或内存中等待落盘的记录已到上限。 */
     boolean full() {
-        synchronized (lock) { return saturated || unshippedLocked() + queuedBytes >= maxBytes; }
+        synchronized (lock) { return saturated || unshippedLocked() + queuedBytes >= maxBytes || queuedBytes >= queueByteLimit; }
     }
 
     boolean idle() {
@@ -183,10 +206,10 @@ final class CallLogSpool implements AutoCloseable {
     }
 
     private void writeLoop() {
-        List<byte[]> drained = new ArrayList<>(DRAIN_LIMIT);
+        List<Pending> drained = new ArrayList<>(DRAIN_LIMIT);
         while (true) {
             try {
-                byte[] first = queue.poll(200, TimeUnit.MILLISECONDS);
+                Pending first = queue.poll(200, TimeUnit.MILLISECONDS);
                 if (first == null) {
                     if (closing) return;
                     continue;
@@ -195,9 +218,11 @@ final class CallLogSpool implements AutoCloseable {
                 drained.add(first);
                 queue.drainTo(drained, DRAIN_LIMIT - 1);
                 long bytes = 0;
-                for (byte[] line : drained) bytes += line.length + 1L;
+                for (Pending pending : drained) bytes += pending.line().length + 1L;
+                boolean written = false;
                 try {
                     append(drained);
+                    written = true;
                 } catch (IOException failure) {
                     synchronized (lock) {
                         writeFailures++;
@@ -209,6 +234,7 @@ final class CallLogSpool implements AutoCloseable {
                     reopenAfterFailure();
                 } finally {
                     synchronized (lock) { queuedBytes -= bytes; lock.notifyAll(); }
+                    for (Pending pending : drained) pending.done().complete(written);
                 }
             } catch (InterruptedException interrupted) {
                 if (closing) return;
@@ -216,11 +242,12 @@ final class CallLogSpool implements AutoCloseable {
         }
     }
 
-    private void append(List<byte[]> lines) throws IOException {
+    private void append(List<Pending> lines) throws IOException {
         synchronized (lock) {
             if (current == null) openSegment(currentSegment);
         }
-        for (byte[] line : lines) {
+        for (Pending pending : lines) {
+            byte[] line = pending.line();
             long size = current.size();
             if (size > 0 && size + line.length + 1 > segmentBytes) {
                 current.force(false);

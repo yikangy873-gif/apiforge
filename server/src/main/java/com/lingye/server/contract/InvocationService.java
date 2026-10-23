@@ -47,8 +47,9 @@ final class InvocationService {
             return;
         }
         Map<String, Object> row = openCallRow(hit, clientAddress, requestParams, outcome, resultCode, httpStatus, durationMs, rowCount, errorMessage, errorId, requestId, responseBody);
-        services.callLogs.append(row, reservation);
-        if (services.callLogDatabase != null) services.callLogDatabase.offer(row);
+        // 启用日志库后它是唯一的存储，不再写 open-calls.jsonl。
+        if (services.callLogDatabase != null) services.callLogDatabase.append(row);
+        else services.callLogs.append(row, reservation);
     }
 
     Map<String, Object> openCallRow(CallHit hit, String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus, long durationMs, Integer rowCount, String errorMessage, String errorId, String requestId, Object responseBody) {
@@ -58,6 +59,8 @@ final class InvocationService {
     com.lingye.server.store.DurableCallLogStore.Reservation reserveOpenCall(CallHit hit, String clientAddress, Map<String, Object> requestParams, String requestId) {
         if (services.callLogDatabase != null && services.callLogDatabase.rejecting())
             throw new RuleException(429, "调用日志繁忙，请稍后重试", null, null, null, null, "CALL_LOG_BUSY");
+        // 日志库模式没有文件日志的内存预留：等待落盘的日志另有内存上限，超出时按 onBufferFull 丢弃或拒绝。
+        if (services.callLogs == null) return null;
         PublishedSnapshot snap = hit.snap;
         String success = Platform.shown(snap.successCode, "0000");
         String failure = Platform.shown(snap.failureCode, "9999");
