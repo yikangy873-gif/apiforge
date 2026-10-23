@@ -160,7 +160,8 @@ class SourceRevisionPoolBudgetTest {
                     });
                     var closing = executor.submit(() -> { start.await(); registry.closeAll(); return null; });
                     start.countDown(); rotating.get(3, java.util.concurrent.TimeUnit.SECONDS); closing.get(3, java.util.concurrent.TimeUnit.SECONDS);
-                    assertEquals(8, registry.reservedCapacity("source"));
+                    // 轮换中被淘汰的旧池异步关闭，closeAll 返回时其预留可能尚未释放；最终只剩未归还的 source@1。
+                    awaitCapacity(registry, "source", 8);
                     try (var rows = first.createStatement().executeQuery("SELECT 1")) { assertTrue(rows.next()); assertEquals(1, rows.getInt(1)); }
                 }
                 awaitCapacity(registry, "source", 0);

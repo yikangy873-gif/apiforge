@@ -24,11 +24,16 @@ import static org.junit.jupiter.api.Assertions.*;
 class CallLogReaderPostgresTest {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
+    /** 同一 JVM 里其他测试类留下的线程（如文件日志的 lingye-call-log-<uuid>）不算本用例泄漏。 */
+    private java.util.Set<Thread> threadsBefore = java.util.Set.of();
+
+    @org.junit.jupiter.api.BeforeEach void rememberThreads() { threadsBefore = java.util.Set.copyOf(Thread.getAllStackTraces().keySet()); }
+
     @AfterEach void noCallLogThreadsLeft() throws InterruptedException {
         long deadline = System.nanoTime() + 5_000_000_000L;
         List<String> alive;
         do {
-            alive = Thread.getAllStackTraces().keySet().stream().filter(Thread::isAlive).map(Thread::getName)
+            alive = Thread.getAllStackTraces().keySet().stream().filter(t -> t.isAlive() && !threadsBefore.contains(t)).map(Thread::getName)
                     .filter(name -> name.startsWith("lingye-call-log")).toList();
             if (alive.isEmpty()) return;
             Thread.sleep(50);

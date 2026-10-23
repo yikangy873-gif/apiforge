@@ -25,12 +25,17 @@ class CallLogDatabasePostgresTest {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final ObjectMapper json = new ObjectMapper();
 
+    /** 同一 JVM 里其他测试类留下的线程（如文件日志的 lingye-call-log-<uuid>）不算本用例泄漏。 */
+    private java.util.Set<Thread> threadsBefore = java.util.Set.of();
+
+    @org.junit.jupiter.api.BeforeEach void rememberThreads() { threadsBefore = java.util.Set.copyOf(Thread.getAllStackTraces().keySet()); }
+
     /** 每个用例结束后，写库相关的后台线程（发送、缓冲写入、连接池）都必须已退出。 */
     @org.junit.jupiter.api.AfterEach void noCallLogThreadsLeft() throws InterruptedException {
         long deadline = System.nanoTime() + 5_000_000_000L;
         java.util.List<String> alive;
         do {
-            alive = Thread.getAllStackTraces().keySet().stream().filter(Thread::isAlive).map(Thread::getName)
+            alive = Thread.getAllStackTraces().keySet().stream().filter(t -> t.isAlive() && !threadsBefore.contains(t)).map(Thread::getName)
                     .filter(name -> name.startsWith("lingye-call-log")).toList();
             if (alive.isEmpty()) return;
             Thread.sleep(50);

@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.ObjectMapper;
@@ -19,9 +20,15 @@ class ProofIsolationTest {
     private String appId, endpointId, sourceId;
     private Map<String, Object> config;
     private List<Object> lastBindings = List.of();
+    private final List<Platform> opened = new java.util.ArrayList<>();
+
+    /** 关闭本用例打开的全部 Platform，停掉后台日志写入，再由 JUnit 清理临时目录。 */
+    @AfterEach void closePlatforms() {
+        for (int i = opened.size() - 1; i >= 0; i--) opened.get(i).close();
+    }
 
     private Platform openPlatform(Path dir) {
-        return new Platform(dir, request -> ConnectionTester.Probe.ok("16",16,true), new VersionRegistry(dir.resolve("versions.json")),
+        var created = new Platform(dir, request -> ConnectionTester.Probe.ok("16",16,true), new VersionRegistry(dir.resolve("versions.json")),
             (source, secrets, timeout) -> new SqlSession() {
                 public void begin(int timeout) {}
                 public QueryResult execute(String sql, List<Object> params, int timeout, int maxRows) { lastBindings=params; duringExecute.run(); return new QueryResult(List.of("n"), List.of(List.of(1)), -1, true); }
@@ -29,6 +36,8 @@ class ProofIsolationTest {
                 public boolean rollback() { return true; }
                 public void close() {}
             });
+        opened.add(created);
+        return created;
     }
     private void setup(Path dir) {
         platform = openPlatform(dir);
