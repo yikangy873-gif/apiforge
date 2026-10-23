@@ -120,7 +120,7 @@ public final class SqlProposalValidator {
                 require(context.path("runtimeContract").isObject(), "CONTEXT_INVALID", "runtimeContract 必须为对象");
                 require(context.path("runtimeContract").isEmpty(), "UNVERIFIED_RUNTIME_CONTRACT", "第一阶段只支持默认的命名标量参数合同；非空 runtimeContract 需接入适配器验证");
             }
-            if (context.has("requestMethod")) require(Set.of("GET", "POST").contains(context.path("requestMethod").asString()), "CONTEXT_INVALID", "requestMethod 必须为 GET 或 POST");
+            if (context.has("requestMethod")) require(Set.of("GET", "POST", "PUT", "DELETE").contains(context.path("requestMethod").asString()), "CONTEXT_INVALID", "requestMethod 必须为 GET、POST、PUT 或 DELETE");
             if (context.has("requestPathStyle")) require(Set.of("flat", "dotted").contains(context.path("requestPathStyle").asString()), "CONTEXT_INVALID", "requestPathStyle 必须为 flat 或 dotted");
             if (context.has("requestParameterTypes")) {
                 JsonNode types=context.path("requestParameterTypes");
@@ -223,7 +223,7 @@ public final class SqlProposalValidator {
             允许 CAST(:name AS 内置类型) 或 :name::内置类型，仅对命名标量参数转换；类型允许 int8/int4/int2/numeric/text/varchar/bool/date/timestamp/uuid，必须使用 pg_catalog 限定，禁止自定义类型、数组、类型修饰和表达式转换。主键等值比较 CAST 参数仍可证明最多一行，不要添加任意 LIMIT 1。
             普通函数仅允许显式 pg_catalog.count/sum/avg/min/max/lower/upper/length/abs/round；COALESCE/NULLIF 仅使用未加引号的关键字形式；不调用自定义函数或省略普通函数的 pg_catalog 限定。DISTINCT 的 ORDER BY 必须对应投影。SQL 使用 :name 命名标量参数，并与 parameters 完全一致。
             parameters 所有字段必填；未用 itemType/defaultValue 填 null。requestPath 为点分对象路径。requestExample 固定为 {"json":"JSON对象字符串"}，示例值必须符合类型和必填/空值规则。
-            context.requestParameterTypes 若存在，只使用其中的参数类型。requestMethod=GET 或 requestPathStyle=flat 时，requestPath 必须等于参数名，requestExample 使用同名顶层字段；POST/dotted 才允许 data.id 等嵌套路径。不要静默改变用户指定的路径，发生冲突时追问。
+            context.requestParameterTypes 若存在，只使用其中的参数类型。requestMethod=GET 或 requestPathStyle=flat 时，requestPath 必须等于参数名，requestExample 使用同名顶层字段；POST/PUT/DELETE（dotted）才允许 data.id 等嵌套路径。不要静默改变用户指定的路径，发生冲突时追问。
             responseContract.fields/outputFields 始终按 SQL 真实输出列顺序完全一致，不能填转换后的 JSON 字段。没有转换时 envelope=null，缺乏最多一行证明使用 array/rows；不得擅自 LIMIT 1 隐藏多行业务歧义。
             当 context.supportsGroovyResponse=true 且需要响应封装或嵌套对象/数组时，使用 SQL 查询平面行 + 受限 Groovy 数据转换。responseContract.shape=array，envelope 为原生对象 {"version":"groovy-response.v1","script":"完整Groovy脚本文本"}，不再嵌套 json 字符串字段。不要生成 SQL JSONB 根节点或 {{row.response}}，不要生成流程配置。脚本 return 用户要求的完整对象/数组/null；shape=array 只描述 SQL 输入行，不允许因此改变最终 JSON 的形状。
             转换脚本的唯一输入是 rows（SQL 查询结果的对象数组），仅支持 def 局部变量、return、if，Map/List 字面量、固定字段或下标、三元/Elvis、比较及布尔表达式。允许 List 的 groupBy/collect/findAll/unique，Map 的 collect（两个参数 key, values）/values/get，集合 size/isEmpty。禁止 import、注解、构造器、类/方法定义、循环、任意系统/文件/网络/反射调用，禁止调用 Groovy JSON 编码器，直接 return Map/List。每个字段读取必须对应 SQL 输出别名；缺失字段报错，null 使用 ?. 或 Elvis 处理。Groovy 源码内不使用反斜杠转义；此限制不适用于外层 JSON 编码，只需对 envelope.script 进行一层 JSON 字符串转义，双引号与换行由这一层表达。

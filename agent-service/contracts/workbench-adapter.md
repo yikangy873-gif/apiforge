@@ -77,7 +77,7 @@ validate 必须重新核对当前保存版本/数据源revision/结构和本地d
 
 字段只影响草稿脏状态，不进入SQL执行指纹、测试证明和发布契约。用户点击现有保存操作时随草稿保存，Agent不自动保存。任务create的 `draft` 仍严格使用上文子集；将此字段中的requirements/relations作为顶层生成输入，不把 `agentContext` 整体塞进draft。
 
-模型context补充调用方约束：`requestMethod` 为 GET/POST，`requestParameterTypes` 为四种可无损映射标量类型，`requestPathStyle` 为 GET 的flat或POST的dotted。GET参数必须直接对应同名顶层字段；不将data.id默默改成id。公共服务在生成提示与静态校验中遵循这些约束，工作台最终仍通过实际ParamBinder确认。
+模型context补充调用方约束：`requestMethod` 为 GET/POST/PUT/DELETE，`requestParameterTypes` 为四种可无损映射标量类型，`requestPathStyle` 为 GET 的flat或POST/PUT/DELETE的dotted。GET参数必须直接对应同名顶层字段；不将data.id默默改成id。公共服务在生成提示与静态校验中遵循这些约束，工作台最终仍通过实际ParamBinder确认。
 
 两层及公共服务持久化/模型输出均使用精确十进制JSON解析；contextDigest使用按键排序的规范JSON，避免默认值因Double舍入或指数格式变化而导致摘要不一致。
 
