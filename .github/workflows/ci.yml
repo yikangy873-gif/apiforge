@@ -1,0 +1,159 @@
+name: 单测与构建
+
+# 后端、前端、公共 Agent、模型管理台各自跑单测与构建，互不等待。浏览器主链路见 e2e-smoke.yml。
+on:
+  push:
+    branches: [main]
+    paths:
+      - server/**
+      - frontend/**
+      - agent-service/**
+      - agent-console/**
+      - deploy/agent-service/**
+      - .github/workflows/ci.yml
+  pull_request:
+    paths:
+      - server/**
+      - frontend/**
+      - agent-service/**
+      - agent-console/**
+      - deploy/agent-service/**
+      - .github/workflows/ci.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 运行机预装 PostgreSQL 16（服务未启动）；测试只用它的 initdb / pg_ctl 起临时集群。生产 12.16 的复跑仍在本机用 12.22 做。
+  LINGYE_PG_BIN: /usr/lib/postgresql/16/bin
+  # 本机习惯 LC_ALL=C；Linux 上 C 会让 Java 按 ASCII 处理文件路径，中文文件名会出错，所以用 C.UTF-8。
+  LC_ALL: C.UTF-8
+
+jobs:
+  backend:
+    name: 后端
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: server/pom.xml
+
+      - name: 准备 PostgreSQL 与 Redis
+        run: |
+          if [ ! -x "$LINGYE_PG_BIN/initdb" ]; then
+            sudo apt-get update && sudo apt-get install -y postgresql-16
+          fi
+          "$LINGYE_PG_BIN/pg_ctl" --version
+          # 缓存恢复测试自己起 redis-server，只要可执行文件；装完停掉系统服务。
+          sudo apt-get install -y --no-install-recommends redis-server
+          sudo systemctl stop redis-server || true
+          redis-server --version
+
+      - name: 单测、集成测试与打包
+        run: mvn -B -ntp -f server/pom.xml verify
+        env:
+          LINGYE_TEST_REDIS_BIN: /usr/bin/redis-server
+
+      - name: 上传测试报告
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-surefire
+          path: server/target/surefire-reports
+          retention-days: 7
+
+  frontend:
+    name: 前端
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装依赖
+        working-directory: frontend
+        run: npm ci
+
+      - name: 单测
+        working-directory: frontend
+        run: npm test
+
+      - name: 类型检查与构建
+        working-directory: frontend
+        run: npm run build
+
+  agent-service:
+    name: 公共 Agent
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: agent-service/pom.xml
+
+      - name: 检查 PostgreSQL
+        run: |
+          if [ ! -x "$LINGYE_PG_BIN/initdb" ]; then
+            sudo apt-get update && sudo apt-get install -y postgresql-16
+          fi
+          "$LINGYE_PG_BIN/pg_ctl" --version
+
+      - name: 单测、集成测试与打包
+        run: mvn -B -ntp -f agent-service/pom.xml verify
+
+      # 只检查部署文件、用假可执行文件模拟 dev.sh，不启动任何服务。
+      - name: 部署文件与开发脚本检查
+        run: |
+          python3 agent-service/scripts/check-deployment.py
+          python3 agent-service/scripts/test-dev-script.py
+
+      - name: 上传测试报告
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: agent-service-surefire
+          path: agent-service/target/surefire-reports
+          retention-days: 7
+
+  agent-console:
+    name: 模型管理台
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: agent-console/package-lock.json
+
+      - name: 安装依赖
+        working-directory: agent-console
+        run: npm ci
+
+      - name: 单测
+        working-directory: agent-console
+        run: npm test
+
+      - name: 类型检查与构建
+        working-directory: agent-console
+        run: npm run build
