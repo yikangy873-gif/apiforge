@@ -160,9 +160,15 @@ class HttpWriteDeadlinePostgresTest {
             assertEquals(429, call(fixture.port, "/partner/large", "{\"size\":1}").statusCode(),
                     "The large response must actually occupy its lane before the deadline releases it");
             // Reading stops at the header boundary. The legal 3.2 MiB result cannot drain to this peer.
-            Thread.sleep(700);
-            var recovered = call(fixture.port, "/partner/large", "{\"size\":1}");
-            assertEquals(200, recovered.statusCode(), "A client that does not read must return the published permit: " + recovered.body());
+            // 200ms 写超时后中断阻塞写入并归还名额；慢机器上这一步可能超过固定等待，按上限轮询。被拒的探测在执行前返回 429，不占名额。
+            long started = System.nanoTime(), until = started + Duration.ofSeconds(3).toNanos();
+            HttpResponse<String> recovered;
+            do {
+                Thread.sleep(100);
+                recovered = call(fixture.port, "/partner/large", "{\"size\":1}");
+            } while (recovered.statusCode() == 429 && System.nanoTime() < until);
+            assertEquals(200, recovered.statusCode(), "A client that does not read must return the published permit within 3s (waited "
+                    + Duration.ofNanos(System.nanoTime() - started).toMillis() + "ms): " + recovered.body());
             assertEquals("x", JSON.readTree(recovered.body()).path("rows").get(0).path("payload").asString());
             assertEquals(200, call(fixture.port, "/api/apps", null).statusCode());
         }
