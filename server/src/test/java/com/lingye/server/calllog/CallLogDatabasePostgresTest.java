@@ -92,6 +92,16 @@ class CallLogDatabasePostgresTest {
             assertEquals(1, count(c, "SELECT count(*) FROM call_log.payload"));
             assertEquals(1, count(c, "SELECT count(*) FROM call_log.flyway_schema_history WHERE version = '1' AND success"));
             assertEquals(1, count(c, "SELECT count(*) FROM call_log.flyway_schema_history WHERE version = '2' AND success"));
+            assertEquals(1, count(c, "SELECT count(*) FROM call_log.flyway_schema_history WHERE version = '3' AND success"));
+            // 分区父表、字段及非主键父索引都有中文说明；按天分区的子表、子索引不继承注释，不在此列。
+            assertEquals(List.of(), strings(c, "SELECT c.relname || '.' || a.attname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                    + "JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped WHERE n.nspname='call_log' AND c.relkind='p' "
+                    + "AND (nullif(obj_description(c.oid,'pg_class'),'') IS NULL OR nullif(col_description(c.oid,a.attnum),'') IS NULL)"));
+            assertEquals(List.of(), strings(c, "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                    + "LEFT JOIN pg_constraint k ON k.conindid=c.oid WHERE n.nspname='call_log' AND c.relkind='I' AND k.oid IS NULL "
+                    + "AND nullif(obj_description(c.oid,'pg_class'),'') IS NULL"));
+            assertEquals(6, count(c, "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                    + "LEFT JOIN pg_constraint k ON k.conindid=c.oid WHERE n.nspname='call_log' AND c.relkind='I' AND k.oid IS NULL"));
             assertEquals(0, count(c, "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='flyway_schema_history'"));
             assertEquals(0, count(c, "SELECT count(*) FROM public.meta_marker"), "元库 public 模式的表不受影响");
             // 今天前 1 天到后 7 天，摘要、报文、拒绝计数三张表各 9 个分区。
