@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   ScrollText, RefreshCw, ChevronLeft, ChevronRight,
   AlertCircle, AlertTriangle, Check, Copy, X, Loader2,
-  Search, RotateCcw
+  Search, RotateCcw, BarChart3
 } from 'lucide-vue-next'
 import * as api from '../api/client'
 import {
@@ -26,7 +26,7 @@ import {
   type CallLogOutcomeFilter,
 } from '../callLogsState'
 import UiSelect, { type SelectOption } from '../components/UiSelect.vue'
-import type { App, EndpointSummary, CallLogPersistence, CallLogsRange } from '../types'
+import type { App, EndpointSummary, CallLogPersistence, CallLogsRange, CallLogStats } from '../types'
 
 const route = useRoute()
 const router = useRouter()
@@ -77,6 +77,68 @@ const queryRange = ref<CallLogsRange | null>(null)
 const cursorTrail = ref<string[]>([])
 const offsetPageLimit = computed(() => Math.max(1, Math.floor(COUNT_CAP / pageSize.value)))
 const inCursorMode = computed(() => currentPage.value > offsetPageLimit.value)
+
+/** 调用统计（日志库模式）：拒绝计数与大报文接口，按当前调用时间筛选 */
+const statsOpen = ref(false)
+const stats = ref<CallLogStats | null>(null)
+const statsLoading = ref(false)
+const statsError = ref('')
+let statsSeq = 0
+const statsAvailable = computed(() => persistence.value?.store === 'postgres')
+
+const REJECTION_LABELS: Record<string, string> = {
+  NOT_FOUND: '接口不存在或未发布',
+  METHOD_NOT_ALLOWED: '请求方法不对',
+  PROTOCOL_MISMATCH: '入口协议不符',
+  PUBLISHED_BUSY: '调用并发已满',
+  SOURCE_BUSY: '数据源繁忙',
+  CALL_LOG_BUSY: '日志缓冲已满',
+  LOG_DROPPED: '日志未保存',
+  ENDPOINT_MISCONFIGURED: '发布配置有误',
+  IDEMPOTENCY_CONFLICT: '幂等键内容冲突',
+  IDEMPOTENCY_UNKNOWN: '幂等请求执行中或结果未知',
+  IDEMPOTENCY_CAPACITY: '幂等记录已满',
+  IDEMPOTENCY_UNAVAILABLE: '幂等记录不可用',
+}
+
+function rejectionLabel(code: string): string {
+  return REJECTION_LABELS[code] || code
+}
+
+function endpointLabel(id: string | null | undefined): string {
+  if (!id) return '—'
+  const ep = allEndpoints.value.find((e) => e.id === id) || endpoints.value.find((e) => e.id === id)
+  return ep ? `${ep.name}（${ep.method} ${ep.path}）` : id
+}
+
+const rejectionReasons = computed(() =>
+  Object.entries(stats.value?.rejections.byReason ?? {}).sort((a, b) => b[1] - a[1]),
+)
+
+async function loadStats() {
+  const seq = ++statsSeq
+  statsLoading.value = true
+  statsError.value = ''
+  try {
+    const result = await api.getCallLogStats({
+      startTime: filterStartTime.value.trim() || undefined,
+      endTime: filterEndTime.value.trim() || undefined,
+    })
+    if (seq !== statsSeq || isUnmounted) return
+    stats.value = result
+  } catch (err: unknown) {
+    if (seq !== statsSeq || isUnmounted) return
+    stats.value = null
+    statsError.value = `调用统计加载失败：${err instanceof Error ? err.message : String(err)}`
+  } finally {
+    if (seq === statsSeq && !isUnmounted) statsLoading.value = false
+  }
+}
+
+function toggleStats() {
+  statsOpen.value = !statsOpen.value
+  if (statsOpen.value) void loadStats()
+}
 
 const detailLog = ref<NormalizedEndpointCall | null>(null)
 const detailLoading = ref(false)
@@ -489,6 +551,7 @@ function onOutcomeChange(val?: unknown) {
 }
 
 function onSearch() {
+  if (statsOpen.value) void loadStats()
   sequenceGuard.invalidate()
   currentPage.value = 1
   updateUrlQuery({ mode: 'push', pageReset: true })
@@ -941,6 +1004,17 @@ onBeforeUnmount(() => {
       </div>
       <div class="top-actions">
         <button
+          v-if="statsAvailable"
+          type="button"
+          class="btn ghost btn-sm"
+          :class="{ active: statsOpen }"
+          title="拒绝计数与大报文接口（按当前调用时间）"
+          @click="toggleStats"
+        >
+          <BarChart3 :size="14" />
+          <span>调用统计</span>
+        </button>
+        <button
           type="button"
           class="btn ghost btn-sm"
           :disabled="loading"
@@ -1232,6 +1306,77 @@ onBeforeUnmount(() => {
       <p v-if="rangeHint" class="range-hint">{{ rangeHint }}</p>
     </section>
 
+    <!-- Call Stats Panel (database store only) -->
+    <section v-if="statsOpen" class="stats-card" aria-label="调用统计">
+      <header class="stats-header">
+        <div>
+          <h3 class="stats-title">调用统计</h3>
+          <p v-if="stats" class="stats-range">
+            {{ formatAuditTime(stats.range.start) || stats.range.start }} 至 {{ formatAuditTime(stats.range.end) || stats.range.end }}
+            <template v-if="stats.range.defaulted">（未选时间，最近 24 小时）</template>
+          </p>
+        </div>
+        <button type="button" class="btn ghost btn-xs" :disabled="statsLoading" @click="loadStats">
+          <RefreshCw :size="12" :class="{ 'spin-animate': statsLoading }" /><span>刷新统计</span>
+        </button>
+      </header>
+      <div v-if="statsError" class="stats-error">{{ statsError }}</div>
+      <div v-else-if="statsLoading && !stats" class="stats-empty"><Loader2 :size="14" class="spin-animate" /> 正在统计…</div>
+      <template v-else-if="stats">
+        <div class="stats-block">
+          <h4 class="stats-subtitle">
+            拒绝计数 <span class="stats-total">共 {{ stats.rejections.total }} 次</span>
+          </h4>
+          <p class="stats-note">接口不存在、方法不对、协议不符、繁忙等拒绝不逐条记日志，只按分钟累计次数。</p>
+          <div v-if="rejectionReasons.length" class="reason-chips">
+            <span v-for="[code, count] in rejectionReasons" :key="code" class="reason-chip" :title="code">
+              {{ rejectionLabel(code) }} <strong>{{ count }}</strong>
+            </span>
+          </div>
+          <table v-if="stats.rejections.rows.length" class="stats-table">
+            <thead>
+              <tr><th>原因</th><th>来源入口</th><th>接口</th><th class="num-col">次数</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, idx) in stats.rejections.rows.slice(0, 20)" :key="idx">
+                <td>{{ rejectionLabel(row.reason) }} <code class="code-tag">{{ row.reason }}</code></td>
+                <td>{{ row.channel ? channelLabel(row.channel) : '—' }}</td>
+                <td class="cell-ellipsis">{{ endpointLabel(row.endpointId) }}</td>
+                <td class="num-col font-mono">{{ row.count }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else class="stats-empty">这段时间没有拒绝。</p>
+        </div>
+        <div class="stats-block">
+          <h4 class="stats-subtitle">大报文接口 <span class="stats-total">请求或响应超过 {{ formatBytesLabel(stats.largePayloadThresholdBytes) }}</span></h4>
+          <table v-if="stats.largePayloads.length" class="stats-table">
+            <thead>
+              <tr>
+                <th>接口</th><th class="num-col">大报文调用</th><th class="num-col">大请求 / 大响应</th>
+                <th class="num-col">最大请求</th><th class="num-col">最大响应</th><th class="num-col">平均响应</th><th>最近一次</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in stats.largePayloads" :key="row.endpointId || 'none'">
+                <td class="cell-ellipsis" :title="row.path">
+                  {{ row.endpointName || row.endpointId || '—' }}
+                  <span class="text-muted">{{ row.method }} {{ row.path }}</span>
+                </td>
+                <td class="num-col font-mono">{{ row.calls }}</td>
+                <td class="num-col font-mono">{{ row.largeRequests }} / {{ row.largeResponses }}</td>
+                <td class="num-col font-mono">{{ formatBytesLabel(row.maxRequestBytes ?? null) }}</td>
+                <td class="num-col font-mono">{{ formatBytesLabel(row.maxResponseBytes ?? null) }}</td>
+                <td class="num-col font-mono">{{ formatBytesLabel(row.avgResponseBytes ?? null) }}</td>
+                <td class="font-mono text-muted cell-nowrap">{{ formatAuditTime(row.lastAt) || row.lastAt }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else class="stats-empty">这段时间没有超过 {{ formatBytesLabel(stats.largePayloadThresholdBytes) }} 的报文。</p>
+        </div>
+      </template>
+    </section>
+
     <!-- Main Content Area -->
     <section class="content-card">
       <!-- Loading State -->
@@ -1308,6 +1453,7 @@ onBeforeUnmount(() => {
                   {{ item.result }}
                 </span>
                 <span v-if="item.durable === false" class="pending-log-badge" title="该日志尚未确认保存，执行结果以请求响应为准">待保存</span>
+                <span v-if="item.replayed" class="replay-badge" title="幂等重放：同一幂等键的重复请求，直接返回了第一次的结果，没有再执行">重放</span>
               </td>
               <td class="font-mono cell-nowrap" :title="`HTTP ${item.httpStatus ?? '—'}`">
                 {{ item.httpStatus ?? '—' }}
@@ -1544,6 +1690,16 @@ onBeforeUnmount(() => {
               <div v-if="detailLog.requestBytes !== null || detailLog.responseBytes !== null" class="kv-item">
                 <span class="kv-label">请求 / 响应大小</span>
                 <span class="kv-value font-mono">{{ formatBytesLabel(detailLog.requestBytes) }} / {{ formatBytesLabel(detailLog.responseBytes) }}</span>
+              </div>
+              <div v-if="detailLog.replayed || detailLog.idempotencyKeyHash" class="kv-item col-2">
+                <span class="kv-label">幂等</span>
+                <span class="kv-value">
+                  <template v-if="detailLog.replayed">重放：直接返回了第一次调用的结果，没有再执行。</template>
+                  <template v-else>带幂等键的调用。</template>
+                  <span v-if="detailLog.idempotencyKeyHash" class="text-muted font-mono" title="幂等键的 SHA-256（不保存原值），原始调用与重放相同">
+                    键摘要 {{ detailLog.idempotencyKeyHash.slice(0, 12) }}…
+                  </span>
+                </span>
               </div>
               <div v-if="detailLog.serverInstance" class="kv-item">
                 <span class="kv-label">处理实例</span>
@@ -1883,6 +2039,126 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.top-actions .btn.active {
+  color: #0052d9;
+  border-color: #0052d9;
+}
+
+.replay-badge {
+  margin-left: 4px;
+  padding: 1px 6px;
+  font-size: 11px;
+  color: #6d28d9;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  border-radius: 4px;
+}
+
+.stats-card {
+  margin-bottom: 16px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.stats-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.stats-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.stats-range,
+.stats-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.stats-block + .stats-block {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.stats-subtitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.stats-total {
+  margin-left: 6px;
+  font-weight: 400;
+  color: #64748b;
+}
+
+.reason-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.reason-chip {
+  padding: 3px 8px;
+  font-size: 12px;
+  color: #334155;
+  background: #f1f5f9;
+  border-radius: 999px;
+}
+
+.stats-table {
+  width: 100%;
+  margin-top: 8px;
+  font-size: 12.5px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.stats-table th,
+.stats-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.stats-table th {
+  font-weight: 600;
+  color: #475569;
+  background: #f8fafc;
+}
+
+.stats-table .num-col {
+  text-align: right;
+}
+
+.code-tag {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.stats-empty {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: #64748b;
+}
+
+.stats-error {
+  font-size: 12.5px;
+  color: #b91c1c;
+}
+
 .range-hint {
   margin: 8px 0 0;
   font-size: 12px;

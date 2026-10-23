@@ -60,6 +60,12 @@ final class CallLogQueries {
         return body;
     }
 
+    /** 调用统计（拒绝计数与大报文接口），只在日志库模式下可用。 */
+    Map<String, Object> stats(String startTime, String endTime) {
+        if (database == null) throw RuleException.coded(404, "调用统计需要启用日志库（LINGYE_CALL_LOG_STORE=postgres）");
+        return database.reader().stats(timeBound(startTime, false, "startTime"), timeBound(endTime, true, "endTime"));
+    }
+
     /** 单条调用的完整记录（含脱敏后的报文）。日志库模式下 at 必填；full 为 false 时大报文只返回前 64 KB。 */
     Map<String, Object> detail(String id, String at, boolean full) {
         String key = filterText(id);
@@ -395,26 +401,7 @@ final class CallLogQueries {
         return copy;
     }
 
-    private static boolean confirmableCall(Map<String, Object> row) {
-        if (row == null || truthy(row.get("test"))) return false;
-        if (blankText(row.get("appId")) || blankText(row.get("endpointId")) || blankText(row.get("revisionId"))) return false;
-        Object source = row.get("source");
-        if (source == null || String.valueOf(source).isBlank()) return true;
-        if (!"published".equals(String.valueOf(source))) return false;
-        return !blankText(row.get("appCode")) && !blankText(row.get("appName")) && !blankText(row.get("endpointName"))
-                && !blankText(row.get("method")) && !blankText(row.get("path")) && !blankText(row.get("outcome"));
-    }
-
-    private static boolean truthy(Object value) {
-        if (value instanceof Boolean flag) return flag;
-        if (value instanceof String text) return "true".equalsIgnoreCase(text.trim());
-        if (value instanceof Number number) return number.intValue() != 0;
-        return false;
-    }
-
-    private static boolean blankText(Object value) {
-        return value == null || String.valueOf(value).isBlank();
-    }
+    private static boolean confirmableCall(Map<String, Object> row) { return com.lingye.server.calllog.CallLogRecords.confirmable(row); }
 
     private static String filterText(String value) {
         return value == null ? "" : value.trim();

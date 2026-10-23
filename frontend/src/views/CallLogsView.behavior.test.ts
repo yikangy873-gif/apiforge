@@ -9,7 +9,7 @@ import { transformSync } from 'esbuild'
 const descriptor = parse(readFileSync(new URL('./CallLogsView.vue', import.meta.url), 'utf8')).descriptor
 const script = compileScript(descriptor, { id: 'log-persistence-behavior', genDefaultAs: 'component' })
 const code = transformSync(script.content, { loader: 'ts', format: 'esm' }).code.replace(/^import[\s\S]*?from ["'][^"']+["'];?\n/gm, '')
-const factory = new Function('context', `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, useRoute, useRouter, api, formatAuditTime, copyText, parseCallLogsQuery, serializeCallLogsQuery, createRequestSequenceGuard, computePagination, normalizePageBound, deriveAppOptions, deriveEndpointOptions, callLogPersistenceWarning, PAGE_SIZE, COUNT_CAP } = context; const _defineComponent=defineComponent; const ScrollText={},RefreshCw={},ChevronLeft={},ChevronRight={},AlertCircle={},AlertTriangle={},Check={},Copy={},X={},Loader2={},Search={},RotateCcw={},UiSelect={}; ${code}; return component`)
+const factory = new Function('context', `const { defineComponent, computed, ref, watch, onMounted, onBeforeUnmount, useRoute, useRouter, api, formatAuditTime, copyText, parseCallLogsQuery, serializeCallLogsQuery, createRequestSequenceGuard, computePagination, normalizePageBound, deriveAppOptions, deriveEndpointOptions, callLogPersistenceWarning, PAGE_SIZE, COUNT_CAP } = context; const _defineComponent=defineComponent; const ScrollText={},RefreshCw={},ChevronLeft={},ChevronRight={},AlertCircle={},AlertTriangle={},Check={},Copy={},X={},Loader2={},Search={},RotateCcw={},BarChart3={},UiSelect={}; ${code}; return component`)
 const renderer = Vue.createRenderer<any, any>({ createElement: () => ({}), createText: () => ({}), createComment: () => ({}), insert: () => {}, remove: () => {}, setText: () => {}, setElementText: () => {}, patchProp: () => {}, parentNode: () => null, nextSibling: () => null })
 const persistence = (patch: Record<string, unknown> = {}) => ({ durable: false, failureCount: 1, pendingCount: 2, pendingLimit: 100, droppedCount: 0, lastFailureAt: '2026-10-15T04:00:00Z', lastFailureCode: 'LOG_PERSIST_FAILED', ...patch })
 const tick = async () => { await Promise.resolve(); await Vue.nextTick(); await Promise.resolve(); await Vue.nextTick() }
@@ -349,4 +349,43 @@ it('loads the payload on demand for database rows and the full body only when as
   getCallLog.mockClear()
   await state.openDetail(normalizeCallLogsResult({ items: [{ id: 'file-1', responseBody: { ok: true } }] }).items[0])
   expect(getCallLog).not.toHaveBeenCalled()
+})
+
+it('offers call stats only for the database store and loads them for the current time range', async () => {
+  const statsBody = {
+    range: { start: '2026-10-22T10:00:00+08:00', end: '2026-10-23T10:00:00+08:00', defaulted: false },
+    rejections: { total: 7, byReason: { METHOD_NOT_ALLOWED: 2, NOT_FOUND: 5 }, byChannel: {}, byEndpoint: {}, rows: [] },
+    largePayloadThresholdBytes: 65536,
+    largePayloads: [],
+  }
+  const getCallLogStats = vi.fn(async () => statsBody)
+  const file = mount(persistence({ durable: true, pendingCount: 0 }), { getCallLogStats })
+  await tick()
+  expect(file.state.statsAvailable.value).toBe(false)
+  unmount?.(); unmount = undefined
+
+  const { state } = mount(databaseStatus(), { getCallLogStats })
+  await tick()
+  expect(state.statsAvailable.value).toBe(true)
+  state.filterStartTime.value = '2026-10-22T10:00'
+  state.filterEndTime.value = '2026-10-23T10:00'
+  state.toggleStats(); await tick()
+  expect(getCallLogStats).toHaveBeenCalledWith({ startTime: '2026-10-22T10:00', endTime: '2026-10-23T10:00' })
+  expect(state.rejectionReasons.value).toEqual([['NOT_FOUND', 5], ['METHOD_NOT_ALLOWED', 2]])
+  expect(state.rejectionLabel('PROTOCOL_MISMATCH')).toBe('入口协议不符')
+  expect(state.rejectionLabel('SOMETHING_NEW')).toBe('SOMETHING_NEW')
+  // 统计打开时改筛选条件一起刷新。
+  state.onSearch(); await tick()
+  expect(getCallLogStats).toHaveBeenCalledTimes(2)
+})
+
+it('marks idempotent replays in the list and detail', () => {
+  const [replay, plain] = normalizeCallLogsResult({ items: [
+    { id: 'r', outcome: 'success', replayed: true, idempotencyKeyHash: 'a'.repeat(64) },
+    { id: 'p', outcome: 'success' },
+  ] }).items
+  expect(replay.replayed).toBe(true)
+  expect(replay.idempotencyKeyHash).toHaveLength(64)
+  expect(plain.replayed).toBe(false)
+  expect(plain.idempotencyKeyHash).toBe('')
 })

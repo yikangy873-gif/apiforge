@@ -30,6 +30,8 @@ public final class CallLogReader {
     public static final int COUNT_CAP = 10_000;
     /** 详情默认只返回报文前这么多字符，更大的报文按需加载完整内容。 */
     public static final int PREVIEW_CHARS = 64 * 1024;
+    /** 大报文统计的门槛：请求或响应超过 64 KB（与部分索引 invocation_large_payload 的条件一致）。 */
+    public static final int LARGE_BYTES = 65536;
     private static final Duration DEFAULT_RANGE = Duration.ofHours(24);
     private static final Duration PAYLOAD_RANGE = Duration.ofHours(24);
     private static final Duration PAYLOAD_RANGE_ANY_ENDPOINT = Duration.ofHours(1);
@@ -180,6 +182,92 @@ public final class CallLogReader {
                 }
                 return row;
             }
+        });
+    }
+
+    /**
+     * 调用统计（方案第 8 节）：时间范围内的拒绝计数（按原因、入口汇总，并列出次数最多的接口），
+     * 以及请求或响应超过 64 KB 的“大报文”按接口汇总（走部分索引 invocation_large_payload）。
+     * 未传开始时间时默认最近 24 小时，最长为保留天数。
+     */
+    public Map<String, Object> stats(Instant startOrNull, Instant endOrNull) {
+        Instant end = endOrNull != null ? endOrNull : clock.instant();
+        Instant start = startOrNull != null ? startOrNull : end.minus(DEFAULT_RANGE);
+        if (start.isAfter(end)) throw RuleException.bad("开始时间不能晚于结束时间", "startTime");
+        if (Duration.between(start, end).compareTo(Duration.ofDays(retentionDays + 1L)) > 0)
+            throw RuleException.bad("时间范围最长 " + retentionDays + " 天", "startTime");
+        OffsetDateTime from = OffsetDateTime.ofInstant(start, ZoneOffset.UTC);
+        OffsetDateTime to = OffsetDateTime.ofInstant(end, ZoneOffset.UTC);
+        // 分钟计数：开始时间所在的那一分钟也算进来。
+        OffsetDateTime fromMinute = OffsetDateTime.ofInstant(start.truncatedTo(java.time.temporal.ChronoUnit.MINUTES), ZoneOffset.UTC);
+        String rejectionsSql = "SELECT reason, channel, endpoint_id, sum(count) AS total FROM " + schema + ".rejection_minute "
+                + "WHERE minute >= ? AND minute <= ? GROUP BY reason, channel, endpoint_id ORDER BY total DESC, reason, channel, endpoint_id LIMIT 500";
+        String largeSql = "SELECT endpoint_id, max(app_name) AS app_name, max(endpoint_name) AS endpoint_name, max(method) AS method, "
+                + "max(path) AS path, count(*) AS calls, count(*) FILTER (WHERE request_bytes > " + LARGE_BYTES + ") AS large_requests, "
+                + "count(*) FILTER (WHERE response_bytes > " + LARGE_BYTES + ") AS large_responses, max(request_bytes) AS max_request, "
+                + "max(response_bytes) AS max_response, avg(response_bytes)::bigint AS avg_response, max(called_at) AS last_at "
+                + "FROM " + schema + ".invocation WHERE called_at >= ? AND called_at <= ? "
+                + "AND (response_bytes > " + LARGE_BYTES + " OR request_bytes > " + LARGE_BYTES + ") "
+                + "GROUP BY endpoint_id ORDER BY greatest(max(response_bytes), max(request_bytes)) DESC NULLS LAST LIMIT 20";
+        return read(connection -> {
+            Map<String, Long> byReason = new LinkedHashMap<>();
+            Map<String, Long> byChannel = new LinkedHashMap<>();
+            Map<String, Long> byEndpoint = new LinkedHashMap<>();
+            List<Map<String, Object>> rows = new ArrayList<>();
+            long total = 0;
+            try (PreparedStatement statement = prepare(connection, rejectionsSql, List.of(fromMinute, to)); ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    String reason = result.getString("reason");
+                    String channel = result.getString("channel");
+                    String endpoint = result.getString("endpoint_id");
+                    long count = result.getLong("total");
+                    total += count;
+                    byReason.merge(reason, count, Long::sum);
+                    byChannel.merge(channel, count, Long::sum);
+                    if (!endpoint.isEmpty()) byEndpoint.merge(endpoint, count, Long::sum);
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("reason", reason);
+                    row.put("channel", channel);
+                    row.put("endpointId", endpoint.isEmpty() ? null : endpoint);
+                    row.put("count", count);
+                    rows.add(row);
+                }
+            }
+            List<Map<String, Object>> large = new ArrayList<>();
+            try (PreparedStatement statement = prepare(connection, largeSql, List.of(from, to)); ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    put(row, "endpointId", result.getString("endpoint_id"));
+                    put(row, "appName", result.getString("app_name"));
+                    put(row, "endpointName", result.getString("endpoint_name"));
+                    put(row, "method", result.getString("method"));
+                    put(row, "path", result.getString("path"));
+                    row.put("calls", result.getLong("calls"));
+                    row.put("largeRequests", result.getLong("large_requests"));
+                    row.put("largeResponses", result.getLong("large_responses"));
+                    put(row, "maxRequestBytes", result.getObject("max_request"));
+                    put(row, "maxResponseBytes", result.getObject("max_response"));
+                    put(row, "avgResponseBytes", result.getObject("avg_response"));
+                    row.put("lastAt", result.getObject("last_at", OffsetDateTime.class).atZoneSameInstant(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+                    large.add(row);
+                }
+            }
+            Map<String, Object> rejections = new LinkedHashMap<>();
+            rejections.put("total", total);
+            rejections.put("byReason", byReason);
+            rejections.put("byChannel", byChannel);
+            rejections.put("byEndpoint", byEndpoint);
+            rejections.put("rows", rows);
+            Map<String, Object> body = new LinkedHashMap<>();
+            Map<String, Object> range = new LinkedHashMap<>();
+            range.put("start", start.atZone(zone).toOffsetDateTime().toString());
+            range.put("end", end.atZone(zone).toOffsetDateTime().toString());
+            range.put("defaulted", startOrNull == null);
+            body.put("range", range);
+            body.put("rejections", rejections);
+            body.put("largePayloadThresholdBytes", LARGE_BYTES);
+            body.put("largePayloads", large);
+            return body;
         });
     }
 

@@ -772,6 +772,10 @@ export type NormalizedEndpointCall = {
   returnedRows: number | null
   affectedRows: number | null
   serverInstance: string
+  /** 幂等重放：带同一幂等键的重复请求直接返回了第一次的结果 */
+  replayed: boolean
+  /** 幂等键的 SHA-256，原始调用与重放据此对上 */
+  idempotencyKeyHash: string
 }
 
 /** 把一条调用记录规范成展示用字段（兼容常见别名）。 */
@@ -879,6 +883,8 @@ export function normalizeEndpointCall(raw: unknown): NormalizedEndpointCall {
     returnedRows: pickNumber(r.returnedRows),
     affectedRows: pickNumber(r.affectedRows),
     serverInstance: pickString(r.serverInstance),
+    replayed: r.replayed === true,
+    idempotencyKeyHash: pickString(r.idempotencyKeyHash),
   }
 }
 

@@ -18,7 +18,7 @@ import javax.sql.DataSource;
  * 再设 lock_timeout，拿不到表锁就放弃、下次再试。12 没有 DETACH CONCURRENTLY，过期分区直接 DROP。
  */
 final class CallLogPartitions {
-    static final List<String> TABLES = List.of("invocation", "payload");
+    static final List<String> TABLES = List.of("invocation", "payload", "rejection_minute");
     private static final long ADVISORY_KEY = 0x6c696e6779654c47L; // "lingyeLG"
     private static final DateTimeFormatter SUFFIX = DateTimeFormatter.BASIC_ISO_DATE;
 

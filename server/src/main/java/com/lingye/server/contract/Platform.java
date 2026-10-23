@@ -424,6 +424,18 @@ public final class Platform implements AutoCloseable {
 
     private InvocationResponse missingInterface() { return invocation.missingInterface(); }
 
+    /** 入口协议与发布协议不符：对外仍是 404，另计入拒绝计数。 */
+    private InvocationResponse protocolMismatch(com.lingye.server.http.InvocationChannel lane) {
+        invocation.countRejection(lane, "PROTOCOL_MISMATCH", null);
+        return invocation.missingInterface();
+    }
+
+    /** 在一份新的请求视图上执行（用于幂等重放补记日志时解析当前发布快照）。 */
+    <T> T invocationView(String method, String rawPath, java.util.function.Function<Platform, T> action) { return invocationOperation(method, rawPath, action); }
+
+    /** HTTP 过滤器层的拒绝（对外端口的非业务路径 404、并发已满 429）计入拒绝计数；未启用日志库时不计。 */
+    public void recordRejection(com.lingye.server.http.InvocationChannel channel, String reason) { invocation.countRejection(channel, reason, null); }
+
     private Object failureShell(PublishedSnapshot snap, RuleException error) { return invocation.failureShell(snap, error); }
 
     private synchronized boolean publishedHit(String httpMethod, String rawPath) { return invocation.publishedHit(httpMethod, rawPath); }
@@ -433,7 +445,7 @@ public final class Platform implements AutoCloseable {
     private Object openFailureLocal(String appCodeAndPath, String reason, String errorId) { return invocation.openFailure(appCodeAndPath, reason, errorId); }
 
     private InvocationResponse idempotentInvocation(String method, String path, String body, String query,
-            Map<String, Object> headers, java.util.function.Function<ExecutionAttempt, InvocationResponse> invocation) { return this.invocation.idempotentInvocation(method, path, body, query, headers, invocation); }
+            Map<String, Object> headers, InvocationService.CallContext context, java.util.function.Function<ExecutionAttempt, InvocationResponse> invocation) { return this.invocation.idempotentInvocation(method, path, body, query, headers, context, invocation); }
 
     private com.lingye.server.idempotency.InvocationIdempotency invocationIdempotency() { return invocation.invocationIdempotency(); }
 
@@ -792,6 +804,9 @@ public final class Platform implements AutoCloseable {
     /** 管理页调用日志查询（含状态码、来源入口、requestId / errorId 与游标），HTTP 直接序列化。 */
     public Map<String, Object> searchCallLogs(CallLogSearch search) { return services.callLogQueries.logs(search, true); }
 
+    /** 调用统计：拒绝计数与大报文接口（日志库模式）。 */
+    public Map<String, Object> callLogStats(String startTime, String endTime) { return services.callLogQueries.stats(startTime, endTime); }
+
     /** 单条调用日志详情（含脱敏报文）。at 为列表返回的调用时间；full 为 false 时大报文只返回前 64 KB。 */
     public Map<String, Object> getCallLog(String id, String at, boolean full) { return services.callLogQueries.detail(id, at, full); }
 
@@ -955,12 +970,12 @@ public final class Platform implements AutoCloseable {
     public InvocationResponse openHttp(com.lingye.server.http.InvocationChannel channel, String method, String rawPath, String rawBody, String query, Map<String, Object> headers, String address, String requestId) {
         com.lingye.server.http.InvocationChannel lane = channel == null ? com.lingye.server.http.InvocationChannel.LOCAL : channel;
         if (lane == com.lingye.server.http.InvocationChannel.LOCAL) {
-            return idempotentInvocation(method, rawPath, rawBody, query, headers,
+            return idempotentInvocation(method, rawPath, rawBody, query, headers, new InvocationService.CallContext(lane, address, requestId),
                     attempt -> invocationOperation(method, rawPath, p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId, lane, attempt)));
         }
         return invocationOperation(method, rawPath, p -> {
-            if (p.transportDenied(lane, method, rawPath)) return p.missingInterface();
-            return p.idempotentInvocation(method, rawPath, rawBody, query, headers,
+            if (p.transportDenied(lane, method, rawPath)) return p.protocolMismatch(lane);
+            return p.idempotentInvocation(method, rawPath, rawBody, query, headers, new InvocationService.CallContext(lane, address, requestId),
                     attempt -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId, lane, attempt));
         });
     }
@@ -979,11 +994,13 @@ public final class Platform implements AutoCloseable {
             }
         });
         if (lane == com.lingye.server.http.InvocationChannel.LOCAL) {
-            return idempotentInvocation(method, rawPath, body == null ? "{}" : services.mapper.writeValueAsString(body), query, headers, invocation);
+            return idempotentInvocation(method, rawPath, body == null ? "{}" : services.mapper.writeValueAsString(body), query, headers,
+                    new InvocationService.CallContext(lane, address, requestId), invocation);
         }
         return invocationOperation(method, rawPath, p -> {
-            if (p.transportDenied(lane, method, rawPath)) return p.missingInterface();
+            if (p.transportDenied(lane, method, rawPath)) return p.protocolMismatch(lane);
             return p.idempotentInvocation(method, rawPath, body == null ? "{}" : services.mapper.writeValueAsString(body), query, headers,
+                    new InvocationService.CallContext(lane, address, requestId),
                     attempt -> {
                         try {
                             return p.dispatch(method, rawPath, body == null ? p.services.mapper.createObjectNode() : body, null, address, query, headers, requestId, lane, attempt);

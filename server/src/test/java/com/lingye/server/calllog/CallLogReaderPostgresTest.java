@@ -191,4 +191,58 @@ class CallLogReaderPostgresTest {
             assertNull(reader.detail((String) large.get("id"), at.minusSeconds(5), false), "时间不对查不到");
         }
     }
+
+    @Test void rejectionsAreCountedPerMinuteAndLargePayloadsAreSummarised(@TempDir Path dir) throws Exception {
+        try (IsolatedPostgres pg = new IsolatedPostgres(dir.resolve("pg")); CallLogDatabase db = open(pg, dir.resolve("spool"))) {
+            var small = row(OffsetDateTime.now(ZONE), "ep-1", 200, "local");
+            var big = row(OffsetDateTime.now(ZONE), "ep-big", 200, "public_https");
+            big.put("responseBody", Map.of("data", "y".repeat(100_000)));
+            var bigRequest = row(OffsetDateTime.now(ZONE), "ep-big", 200, "public_https");
+            bigRequest.put("requestBytes", 80_000);
+            db.offer(small); db.offer(big); db.offer(bigRequest);
+            assertTrue(db.awaitShipped(Duration.ofSeconds(30)), String.valueOf(db.status()));
+            for (int i = 0; i < 5; i++) db.reject("public_https", "NOT_FOUND", null);
+            db.reject("local", "METHOD_NOT_ALLOWED", "ep-1");
+            db.reject("local", "METHOD_NOT_ALLOWED", "ep-1");
+            db.reject("public_http", "PROTOCOL_MISMATCH", null);
+            db.flushRejectionsNow();
+            // 同一分钟再来一次：按主键累加，不新起一行。
+            db.reject("public_https", "NOT_FOUND", null);
+            db.flushRejectionsNow();
+            try (var c = pg.connection(); var s = c.createStatement();
+                 var r = s.executeQuery("SELECT count(*) - count(DISTINCT minute), sum(count) FROM call_log.rejection_minute WHERE reason = 'NOT_FOUND'")) {
+                r.next();
+                assertEquals(0, r.getInt(1), "同一分钟只有一行（跨分钟时各一行）");
+                assertEquals(6, r.getInt(2));
+            }
+
+            Map<String, Object> stats = db.reader().stats(null, null);
+            Map<?, ?> rejections = (Map<?, ?>) stats.get("rejections");
+            assertEquals(9L, ((Number) rejections.get("total")).longValue());
+            assertEquals(Map.of("NOT_FOUND", 6L, "METHOD_NOT_ALLOWED", 2L, "PROTOCOL_MISMATCH", 1L), rejections.get("byReason"));
+            assertEquals(Map.of("ep-1", 2L), rejections.get("byEndpoint"));
+            assertEquals(Boolean.TRUE, ((Map<?, ?>) stats.get("range")).get("defaulted"));
+            List<?> large = (List<?>) stats.get("largePayloads");
+            assertEquals(1, large.size(), "只有 ep-big 超过 64 KB");
+            Map<?, ?> entry = (Map<?, ?>) large.getFirst();
+            assertEquals("ep-big", entry.get("endpointId"));
+            assertEquals(2L, entry.get("calls"));
+            assertEquals(1L, entry.get("largeRequests"));
+            assertEquals(1L, entry.get("largeResponses"));
+            assertTrue(((Number) entry.get("maxResponseBytes")).longValue() > 100_000);
+
+            // 日志库不可用时计数留在内存，恢复后写入。
+            pg.stop();
+            db.reject("local", "SOURCE_BUSY", "ep-1");
+            db.flushRejectionsNow();
+            assertEquals(1, ((Number) db.status().get("rejectionsPending")).intValue());
+            assertNotNull(db.status().get("rejectionError"));
+            pg.start();
+            // 重启后连接池里可能还有断开的旧连接，第一次写可能失败；后台每 30 秒重试，这里多试几次。
+            for (int i = 0; i < 5 && ((Number) db.status().get("rejectionsPending")).intValue() > 0; i++) db.flushRejectionsNow();
+            assertEquals(0, ((Number) db.status().get("rejectionsPending")).intValue(), String.valueOf(db.status()));
+            Map<?, ?> after = (Map<?, ?>) db.reader().stats(null, null).get("rejections");
+            assertEquals(1L, ((Map<?, ?>) after.get("byReason")).get("SOURCE_BUSY"));
+        }
+    }
 }

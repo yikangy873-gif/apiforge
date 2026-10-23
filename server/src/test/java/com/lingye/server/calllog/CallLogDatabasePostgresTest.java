@@ -91,10 +91,11 @@ class CallLogDatabasePostgresTest {
             assertEquals(1, count(c, "SELECT count(*) FROM call_log.invocation"));
             assertEquals(1, count(c, "SELECT count(*) FROM call_log.payload"));
             assertEquals(1, count(c, "SELECT count(*) FROM call_log.flyway_schema_history WHERE version = '1' AND success"));
+            assertEquals(1, count(c, "SELECT count(*) FROM call_log.flyway_schema_history WHERE version = '2' AND success"));
             assertEquals(0, count(c, "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='flyway_schema_history'"));
             assertEquals(0, count(c, "SELECT count(*) FROM public.meta_marker"), "元库 public 模式的表不受影响");
-            // 今天前 1 天到后 7 天，两张表各 9 个分区。
-            assertEquals(18, count(c, "SELECT count(*) FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='call_log' AND c.relkind='r'"));
+            // 今天前 1 天到后 7 天，摘要、报文、拒绝计数三张表各 9 个分区。
+            assertEquals(27, count(c, "SELECT count(*) FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='call_log' AND c.relkind='r'"));
             try (Statement s = c.createStatement(); ResultSet r = s.executeQuery(
                     "SELECT i.channel, i.client_ip, i.peer_address, i.user_agent, i.trace_id, i.mode, i.datasource_id, i.http_status, i.returned_rows, "
                             + "i.affected_rows, i.transaction_status, i.error_code, i.server_instance, i.revision_number, i.request_bytes, i.response_bytes, "

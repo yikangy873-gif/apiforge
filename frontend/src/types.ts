@@ -572,6 +572,33 @@ export interface CallLogDatabaseStatus {
   onBufferFull: string | null
 }
 
+/** 调用统计：拒绝计数与大报文接口（日志库模式） */
+export interface CallLogStats {
+  range: CallLogsRange
+  rejections: {
+    total: number
+    byReason: Record<string, number>
+    byChannel: Record<string, number>
+    byEndpoint: Record<string, number>
+    rows: { reason: string; channel: string; endpointId: string | null; count: number }[]
+  }
+  largePayloadThresholdBytes: number
+  largePayloads: {
+    endpointId: string | null
+    appName?: string
+    endpointName?: string
+    method?: string
+    path?: string
+    calls: number
+    largeRequests: number
+    largeResponses: number
+    maxRequestBytes?: number
+    maxResponseBytes?: number
+    avgResponseBytes?: number
+    lastAt: string
+  }[]
+}
+
 export interface CallLogsRange {
   start: string
   end: string

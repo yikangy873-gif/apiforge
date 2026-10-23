@@ -174,6 +174,58 @@ class CallLogDatabaseInvocationTest {
         }
     }
 
+    @Test void replaysAreLoggedAndRejectionsAreCounted(@TempDir Path dir) throws Exception {
+        try (IsolatedPostgres pg = new IsolatedPostgres(dir.resolve("pg"))) {
+            enable(pg);
+            Platform platform = Platform.open(dir.resolve("catalog"));
+            try {
+                String endpoint = publish(platform);
+                Map<String, Object> keyed = Map.of("idempotency-key", "order-key-0001");
+                var first = platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{\"n\":1}", null, keyed, "127.0.0.1", "first");
+                var replay = platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{\"n\":1}", null, keyed, "127.0.0.1", "replay");
+                assertEquals(200, first.status());
+                assertEquals(200, replay.status());
+                // 拒绝不逐条记录：不存在、方法不对、协议不符（接口只发布了 HTTPS）、幂等冲突。
+                assertEquals(404, platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/missing", "{}", null, Map.of(), "127.0.0.1", "nf").status());
+                assertEquals(405, platform.openHttp(InvocationChannel.LOCAL, "GET", "/api/open/logs/echo", null, null, Map.of(), "127.0.0.1", "wm").status());
+                assertEquals(404, platform.openHttp(InvocationChannel.PUBLIC_HTTP, "POST", "/api/open/logs/echo", "{}", null, Map.of(), "127.0.0.1", "pm").status());
+                assertEquals(409, platform.openHttp(InvocationChannel.LOCAL, "POST", "/api/open/logs/echo", "{\"n\":2}", null, keyed, "127.0.0.1", "conflict").status());
+
+                CallLogDatabase database = callLogDatabase(platform);
+                assertTrue(database.awaitShipped(Duration.ofSeconds(30)), String.valueOf(database.status()));
+                database.flushRejectionsNow();
+                try (Connection c = pg.connection(); Statement s = c.createStatement()) {
+                    try (ResultSet r = s.executeQuery("SELECT request_id, replayed, idempotency_key_hash, http_status, endpoint_id "
+                            + "FROM call_log.invocation ORDER BY called_at")) {
+                        assertTrue(r.next());
+                        assertEquals("first", r.getString(1));
+                        assertFalse(r.getBoolean(2));
+                        String hash = r.getString(3);
+                        assertEquals(64, hash.length(), "存幂等键的 SHA-256，不存原值");
+                        assertFalse(hash.contains("order-key"));
+                        assertTrue(r.next());
+                        assertEquals("replay", r.getString(1));
+                        assertTrue(r.getBoolean(2), "重放补记一条并标明");
+                        assertEquals(hash, r.getString(3), "与第一次调用按幂等键对上");
+                        assertEquals(200, r.getInt(4));
+                        assertEquals(endpoint, r.getString(5));
+                        assertFalse(r.next(), "拒绝不写调用日志");
+                    }
+                    Map<String, Long> counts = new java.util.HashMap<>();
+                    try (ResultSet r = s.executeQuery("SELECT channel || '/' || reason || '/' || endpoint_id, sum(count) FROM call_log.rejection_minute GROUP BY 1")) {
+                        while (r.next()) counts.put(r.getString(1), r.getLong(2));
+                    }
+                    assertEquals(Map.of("local/NOT_FOUND/", 1L, "local/METHOD_NOT_ALLOWED/" + endpoint, 1L,
+                            "public_http/PROTOCOL_MISMATCH/", 1L, "local/IDEMPOTENCY_CONFLICT/", 1L), counts);
+                }
+                Map<?, ?> stats = platform.callLogStats(null, null);
+                assertEquals(4L, ((Number) ((Map<?, ?>) stats.get("rejections")).get("total")).longValue());
+            } finally {
+                platform.close();
+            }
+        }
+    }
+
     private static CallLogDatabase callLogDatabase(Platform platform) throws Exception {
         var servicesField = Platform.class.getDeclaredField("services");
         servicesField.setAccessible(true);

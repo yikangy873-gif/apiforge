@@ -31,6 +31,12 @@ final class CallHit {
     String transactionStatus;
     Integer externalCalls;
     String errorCode;
+    /** 幂等重放：带同一幂等键的重复请求直接返回第一次的结果，不再执行（第 3 批起补记）。 */
+    boolean replayed;
+    /** 幂等键的 SHA-256（不存原值），原始调用与重放可按它对上。 */
+    String idempotencyKeyHash;
+    /** 入口协议与接口发布的协议不符（解析路由时置位），用于拒绝计数。 */
+    boolean transportDenied;
 
     /** 调用日志记录：请求参数与响应正文落盘前递归脱敏；JSON null 与缺少 responseBody 的旧记录不同。 */
     Map<String, Object> logRow(String clientAddress, Map<String, Object> requestParams, String outcome, String resultCode, int httpStatus,
@@ -72,6 +78,8 @@ final class CallHit {
         row.put("errorId", errorId);
         row.put("errorCode", "success".equals(outcome) ? null : errorCode);
         row.put("requestId", com.lingye.server.support.RequestIds.resolve(requestId));
+        if (replayed) row.put("replayed", true);
+        if (idempotencyKeyHash != null) row.put("idempotencyKeyHash", idempotencyKeyHash);
         row.put("test", false);
         row.put("source", "published");
         // JSON nodes and ordinary maps must pass through the same recursive masking before disk.

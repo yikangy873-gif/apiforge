@@ -171,6 +171,11 @@ public class AdminCompatController {
                 limit, offset));
     }
 
+    @GetMapping("/api/admin/call-logs/stats")
+    public Map<String, Object> callLogStats(@RequestParam(required = false) String startTime, @RequestParam(required = false) String endTime) {
+        return platform.callLogStats(startTime, endTime);
+    }
+
     @GetMapping("/api/admin/call-logs/{id}")
     public Map<String, Object> callLog(@PathVariable String id, @RequestParam(required = false) String at,
                                        @RequestParam(defaultValue = "false") boolean full) {

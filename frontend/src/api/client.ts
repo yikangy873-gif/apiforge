@@ -959,6 +959,15 @@ export async function getCallLog(id: string, at: string, full = false): Promise<
   return normalizeEndpointCall(data)
 }
 
+/** 调用统计（拒绝计数与大报文接口），仅日志库模式可用。GET /api/admin/call-logs/stats?startTime=&endTime= */
+export function getCallLogStats(params?: { startTime?: string; endTime?: string }): Promise<import('../types').CallLogStats> {
+  const query = new URLSearchParams()
+  if (params?.startTime?.trim()) query.set('startTime', params.startTime.trim())
+  if (params?.endTime?.trim()) query.set('endTime', params.endTime.trim())
+  const qs = query.toString()
+  return request('GET', `/api/admin/call-logs/stats${qs ? `?${qs}` : ''}`)
+}
+
 export function analyzeSql(sql: string, method: import('../types').HttpMethod, params?: import('../types').ParamRow[]): Promise<SqlAnalysis> {
   return request('POST', '/api/sql/analyze', { sql, method, params })
 }

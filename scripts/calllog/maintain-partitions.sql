@@ -34,7 +34,7 @@ BEGIN
         RAISE NOTICE '另一个实例正在维护调用日志分区，跳过';
         RETURN;
     END IF;
-    FOREACH t IN ARRAY ARRAY['invocation', 'payload'] LOOP
+    FOREACH t IN ARRAY ARRAY['invocation', 'payload', 'rejection_minute'] LOOP
         FOR day IN SELECT generate_series(today - 1, today + future, interval '1 day')::date LOOP
             EXECUTE format('CREATE TABLE IF NOT EXISTS %I.%I PARTITION OF %I.%I FOR VALUES FROM (%L) TO (%L)',
                            target_schema, t || '_' || to_char(day, 'YYYYMMDD'), target_schema, t,
@@ -61,7 +61,7 @@ BEGIN
         JOIN pg_class c ON c.oid = i.inhrelid
         JOIN pg_class p ON p.oid = i.inhparent
         JOIN pg_namespace n ON n.oid = p.relnamespace
-        WHERE n.nspname = target_schema AND p.relname IN ('invocation', 'payload') AND c.relkind = 'r'
+        WHERE n.nspname = target_schema AND p.relname IN ('invocation', 'payload', 'rejection_minute') AND c.relkind = 'r'
           AND c.relname ~ ('^' || p.relname || '_[0-9]{8}$')
     LOOP
         keep_days := CASE WHEN partition.parent = 'payload'

@@ -89,6 +89,8 @@ final class InvocationService {
         hit.userAgent = agent == null ? null : agent.length() > 256 ? agent.substring(0, 256) : agent;
         String traceparent = header(headers, "traceparent");
         if (traceparent != null && traceparent.matches("[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}")) hit.traceId = traceparent.substring(3, 35);
+        String idempotencyKey = header(headers, "idempotency-key");
+        if (idempotencyKey != null && idempotencyKey.matches("[A-Za-z0-9._:-]{8,128}")) hit.idempotencyKeyHash = sha256(idempotencyKey);
         if ("GET".equalsIgnoreCase(httpMethod)) hit.requestBytes = queryString == null ? 0 : queryString.getBytes(StandardCharsets.UTF_8).length;
         else if (rawBody != null) hit.requestBytes = rawBody.getBytes(StandardCharsets.UTF_8).length;
     }
@@ -292,6 +294,9 @@ final class InvocationService {
             err.responseShell = com.lingye.server.support.RequestIds.attach(err.responseShell, requestId);
             // No transaction began. As with HTTP-lane refusals, do not make overload
             // rejection wait for durable business-journal I/O while holding an HTTP slot.
+            // 不逐条记录的拒绝（不存在、方法不对、协议不符、繁忙）按分钟计数，见方案第 8 节。
+            if (!hit.recordable || ScriptExecution.sourceBusy(err) || "CALL_LOG_BUSY".equals(err.resolvedCode()))
+                countRejection(channel, hit.transportDenied ? "PROTOCOL_MISMATCH" : err.resolvedCode(), hit.endpoint == null ? null : hit.endpoint.id);
             if (ScriptExecution.sourceBusy(err) || "CALL_LOG_BUSY".equals(err.resolvedCode())) throw err;
             String outcome = effects.unknown() || "unknown".equals(err.outcome) || "未知".equals(err.outcome) || (err.getMessage() != null && err.getMessage().contains("结果未知")) ? "unknown" : "failed";
             if (hit.recordable) {
@@ -308,7 +313,10 @@ final class InvocationService {
     void resolveCall(CallHit hit, String httpMethod, String requestPath, com.lingye.server.http.InvocationChannel channel) {
         synchronized (platform) {
             PublishedRoutes.Choice choice = choose(channel, httpMethod, requestPath);
-            if (choice.key == null || choice.denied) throw notFound();
+            if (choice.key == null || choice.denied) {
+                hit.transportDenied = choice.denied;
+                throw notFound();
+            }
             hit.requestPath = choice.key;
             List<Endpoint> methodHits = choice.methodHits;
             Endpoint wrongMethod = choice.wrongMethod;
@@ -468,8 +476,12 @@ final class InvocationService {
         for(String pair:query.split("&")){String[] kv=pair.split("=",2);String key=java.net.URLDecoder.decode(kv[0],StandardCharsets.UTF_8);if(result.containsKey(key))throw RuleException.bad("查询参数不可重复："+key);result.put(key,java.net.URLDecoder.decode(kv.length==2?kv[1]:"",StandardCharsets.UTF_8));}return result;
     }
 
+    /** 正式调用的入口与来源，用于幂等重放补记日志与拒绝计数。 */
+    record CallContext(com.lingye.server.http.InvocationChannel channel, String address, String requestId) {}
+
     InvocationResponse idempotentInvocation(String method, String path, String body, String query,
-            Map<String, Object> headers, java.util.function.Function<ExecutionAttempt, InvocationResponse> invocation) {
+            Map<String, Object> headers, CallContext context, java.util.function.Function<ExecutionAttempt, InvocationResponse> invocation) {
+        long started = System.currentTimeMillis();
         try {
             var identity = com.lingye.server.http.InvocationRequestIdentity.prepare(method, path, body, query, headers, services.requireIdempotencyKey);
             if (identity == null) return invocation.apply(null);
@@ -485,12 +497,82 @@ final class InvocationService {
                 return new com.lingye.server.idempotency.InvocationIdempotency.StoredResponse(
                         response.status(), services.mapper.writeValueAsString(response.body()));
             });
-            return new InvocationResponse(result.status(), services.mapper.readTree(result.body()));
+            InvocationResponse response = new InvocationResponse(result.status(), services.mapper.readTree(result.body()));
+            if (result.replayed()) logReplay(method, path, body, query, headers, context, response, System.currentTimeMillis() - started);
+            return response;
         } catch (RuleException error) {
+            if (error.resolvedCode() != null && error.resolvedCode().startsWith("IDEMPOTENCY_"))
+                countRejection(context == null ? null : context.channel(), error.resolvedCode(), null);
             RuleException numbered = error.withErrorId();
             return new InvocationResponse(numbered.status,
                     numbered.responseShell == null ? failureShell(null, numbered) : numbered.responseShell);
         }
+    }
+
+    /**
+     * 幂等重放补记一条日志（replayed = true）：按当前发布快照解析接口，报文为这次请求与返回的第一次结果。
+     * 主实例上先取一份新的请求视图再解析；补记失败不影响已返回的响应。
+     */
+    private void logReplay(String method, String path, String body, String query, Map<String, Object> headers, CallContext context,
+                           InvocationResponse response, long durationMs) {
+        if (context == null) return;
+        try {
+            if (platform.callOwner == null) platform.invocationView(method, path, view -> { view.invocation.recordReplay(method, path, body, query, headers, context, response, durationMs); return null; });
+            else recordReplay(method, path, body, query, headers, context, response, durationMs);
+        } catch (RuntimeException failure) {
+            org.slf4j.LoggerFactory.getLogger(InvocationService.class).warn("idempotent replay could not be logged", failure);
+        }
+    }
+
+    void recordReplay(String httpMethod, String requestPath, String rawBody, String queryString, Map<String, Object> headers,
+                      CallContext context, InvocationResponse response, long durationMs) {
+        CallHit hit = new CallHit();
+        hit.requestPath = requestPath;
+        describeRequest(hit, context.channel(), context.address(), headers, rawBody, httpMethod, queryString);
+        try { resolveCall(hit, httpMethod, requestPath, context.channel()); }
+        catch (RuleException gone) { return; }
+        if (!hit.recordable) return;
+        hit.replayed = true;
+        PublishedSnapshot snap = hit.snap;
+        boolean pure = Platform.pureScript(snap.mode, snap.sql, snap.responseScript);
+        hit.mode = "workflow".equals(snap.mode) ? "workflow" : snap.sql == null || snap.sql.isBlank() ? "groovy" : "sql";
+        if (!pure) hit.datasourceId = snap.datasourceId;
+        Map<String, Object> params;
+        try {
+            if ("workflow".equals(snap.mode)) {
+                Map<String, Object> captured = new LinkedHashMap<>();
+                captured.put("body", Platform.payload(parseCallBody(rawBody)));
+                captured.put("query", rawQuery(queryString));
+                params = Platform.maskParams(captured);
+            } else if ("GET".equalsIgnoreCase(httpMethod)) params = Platform.maskParams(ParamBinder.payloadFromQuery(snap.params, queryString));
+            else params = Platform.maskParams(Platform.payload(parseCallBody(rawBody)));
+        } catch (RuntimeException unreadable) { params = Map.of(); }
+        int status = response.status();
+        boolean ok = status >= 200 && status < 400;
+        JsonNode body = services.mapper.valueToTree(response.body());
+        String errorId = ok ? null : text(body, "errorId");
+        if (!ok) hit.errorCode = text(body, "code");
+        recordOpenCall(hit, context.address(), params, ok ? "success" : "failed",
+                codeOf(response.body(), Platform.shown(ok ? snap.successCode : snap.failureCode, ok ? "0000" : "9999")), status, durationMs,
+                null, ok ? null : text(body, "message"), errorId, context.requestId(), response.body(), null);
+    }
+
+    private static String text(JsonNode body, String field) {
+        JsonNode value = body == null ? null : body.get(field);
+        return value == null || value.isNull() ? null : value.asString();
+    }
+
+    /** 记一次不逐条记录的拒绝；未启用日志库时不计。 */
+    void countRejection(com.lingye.server.http.InvocationChannel channel, String reason, String endpointId) {
+        if (services.callLogDatabase == null) return;
+        services.callLogDatabase.reject((channel == null ? com.lingye.server.http.InvocationChannel.LOCAL : channel).name().toLowerCase(java.util.Locale.ROOT),
+                reason, endpointId);
+    }
+
+    private static String sha256(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
     }
 
     com.lingye.server.idempotency.InvocationIdempotency invocationIdempotency() {

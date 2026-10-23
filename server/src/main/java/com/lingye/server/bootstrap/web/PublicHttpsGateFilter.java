@@ -46,14 +46,17 @@ public final class PublicHttpsGateFilter extends OncePerRequestFilter {
         if (requestId == null) requestId = RequestIds.resolve(request.getHeader(RequestIds.HEADER));
         try {
             if (!PublicBusinessAccess.permitted(request.getMethod(), path(request), platform)) {
+                platform.recordRejection(channel, PublicBusinessAccess.NOT_FOUND_CODE);
                 reject(response, requestId);
                 return;
             }
         } catch (RuleException error) {
             // 无法确认已发布时不放行，避免落到管理路由；沿用业务错误码，不进入 MVC。
+            platform.recordRejection(channel, error.resolvedCode());
             write(response, error.status, error.resolvedCode(), error.getMessage(), requestId);
             return;
         } catch (RuntimeException error) {
+            platform.recordRejection(channel, PublicBusinessAccess.NOT_FOUND_CODE);
             reject(response, requestId);
             return;
         }

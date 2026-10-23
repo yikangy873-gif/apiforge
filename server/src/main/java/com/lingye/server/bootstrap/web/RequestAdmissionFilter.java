@@ -26,9 +26,11 @@ public final class RequestAdmissionFilter extends OncePerRequestFilter {
     private final RequestAdmission admission;
     private final ObjectMapper json = new ObjectMapper();
     private final ResponseIoGuard responseIo;
+    private final com.lingye.server.contract.Platform platform;
 
     public RequestAdmissionFilter(Environment environment, com.lingye.server.contract.Platform platform, ResponseIoGuard responseIo) {
         this.responseIo = responseIo;
+        this.platform = platform;
         RequestAdmission.Limits defaults = RequestAdmission.Limits.configured();
         admission = new RequestAdmission(new RequestAdmission.Limits(
                 environment.getProperty("lingye.http.management-limit", Integer.class, defaults.management()),
@@ -54,6 +56,10 @@ public final class RequestAdmissionFilter extends OncePerRequestFilter {
         };
         try (RequestAdmission.Permit permit = admission.tryAcquire(lane)) {
             if (permit == null) {
+                // 正式调用并发已满：不逐条记录，计入拒绝计数（入口由 PublicHttpsGateFilter 先行标记）。
+                if (lane == RequestAdmission.Lane.PUBLISHED) platform.recordRejection(
+                        com.lingye.server.http.InvocationChannel.from(request.getAttribute(com.lingye.server.http.InvocationChannel.ATTRIBUTE)),
+                        lane.busyBody().get("code").toString());
                 String requestId = RequestIdFilter.current(request);
                 if (requestId == null) requestId = RequestIds.resolve(request.getHeader(RequestIds.HEADER));
                 try (var scope = responseIo.scope(abort)) {
