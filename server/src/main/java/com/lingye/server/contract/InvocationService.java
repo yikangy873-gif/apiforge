@@ -501,8 +501,8 @@ final class InvocationService {
             if (result.replayed()) logReplay(method, path, body, query, headers, context, response, System.currentTimeMillis() - started);
             return response;
         } catch (RuleException error) {
-            if (error.resolvedCode() != null && error.resolvedCode().startsWith("IDEMPOTENCY_"))
-                countRejection(context == null ? null : context.channel(), error.resolvedCode(), null);
+            // 执行（dispatch）自己处理所有错误；到这里的是执行前的拒绝：幂等层、路由缓存判定不存在等，都不逐条记日志。
+            countRejection(context == null ? null : context.channel(), error.resolvedCode(), null);
             RuleException numbered = error.withErrorId();
             return new InvocationResponse(numbered.status,
                     numbered.responseShell == null ? failureShell(null, numbered) : numbered.responseShell);

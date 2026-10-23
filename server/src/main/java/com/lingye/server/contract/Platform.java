@@ -973,11 +973,20 @@ public final class Platform implements AutoCloseable {
             return idempotentInvocation(method, rawPath, rawBody, query, headers, new InvocationService.CallContext(lane, address, requestId),
                     attempt -> invocationOperation(method, rawPath, p -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId, lane, attempt)));
         }
-        return invocationOperation(method, rawPath, p -> {
+        return rejectionCounted(lane, () -> invocationOperation(method, rawPath, p -> {
             if (p.transportDenied(lane, method, rawPath)) return p.protocolMismatch(lane);
             return p.idempotentInvocation(method, rawPath, rawBody, query, headers, new InvocationService.CallContext(lane, address, requestId),
                     attempt -> p.openHttpLocal(method, rawPath, rawBody, address, query, headers, requestId, lane, attempt));
-        });
+        }));
+    }
+
+    /** 对外端口在进入执行前被拒（例如路由缓存判定接口不存在）：计入拒绝计数后照常抛出。 */
+    private InvocationResponse rejectionCounted(com.lingye.server.http.InvocationChannel lane, java.util.function.Supplier<InvocationResponse> call) {
+        try { return call.get(); }
+        catch (RuleException rejected) {
+            invocation.countRejection(lane, rejected.resolvedCode(), null);
+            throw rejected;
+        }
     }
     public InvocationResponse openPrepared(String method, String rawPath, JsonNode body, String query, Map<String, Object> headers, String address, String requestId) {
         return openPrepared(com.lingye.server.http.InvocationChannel.LOCAL, method, rawPath, body, query, headers, address, requestId);
@@ -997,7 +1006,7 @@ public final class Platform implements AutoCloseable {
             return idempotentInvocation(method, rawPath, body == null ? "{}" : services.mapper.writeValueAsString(body), query, headers,
                     new InvocationService.CallContext(lane, address, requestId), invocation);
         }
-        return invocationOperation(method, rawPath, p -> {
+        return rejectionCounted(lane, () -> invocationOperation(method, rawPath, p -> {
             if (p.transportDenied(lane, method, rawPath)) return p.protocolMismatch(lane);
             return p.idempotentInvocation(method, rawPath, body == null ? "{}" : services.mapper.writeValueAsString(body), query, headers,
                     new InvocationService.CallContext(lane, address, requestId),
@@ -1010,7 +1019,7 @@ public final class Platform implements AutoCloseable {
                             return new InvocationResponse(err.status, shell);
                         }
                     });
-        });
+        }));
     }
 
 
