@@ -15,7 +15,7 @@ import javax.sql.DataSource;
 
 /**
  * 按天分区的创建与删除（PostgreSQL 12 兼容）：每个 DDL 单独一个事务，先取 advisory 锁（多实例只有一个执行），
- * 再设 lock_timeout，拿不到表锁就放弃、下次再试。12 没有 DETACH CONCURRENTLY，过期分区直接 DROP。
+ * 再设 lock_timeout，拿不到表锁就放弃、下次再试。12 没有 DETACH CONCURRENTLY，过期分区先 DETACH 再 DROP。
  */
 final class CallLogPartitions {
     static final List<String> TABLES = List.of("invocation", "payload", "rejection_minute");
@@ -51,15 +51,28 @@ final class CallLogPartitions {
         return created;
     }
 
-    /** 删除超过保留期的分区；返回删除的分区名。拿不到锁的分区留到下次。 */
+    /**
+     * 删除超过保留期的分区；返回删除的分区名。拿不到锁的分区留到下次。
+     * 先单独一个事务 DETACH（只这一步锁父表，毫秒级），再单独一个事务 DROP 已脱离的表：直接 DROP 分区会在删文件期间
+     * 一直持有父表排他锁（第 4 批压测：一天 500 万条的摘要分区 3.6 秒），挡住写库与查询。
+     * 两步之间崩溃留下的已脱离旧表按表名也能找到，下次一并删除。
+     */
     List<String> dropExpired(LocalDate today) throws SQLException {
         List<String> dropped = new ArrayList<>();
         for (String table : TABLES) {
             int keep = "payload".equals(table) ? settings.payloadRetentionDays() : settings.retentionDays();
             LocalDate cutoff = today.minusDays(keep);
-            for (String partition : partitions(table)) {
+            List<String> attached = partitions(table);
+            for (String partition : dailyTables(table)) {
                 LocalDate day = dayOf(table, partition);
                 if (day == null || !day.isBefore(cutoff)) continue;
+                if (attached.contains(partition)) {
+                    Boolean detached = locked(statement -> {
+                        statement.execute("ALTER TABLE " + qualified(table) + " DETACH PARTITION " + qualified(partition));
+                        return true;
+                    });
+                    if (!Boolean.TRUE.equals(detached)) continue;
+                }
                 Boolean done = locked(statement -> {
                     statement.execute("DROP TABLE IF EXISTS " + qualified(partition));
                     return true;
@@ -68,6 +81,20 @@ final class CallLogPartitions {
             }
         }
         return dropped;
+    }
+
+    /** 模式里按“表名_yyyyMMdd”命名的普通表，含仍挂在父表上的分区与已脱离未删的旧表。 */
+    private List<String> dailyTables(String table) throws SQLException {
+        List<String> names = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                             + "WHERE n.nspname = ? AND c.relkind = 'r' AND c.relname ~ ? ORDER BY c.relname")) {
+            statement.setString(1, settings.schema());
+            statement.setString(2, "^" + table + "_[0-9]{8}$");
+            try (ResultSet rows = statement.executeQuery()) { while (rows.next()) names.add(rows.getString(1)); }
+        }
+        return names;
     }
 
     List<String> partitions(String table) throws SQLException {

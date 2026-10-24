@@ -45,30 +45,38 @@ BEGIN
 END $$;
 
 SET client_min_messages = notice;
+-- 过期分区先 DETACH（只这一步锁父表，毫秒级）并提交，再 DROP 已脱离的表；直接 DROP 分区会在删文件期间一直锁住父表、挡住写入。
+-- 上次在两步之间中断留下的已脱离旧表按表名也能找到，一并删除。DO 块内 COMMIT 需 PostgreSQL 11 及以上，且不能在显式事务里执行。
 DO $$
 DECLARE
     target_schema text := current_setting('lingye.schema');
     keep_days integer;
+    parent_name text;
     partition record;
 BEGIN
-    IF NOT pg_try_advisory_lock(7811896419348204615) THEN
+    IF NOT pg_try_advisory_lock(7811896419348204615) THEN  -- 与后端维护共用同一把锁（"lingyeLG"）
         RAISE NOTICE '另一个实例正在维护调用日志分区，跳过';
         RETURN;
     END IF;
     FOR partition IN
-        SELECT p.relname AS parent, c.relname AS child
-        FROM pg_inherits i
-        JOIN pg_class c ON c.oid = i.inhrelid
-        JOIN pg_class p ON p.oid = i.inhparent
-        JOIN pg_namespace n ON n.oid = p.relnamespace
-        WHERE n.nspname = target_schema AND p.relname IN ('invocation', 'payload', 'rejection_minute') AND c.relkind = 'r'
-          AND c.relname ~ ('^' || p.relname || '_[0-9]{8}$')
+        SELECT c.relname AS child, EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid) AS is_attached
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = target_schema AND c.relkind = 'r'
+          AND c.relname ~ '^(invocation|payload|rejection_minute)_[0-9]{8}$'
+        ORDER BY c.relname
     LOOP
-        keep_days := CASE WHEN partition.parent = 'payload'
+        parent_name := regexp_replace(partition.child, '_[0-9]{8}$', '');
+        keep_days := CASE WHEN parent_name = 'payload'
                           THEN current_setting('lingye.payload_retention_days')::integer
                           ELSE current_setting('lingye.retention_days')::integer END;
         IF to_date(right(partition.child, 8), 'YYYYMMDD') < current_date - keep_days THEN
+            IF partition.is_attached THEN
+                EXECUTE format('ALTER TABLE %I.%I DETACH PARTITION %I.%I', target_schema, parent_name, target_schema, partition.child);
+                COMMIT;
+            END IF;
             EXECUTE format('DROP TABLE IF EXISTS %I.%I', target_schema, partition.child);
+            COMMIT;
             RAISE NOTICE '已删除过期分区 %.%', target_schema, partition.child;
         END IF;
     END LOOP;

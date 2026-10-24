@@ -98,6 +98,11 @@ class CallLogDatabasePostgresTest {
             assertEquals(1, count(c, "SELECT count(*) FROM call_log.flyway_schema_history WHERE version = '1' AND success"));
             assertEquals(1, count(c, "SELECT count(*) FROM call_log.flyway_schema_history WHERE version = '2' AND success"));
             assertEquals(1, count(c, "SELECT count(*) FROM call_log.flyway_schema_history WHERE version = '3' AND success"));
+            assertEquals(1, count(c, "SELECT count(*) FROM call_log.flyway_schema_history WHERE version = '4' AND success"));
+            // V4：报文两列在父表与每个已建分区上都是 STORAGE MAIN（压缩后优先行内）。
+            assertEquals(List.of(), strings(c, "SELECT c.relname || '.' || a.attname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                    + "JOIN pg_attribute a ON a.attrelid=c.oid WHERE n.nspname='call_log' AND (c.relname='payload' OR c.relname LIKE 'payload\\_%') "
+                    + "AND c.relkind IN ('p','r') AND a.attname IN ('request_params','response_body') AND a.attstorage <> 'm'"));
             // 分区父表、字段及非主键父索引都有中文说明；按天分区的子表、子索引不继承注释，不在此列。
             assertEquals(List.of(), strings(c, "SELECT c.relname || '.' || a.attname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
                     + "JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped WHERE n.nspname='call_log' AND c.relkind='p' "
@@ -233,6 +238,29 @@ class CallLogDatabasePostgresTest {
                 assertEquals(0, count(c, "SELECT count(*) FROM pg_class WHERE relname = 'payload_" + old + "'"));
                 db.maintain(today.plusDays(45), true);
                 assertEquals(0, count(c, "SELECT count(*) FROM pg_class WHERE relname = 'invocation_" + old + "'"));
+            }
+        }
+    }
+
+    @Test void expiredPartitionsAreDetachedFirstAndLeftoverDetachedTablesAreDropped(@TempDir Path dir) throws Exception {
+        try (IsolatedPostgres pg = new IsolatedPostgres(dir); Connection c = pg.connection()) {
+            LocalDate today = LocalDate.now(ZONE);
+            try (CallLogDatabase db = open(settings(pg, 1 << 24, false), dir.resolve("spool"))) {
+                db.offer(row(today.minusDays(10).atTime(9, 0).atZone(ZONE).toOffsetDateTime()));
+                db.offer(row(today.minusDays(5).atTime(9, 0).atZone(ZONE).toOffsetDateTime()));
+                assertTrue(db.awaitShipped(Duration.ofSeconds(20)), String.valueOf(db.status()));
+                String old = today.minusDays(10).toString().replace("-", "");
+                String kept = today.minusDays(5).toString().replace("-", "");
+                // 模拟上次维护在 DETACH 之后、DROP 之前中断：报文分区已脱离父表但还在。
+                try (Statement s = c.createStatement()) { s.execute("ALTER TABLE call_log.payload DETACH PARTITION call_log.payload_" + old); }
+                assertEquals(0, count(c, "SELECT count(*) FROM call_log.payload WHERE called_at < now() - interval '9 days'"));
+                // 摘要保留 60 天、报文 30 天：today + 52 时 10 天前的分区全部过期（含已脱离的报文表）；
+                // 5 天前的摘要还在保留期内，同一天的报文已过期、走先脱离再删除。
+                db.maintain(today.plusDays(52), true);
+                for (String table : List.of("invocation", "payload", "rejection_minute"))
+                    assertEquals(0, count(c, "SELECT count(*) FROM pg_class WHERE relname = '" + table + "_" + old + "'"), table);
+                assertEquals(1, count(c, "SELECT count(*) FROM call_log.invocation_" + kept));
+                assertEquals(0, count(c, "SELECT count(*) FROM pg_class WHERE relname = 'payload_" + kept + "'"));
             }
         }
     }

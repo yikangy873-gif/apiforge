@@ -94,6 +94,12 @@ public final class CallLogReader {
             throw RuleException.bad("按页码最多查看前 " + COUNT_CAP + " 条；请用“下一页”继续，或缩小筛选范围", "offset");
 
         List<Object> args = new ArrayList<>();
+        // 报文表的连接条件也带上时间范围（参数在 WHERE 之前）：PostgreSQL 不会把摘要表的范围传给报文表做分区裁剪，
+        // 只按入参关键词筛选时会改走哈希连接、扫遍全部报文分区（第 4 批压测：1 小时检索 21 秒 → 0.2 秒）。
+        if (payloadSearch) {
+            args.add(OffsetDateTime.ofInstant(start, ZoneOffset.UTC));
+            args.add(OffsetDateTime.ofInstant(end, ZoneOffset.UTC));
+        }
         StringBuilder where = new StringBuilder(" WHERE i.called_at >= ? AND i.called_at <= ?");
         args.add(OffsetDateTime.ofInstant(start, ZoneOffset.UTC));
         args.add(OffsetDateTime.ofInstant(end, ZoneOffset.UTC));
@@ -117,7 +123,8 @@ public final class CallLogReader {
         contains(where, args, q.responseKeyword(), response, "i.error_message", "i.result_code", "i.request_id", "i.error_id");
         contains(where, args, q.payloadKeyword(), request, response, "i.error_message", "i.result_code", "i.request_id", "i.error_id");
         String from = " FROM " + schema + ".invocation i"
-                + (payloadSearch ? " LEFT JOIN " + schema + ".payload p ON p.called_at = i.called_at AND p.id = i.id" : "");
+                + (payloadSearch ? " LEFT JOIN " + schema + ".payload p ON p.called_at = i.called_at AND p.id = i.id"
+                        + " AND p.called_at >= ? AND p.called_at <= ?" : "");
 
         List<Object> pageArgs = new ArrayList<>(args);
         StringBuilder pageWhere = new StringBuilder(where);
