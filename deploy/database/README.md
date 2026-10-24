@@ -4,6 +4,7 @@
 | --- | --- | --- | --- |
 | 平台元库 | [平台建库参考](init-platform.sql) | [平台迁移目录](../../server/src/main/resources/db/migration) | V1–V9；23 张表 |
 | 公共 Agent 专库 | [现有 Agent 建库脚本](../agent-service/init-database.sql) | [Agent 迁移目录](../../agent-service/src/main/resources/db/migration) | V1–V2；1 张表 |
+| 调用日志（元库同库 `call_log` 模式） | 随平台元库，无需单独建库 | [日志迁移目录](../../server/src/main/resources/db/calllog) | V1–V4；启用 `LINGYE_CALL_LOG_STORE=postgres` 时由后端独立的 Flyway 迁移，见[调用日志运维手册](../production/调用日志运维手册.md) |
 | 外接业务库 | 由业务库维护方提供 | 不纳入本项目 Flyway | 不随平台升级执行其 DDL |
 
 建库脚本只创建角色和数据库，由数据库管理员对明确的新目标执行；不在本次运行。应用表由各自 Flyway 创建，两套迁移不能放进同一数据库。不要使用历史 `docs/改造/02-表结构.sql` 替代当前迁移。

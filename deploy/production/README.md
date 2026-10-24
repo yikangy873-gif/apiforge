@@ -62,6 +62,7 @@ Redis 模式下，miss、故障或载荷损坏返回 `ROUTE_CACHE_UNAVAILABLE`�
 | 平台元库 / Agent 专库 | PostgreSQL `pg_dump -Fc --no-owner --no-acl`，保留 Flyway 历史 | 恢复到独立空目标，应用暂不启动；用 `pg_restore --exit-on-error --single-transaction --no-owner --no-acl` |
 | 平台数据目录 | 停止写入后归档实际 `LINGYE_DATA`，包括调用日志、归档及本地文件 | 恢复权限和容器 UID/GID；不得与另一个实例同时写同一目录 |
 | 独立文件目录 | 若 `LINGYE_FILE_STORAGE_DIR` 指向数据目录外，另行归档 | 不能假定已包含在 `LINGYE_DATA` 备份里 |
+| 调用日志（启用日志库时） | 与元库同库的 `call_log` 模式，元库备份用 `--exclude-schema=call_log`，日志另行按分区归档 | 见[调用日志运维手册](调用日志运维手册.md)第 4 节；`$LINGYE_DATA/call-log-spool/` 里是尚未写库的日志 |
 | 主密钥及运行配置 | 秘密管理器独立保存，与备份编号关联 | 平台 `LINGYE_MASTER_KEY` 优先于目录内 `master.key`；必须与密文匹配 |
 | 旧产物 / 镜像 | 固定标签、ID/digest、源码与配置摘要 | 旧程序是否接受新 Flyway 版本须先验证，不能仅回退 JAR 就宣称成功 |
 
