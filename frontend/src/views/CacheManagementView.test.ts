@@ -147,11 +147,11 @@ describe('CacheManagementView 已发布接口缓存管理', () => {
     while (cleanups.length) cleanups.pop()?.()
   })
 
-  it('展示累计命中率和最近刷新，不展示近 24 小时口径', async () => {
+  it('展示最近刷新，不展示命中率和近 24 小时口径', async () => {
     const app = createSSRApp(CacheManagementView)
     const html = await renderToString(app)
 
-    expect(html).toContain('累计命中率')
+    expect(html).not.toContain('命中率')
     expect(html).toContain('最近刷新')
     expect(html).not.toContain('最近 24 小时')
     expect(html).not.toContain('最近24小时')
@@ -161,7 +161,6 @@ describe('CacheManagementView 已发布接口缓存管理', () => {
     const { state } = await mountView()
 
     expect(state.publishedRows).toHaveLength(2)
-    expect(state.hitRate).toBe('99.0%')
 
     state.appFilter = 'app-orders'
     expect(state.filteredRows).toHaveLength(1)

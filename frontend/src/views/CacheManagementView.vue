@@ -93,12 +93,6 @@ const allVisibleSelected = computed(
   () => pagedRows.value.length > 0 && pagedRows.value.every((row) => selectedIds.value.has(row.id))
 )
 const healthy = computed(() => status.value?.healthy === true)
-const hitRate = computed(() => {
-  const hits = Number(status.value?.hits || 0)
-  const misses = Number(status.value?.misses || 0)
-  const total = hits + misses
-  return total > 0 ? `${((hits / total) * 100).toFixed(1)}%` : '暂无数据'
-})
 const latestRefresh = computed(() => {
   const timestamps = filteredRows.value
     .map((row) => row.cacheRefreshedAt)
@@ -287,7 +281,6 @@ defineExpose({
   pagedRows,
   selectedRows,
   status,
-  hitRate,
   latestRefresh,
   refreshTimeFor,
   formatRefreshTime,
@@ -349,11 +342,6 @@ onMounted(reload)
       <div class="stat-item">
         <span class="stat-label">已发布接口</span>
         <span class="stat-num">{{ publishedRows.length }}</span>
-      </div>
-      <div class="stat-divider"></div>
-      <div class="stat-item">
-        <span class="stat-label">累计命中率</span>
-        <span class="stat-num color-blue">{{ hitRate }}</span>
       </div>
       <div class="stat-divider"></div>
       <div class="stat-item">
