@@ -43,4 +43,10 @@ public class InfraController {
     public Map<String, Object> transport() {
         return platform.publicTransport();
     }
+
+    /** 幂等记录容量、结果未知记录与过期清理状态；不返回任何键、请求或响应内容。 */
+    @GetMapping("/api/admin/infra/idempotency")
+    public Map<String, Object> idempotency() {
+        return platform.idempotencyStatus();
+    }
 }

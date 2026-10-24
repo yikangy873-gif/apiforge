@@ -73,6 +73,44 @@ class InvocationIdempotencyContractTest {
         assertFalse(java.nio.file.Files.exists(dir.resolve("invocation-idempotency")));
     }
 
+    @Test void expiredCompletedKeyRunsAgainAfterPurgeAndStatusShowsCapacity(@TempDir Path dir) {
+        Map<String, Object> headers = Map.of("idempotency-key", "order-0003");
+        try (var p = fixture.platform(dir)) {
+            publish(p);
+            assertEquals(200, p.openHttp("POST", PATH, "{\"data\":{\"name\":\"first\"}}", null, headers, "test", "r1").status());
+            assertEquals(200, p.openHttp("POST", PATH, "{\"data\":{\"name\":\"first\"}}", null, headers, "test", "r2").status());
+            assertEquals(1, fixture.commits.get());
+            var status = p.idempotencyStatus();
+            assertEquals(true, status.get("initialized"));
+            assertEquals(24, status.get("retentionHours"));
+            assertEquals(1, status.get("records"));
+            assertEquals(0, status.get("unknownRecords"));
+            var key = p.invocationStatus(json.valueToTree(Map.of("method", "POST", "path", PATH, "key", "order-0003")), headers);
+            assertEquals((Long) key.get("completedAt") + 24L * 3_600_000, key.get("expiresAt"));
+
+            assertEquals(0, p.purgeExpiredIdempotency(System.currentTimeMillis()));
+            assertEquals(1, p.purgeExpiredIdempotency(System.currentTimeMillis() + 25L * 3_600_000));
+            assertEquals("not_found", p.invocationStatus(json.valueToTree(Map.of("method", "POST", "path", PATH, "key", "order-0003")), headers).get("state"));
+            assertEquals(0, p.idempotencyStatus().get("records"));
+            assertEquals(200, p.openHttp("POST", PATH, "{\"data\":{\"name\":\"first\"}}", null, headers, "test", "r3").status());
+            assertEquals(2, fixture.commits.get(), "an expired key is a new request");
+            assertEquals(1, p.idempotencyStatus().get("records"));
+        }
+    }
+
+    @Test void statusAndPurgeWithoutKeyedCallsNeverCreateTheStore(@TempDir Path dir) {
+        try (var p = fixture.platform(dir)) {
+            publish(p);
+            assertEquals(200, p.openHttp("POST", PATH, "{\"data\":{\"name\":\"legacy\"}}", null, Map.of(), "test", "legacy").status());
+            var status = p.idempotencyStatus();
+            assertEquals(false, status.get("initialized"));
+            assertEquals(24, status.get("retentionHours"));
+            assertFalse(status.containsKey("records"));
+            assertEquals(0, p.purgeExpiredIdempotency(System.currentTimeMillis() + 25L * 3_600_000));
+        }
+        assertFalse(java.nio.file.Files.exists(dir.resolve("invocation-idempotency")));
+    }
+
     @Test void requiredKeysRejectBeforeBusinessAndCredentialsKeepSeparateScopes(@TempDir Path dir) {
         System.setProperty("lingye.idempotency.requireWriteKey", "true");
         try (var p = fixture.platform(dir)) {

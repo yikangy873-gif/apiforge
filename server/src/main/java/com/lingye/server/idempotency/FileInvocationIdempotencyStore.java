@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 /** A single-host store. Each rewrite streams bounded lines; response bodies never accumulate in heap. */
 public final class FileInvocationIdempotencyStore implements InvocationIdempotencyStore {
@@ -97,6 +98,47 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
         });
     }
 
+    @Override public int purgeCompleted(long completedBefore, int limit) {
+        if (limit < 1) throw new IllegalArgumentException("limit must be positive");
+        return locked(() -> {
+            // Both passes read the same locked snapshot in the same order, so "the first n expired" is the same set.
+            long[] selected = new long[2];
+            Scan current = scan(null, null, entry -> {
+                if (selected[0] < limit && expired(entry, completedBefore)) { selected[0]++; selected[1] += entry.reservedBytes(); }
+            });
+            int removed = (int) selected[0];
+            if (removed == 0) return 0;
+            Header h = current.header();
+            if (h.count() < removed || h.reservedBytes() < selected[1]) throw new IOException("budget underflow");
+            int[] skipped = {0};
+            rewrite(current, null, new Header(1, h.maxRecords(), h.maxStoredBytes(), h.maxResponseBytes(), h.count() - removed, h.reservedBytes() - selected[1]),
+                    false, entry -> skipped[0] < removed && expired(entry, completedBefore) && ++skipped[0] > 0);
+            return removed;
+        });
+    }
+
+    @Override public Usage usage() {
+        return locked(() -> {
+            int[] unknown = {0}; Long[] oldest = {null, null};
+            Scan current = scan(null, null, entry -> {
+                if ("unknown".equals(entry.state())) {
+                    unknown[0]++;
+                    if (oldest[0] == null || entry.createdAt() < oldest[0]) oldest[0] = entry.createdAt();
+                } else if (oldest[1] == null || entry.completedAt() < oldest[1]) oldest[1] = entry.completedAt();
+            });
+            return new Usage(current.header().count(), current.header().reservedBytes(), unknown[0], oldest[0], oldest[1]);
+        });
+    }
+
+    /** True once a store was initialized in {@code directory}; never creates anything. */
+    public static boolean initialized(Path directory) {
+        return Files.isRegularFile(directory.toAbsolutePath().normalize().resolve("initialized"), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static boolean expired(Entry entry, long completedBefore) {
+        return "completed".equals(entry.state()) && entry.completedAt() < completedBefore;
+    }
+
     private Scan scan(String scope, String key, Visitor visitor) throws Exception {
         if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(snapshot, LinkOption.NOFOLLOW_LINKS)
                 || Files.size(snapshot) > limits.maxStoredBytes() + 4096) throw new IOException("snapshot missing or oversized");
@@ -140,23 +182,35 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
     }
 
     private void rewrite(Scan previous, Entry replacement, Header header, boolean remove) throws Exception {
+        rewrite(previous, replacement, header, remove, entry -> false);
+    }
+
+    /** {@code drop} removes further existing entries; the written entries must add up to the new header. */
+    private void rewrite(Scan previous, Entry replacement, Header header, boolean remove, Predicate<Entry> drop) throws Exception {
         if (replacement != null && !remove) validate(replacement);
         Path temporary = directory.resolve("records.next");
         if (Files.isSymbolicLink(temporary)) throw new IOException("invalid temporary file");
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            long[] written = new long[2];
             try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
                 privatePermissions(temporary, false);
                 writeLine(writer, digest, JSON.writeValueAsString(header));
                 if (previous != null) scan(null, null, entry -> {
                     boolean match = replacement != null && entry.scopeHash().equals(replacement.scopeHash()) && entry.keyHash().equals(replacement.keyHash());
-                    if (remove && match) return;
+                    if (remove && match || drop.test(entry)) return;
                     Entry selected = !remove && match ? replacement : entry;
                     writeLine(writer, digest, JSON.writeValueAsString(selected));
+                    written[0]++; written[1] += selected.reservedBytes();
                 });
-                if (!remove && replacement != null && (previous == null || previous.found() == null)) writeLine(writer, digest, JSON.writeValueAsString(replacement));
+                if (!remove && replacement != null && (previous == null || previous.found() == null)) {
+                    writeLine(writer, digest, JSON.writeValueAsString(replacement));
+                    written[0]++; written[1] += replacement.reservedBytes();
+                }
                 writer.write("sha256:" + HexFormat.of().formatHex(digest.digest())); writer.write('\n');
             }
+            // Never replace a valid snapshot with one whose header disagrees with its records: that would fail closed later.
+            if (written[0] != header.count() || written[1] != header.reservedBytes()) throw new IOException("snapshot totals mismatch");
             if (Files.size(temporary) > limits.maxStoredBytes() + 4096) throw new IOException("snapshot exceeds disk budget");
             try (FileChannel file = FileChannel.open(temporary, StandardOpenOption.WRITE)) { file.force(true); }
             Files.move(temporary, snapshot, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

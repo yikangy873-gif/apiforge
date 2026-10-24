@@ -135,6 +135,8 @@ class IdempotencyReleaseTest {
             public Entry lookup(String scope, String key) { return backing.lookup(scope, key); }
             public void complete(String scope, String key, String owner, int status, String cipher) { backing.complete(scope, key, owner, status, cipher); }
             public void release(String scope, String key, String owner) { throw new IllegalStateException("disk"); }
+            public int purgeCompleted(long completedBefore, int limit) { return backing.purgeCompleted(completedBefore, limit); }
+            public Usage usage() { return backing.usage(); }
         };
         var service = new InvocationIdempotency(failure, SecretBox.load(dir.resolve("secrets")), limits);
         var error = assertThrows(RuleException.class, () -> service.execute(SCOPE, KEY, "fp", attempt -> new InvocationIdempotency.StoredResponse(503, "busy")));

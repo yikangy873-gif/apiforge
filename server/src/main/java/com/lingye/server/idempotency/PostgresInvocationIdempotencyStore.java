@@ -10,14 +10,21 @@ import java.util.UUID;
 
 /** A shared quota row serializes short admission/completion transactions, never business execution. */
 public final class PostgresInvocationIdempotencyStore implements InvocationIdempotencyStore {
+    /** Ciphertext deleted per purge transaction: large TOAST values must not hold the capacity row for long. */
+    static final long PURGE_BATCH_BYTES = 32L * 1024 * 1024;
     private final DataSource source;
     private final IdempotencyLimits limits;
+    private final long purgeBatchBytes;
     @FunctionalInterface private interface Operation<T> { T run(Connection connection) throws SQLException; }
     private record Budget(int count, long bytes) {}
 
     /** DataSource must have bounded acquisition/connect/socket waits; ownership remains with its caller. */
-    public PostgresInvocationIdempotencyStore(DataSource source, IdempotencyLimits limits) {
+    public PostgresInvocationIdempotencyStore(DataSource source, IdempotencyLimits limits) { this(source, limits, PURGE_BATCH_BYTES); }
+
+    PostgresInvocationIdempotencyStore(DataSource source, IdempotencyLimits limits, long purgeBatchBytes) {
         this.source = java.util.Objects.requireNonNull(source); this.limits = java.util.Objects.requireNonNull(limits);
+        if (purgeBatchBytes < 1) throw new IllegalArgumentException("purge batch bytes must be positive");
+        this.purgeBatchBytes = purgeBatchBytes;
         transaction(connection -> {
             try (var insert = prepare(connection, "INSERT INTO ly_invocation_idempotency_budget(id,max_records,max_stored_bytes,max_response_bytes) VALUES (1,?,?,?) ON CONFLICT (id) DO NOTHING")) {
                 insert.setInt(1, limits.maxRecords()); insert.setLong(2, limits.maxStoredBytes()); insert.setInt(3, limits.maxResponseBytes()); insert.executeUpdate();
@@ -77,6 +84,53 @@ public final class PostgresInvocationIdempotencyStore implements InvocationIdemp
             updateBudget(connection, budget.count() - 1, budget.bytes() - entry.reservedBytes());
             return null;
         });
+    }
+
+    @Override public int purgeCompleted(long completedBefore, int limit) {
+        if (limit < 1) throw new IllegalArgumentException("limit must be positive");
+        return transaction(connection -> {
+            // Every claim, completion and release locks the capacity row first, so the rows below cannot change meanwhile.
+            Budget budget = budget(connection, true);
+            var keys = new java.util.ArrayList<String[]>(); long freed = 0;
+            try (var query = prepare(connection, "SELECT scope_hash,key_hash,reserved_bytes FROM ly_invocation_idempotency WHERE state='completed' AND completed_at<? ORDER BY completed_at LIMIT ?")) {
+                query.setLong(1, completedBefore); query.setInt(2, limit);
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        long bytes = rows.getLong(3);
+                        if (!keys.isEmpty() && freed + bytes > purgeBatchBytes) break;
+                        keys.add(new String[]{rows.getString(1), rows.getString(2)}); freed += bytes;
+                    }
+                }
+            }
+            if (keys.isEmpty()) return 0;
+            if (budget.count() < keys.size() || budget.bytes() < freed) throw InvocationIdempotency.unavailable();
+            try (var delete = prepare(connection, "DELETE FROM ly_invocation_idempotency WHERE scope_hash=? AND key_hash=? AND state='completed' AND completed_at<?")) {
+                for (String[] key : keys) { delete.setString(1, key[0]); delete.setString(2, key[1]); delete.setLong(3, completedBefore); delete.addBatch(); }
+                for (int deleted : delete.executeBatch()) if (deleted != 1) throw InvocationIdempotency.unavailable();
+            }
+            updateBudget(connection, budget.count() - keys.size(), budget.bytes() - freed);
+            return keys.size();
+        });
+    }
+
+    @Override public Usage usage() {
+        return transaction(connection -> {
+            Budget budget = budget(connection, false);
+            try (var query = prepare(connection, "SELECT (SELECT count(*) FROM ly_invocation_idempotency WHERE state='unknown'),"
+                    + "(SELECT min(created_at) FROM ly_invocation_idempotency WHERE state='unknown'),"
+                    + "(SELECT min(completed_at) FROM ly_invocation_idempotency WHERE state='completed')"); ResultSet rows = query.executeQuery()) {
+                rows.next();
+                return new Usage(budget.count(), budget.bytes(), rows.getInt(1), rows.getObject(2, Long.class), rows.getObject(3, Long.class));
+            }
+        });
+    }
+
+    /** True once the capacity row exists, i.e. some process opened the store (keyed call or key status lookup); never creates it. */
+    public static boolean initialized(DataSource source) {
+        try (Connection connection = source.getConnection(); var query = connection.prepareStatement("SELECT 1 FROM ly_invocation_idempotency_budget WHERE id=1")) {
+            query.setQueryTimeout(3);
+            try (ResultSet rows = query.executeQuery()) { return rows.next(); }
+        } catch (SQLException error) { throw InvocationIdempotency.unavailable(); }
     }
 
     private Budget budget(Connection connection, boolean lock) throws SQLException {

@@ -19,11 +19,20 @@ public final class InvocationIdempotency {
         this.store = Objects.requireNonNull(store); this.secrets = Objects.requireNonNull(secrets); this.limits = Objects.requireNonNull(limits);
     }
 
+    /** Records removed per purge call; each call is one short store transaction or snapshot rewrite. */
+    static final int PURGE_BATCH = 200;
+
     public record StoredResponse(int status, String body, boolean replayed) {
         public StoredResponse(int status, String body) { this(status, body, false); }
     }
-    /** Contains neither response data nor caller identity, key or request fingerprint. */
-    public record Status(String state, long createdAt, Long completedAt, Integer status) {}
+    /**
+     * Contains neither response data nor caller identity, key or request fingerprint.
+     * {@code expiresAt}: a completed result is kept at least until then and may be purged afterwards; unknown never expires.
+     */
+    public record Status(String state, long createdAt, Long completedAt, Integer status, Long expiresAt) {}
+    /** Capacity snapshot for operators; unknown claims need manual reconciliation and are never purged. */
+    public record Capacity(int records, int maxRecords, long storedBytes, long maxStoredBytes, int unknownRecords,
+                           Long oldestUnknownAt, Long oldestCompletedAt, int retentionHours) {}
 
     public StoredResponse execute(String scope, String key, String fingerprint, Supplier<StoredResponse> invocation) {
         Objects.requireNonNull(invocation);
@@ -69,7 +78,31 @@ public final class InvocationIdempotency {
     public Status lookup(String scope, String key) {
         validateKey(key); validateIdentity(scope);
         var entry = store.lookup(hash(scope), hash(key));
-        return entry == null ? null : new Status(entry.state(), entry.createdAt(), entry.completedAt(), entry.status());
+        return entry == null ? null : new Status(entry.state(), entry.createdAt(), entry.completedAt(), entry.status(),
+                entry.completedAt() == null ? null : entry.completedAt() + limits.retentionMillis());
+    }
+
+    /**
+     * Removes completed records older than the retention window at {@code nowMillis}, in short batches, until none is
+     * left, the deadline passes or the thread is interrupted. Unknown claims stay. Afterwards the same key is a new request.
+     */
+    public int purgeExpired(long nowMillis, long deadlineNanos) {
+        long completedBefore = nowMillis - limits.retentionMillis();
+        int total = 0;
+        while (!Thread.currentThread().isInterrupted() && System.nanoTime() < deadlineNanos) {
+            int removed = store.purgeCompleted(completedBefore, PURGE_BATCH);
+            if (removed == 0) break;
+            total += removed;
+            // Let waiting claims take the capacity lock between batches.
+            try { Thread.sleep(5); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        }
+        return total;
+    }
+
+    public Capacity usage() {
+        var usage = store.usage();
+        return new Capacity(usage.records(), limits.maxRecords(), usage.storedBytes(), limits.maxStoredBytes(), usage.unknownRecords(),
+                usage.oldestUnknownAt(), usage.oldestCompletedAt(), limits.retentionHours());
     }
 
     private void checkResponse(StoredResponse response) {

@@ -135,6 +135,105 @@ class InvocationIdempotencyPostgresTest {
         }
     }
 
+    private static PGSimpleDataSource migrated(IsolatedPostgres pg) {
+        var ds = new PGSimpleDataSource(); ds.setUrl("jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres"); ds.setUser("lingye");
+        ds.setConnectTimeout(2); ds.setSocketTimeout(5);
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
+        return ds;
+    }
+
+    private static void assertBudgetMatchesRows(IsolatedPostgres pg) throws Exception {
+        try (var c = pg.connection(); var statement = c.createStatement(); var rows = statement.executeQuery(
+                "SELECT b.record_count, b.reserved_bytes, (SELECT count(*) FROM ly_invocation_idempotency), (SELECT coalesce(sum(reserved_bytes),0) FROM ly_invocation_idempotency) FROM ly_invocation_idempotency_budget b")) {
+            assertTrue(rows.next());
+            assertEquals(rows.getLong(3), rows.getLong(1), "record_count");
+            assertEquals(rows.getLong(4), rows.getLong(2), "reserved_bytes");
+        }
+    }
+
+    @Test void expiredCompletedRowsArePurgedInBoundedBatchesWhileUnknownAndNewerRowsStay() throws Exception {
+        try (var pg = new IsolatedPostgres(dir)) {
+            assertNotEquals(16332, pg.port);
+            var ds = migrated(pg);
+            try (var c = pg.connection(); var statement = c.createStatement(); var rows = statement.executeQuery(
+                    "SELECT indexname, obj_description(format('%I', indexname)::regclass, 'pg_class') FROM pg_indexes WHERE tablename='ly_invocation_idempotency' AND indexname LIKE '%_idx' ORDER BY 1")) {
+                assertTrue(rows.next()); assertEquals("ly_invocation_idempotency_completed_at_idx", rows.getString(1)); assertFalse(rows.getString(2).isBlank());
+                assertTrue(rows.next()); assertEquals("ly_invocation_idempotency_unknown_created_at_idx", rows.getString(1)); assertFalse(rows.getString(2).isBlank());
+                assertFalse(rows.next());
+            }
+            assertFalse(PostgresInvocationIdempotencyStore.initialized(ds));
+            var settings = new IdempotencyLimits(20, 1024 * 1024, 4096, 250);
+            var secrets = SecretBox.load(dir.resolve("secrets"));
+            // About 1.1 KB per small completed record: a 3000-byte batch cap deletes two rows per transaction.
+            var store = new PostgresInvocationIdempotencyStore(ds, settings, 3000);
+            assertTrue(PostgresInvocationIdempotencyStore.initialized(ds));
+            var service = new InvocationIdempotency(store, secrets, settings);
+            for (int i = 0; i < 5; i++) service.execute("POST /order caller", "pg-old-key-" + i, "payload", () -> new InvocationIdempotency.StoredResponse(200, "old"));
+            assertThrows(RuleException.class, () -> service.execute("POST /order caller", "pg-unknown-key", "payload", () -> { throw new IllegalStateException("after effects"); }));
+            Thread.sleep(3);
+            service.execute("POST /order caller", "pg-new-key", "payload", () -> new InvocationIdempotency.StoredResponse(201, "new"));
+            long cutoff = service.lookup("POST /order caller", "pg-new-key").completedAt();
+            long unknownAt = service.lookup("POST /order caller", "pg-unknown-key").createdAt();
+
+            assertEquals(2, store.purgeCompleted(cutoff, 200));
+            assertEquals(2, store.purgeCompleted(cutoff, 200));
+            assertEquals(1, store.purgeCompleted(cutoff, 200));
+            assertEquals(0, store.purgeCompleted(cutoff, 200));
+            assertBudgetMatchesRows(pg);
+            for (int i = 0; i < 5; i++) assertNull(service.lookup("POST /order caller", "pg-old-key-" + i));
+            assertEquals("unknown", service.lookup("POST /order caller", "pg-unknown-key").state());
+            var kept = service.execute("POST /order caller", "pg-new-key", "payload", () -> { fail("newer row must replay"); return null; });
+            assertTrue(kept.replayed()); assertEquals("new", kept.body());
+            var usage = service.usage();
+            assertEquals(2, usage.records()); assertEquals(1, usage.unknownRecords());
+            assertEquals(unknownAt, usage.oldestUnknownAt()); assertEquals(cutoff, usage.oldestCompletedAt());
+
+            // Far in the future every completed row has expired, but the unknown claim still stays.
+            assertEquals(1, service.purgeExpired(System.currentTimeMillis() + 1000L * 3_600_000, System.nanoTime() + 10_000_000_000L));
+            assertBudgetMatchesRows(pg);
+            assertEquals("unknown", service.lookup("POST /order caller", "pg-unknown-key").state());
+            var again = service.execute("POST /order caller", "pg-new-key", "payload", () -> new InvocationIdempotency.StoredResponse(200, "second"));
+            assertFalse(again.replayed()); assertEquals("second", again.body());
+        }
+    }
+
+    @Test void purgeRacingWithNewClaimsKeepsTheSharedQuotaExact() throws Exception {
+        try (var pg = new IsolatedPostgres(dir)) {
+            var ds = migrated(pg);
+            var settings = new IdempotencyLimits(1000, 64L * 1024 * 1024, 4096, 1000);
+            var secrets = SecretBox.load(dir.resolve("secrets"));
+            var writer = new InvocationIdempotency(new PostgresInvocationIdempotencyStore(ds, settings), secrets, settings);
+            var purger = new InvocationIdempotency(new PostgresInvocationIdempotencyStore(ds, settings, 4000), secrets, settings);
+            for (int i = 0; i < 100; i++) writer.execute("scope", "seed-key-" + i, "p", () -> new InvocationIdempotency.StoredResponse(200, "seed"));
+            var effects = new AtomicInteger(); var purged = new AtomicInteger();
+            var done = new java.util.concurrent.atomic.AtomicBoolean();
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var claims = executor.submit(() -> {
+                    try {
+                        for (int i = 0; i < 60; i++) writer.execute("scope", "race-key-" + i, "p", () -> { effects.incrementAndGet(); return new InvocationIdempotency.StoredResponse(200, "race"); });
+                    } finally { done.set(true); }
+                    return null;
+                });
+                var purge = executor.submit(() -> {
+                    // Everything completed before "now + 25 h" counts as expired, including rows completed during the race.
+                    while (!done.get()) {
+                        purged.addAndGet(purger.purgeExpired(System.currentTimeMillis() + 25L * 3_600_000, System.nanoTime() + 10_000_000_000L));
+                        Thread.sleep(1);
+                    }
+                    return null;
+                });
+                claims.get(60, TimeUnit.SECONDS); purge.get(60, TimeUnit.SECONDS);
+            }
+            assertEquals(60, effects.get());
+            purged.addAndGet(purger.purgeExpired(System.currentTimeMillis() + 25L * 3_600_000, System.nanoTime() + 10_000_000_000L));
+            assertEquals(160, purged.get());
+            assertBudgetMatchesRows(pg);
+            try (var c = pg.connection(); var statement = c.createStatement(); var rows = statement.executeQuery("SELECT record_count, reserved_bytes FROM ly_invocation_idempotency_budget")) {
+                assertTrue(rows.next()); assertEquals(0, rows.getInt(1)); assertEquals(0L, rows.getLong(2));
+            }
+        }
+    }
+
     @Test void releaseRejectsWrongOwnerAndFailedDeleteKeepsUnknown() throws Exception {
         try (var pg = new IsolatedPostgres(dir)) {
             var ds = new PGSimpleDataSource(); ds.setUrl("jdbc:postgresql://127.0.0.1:" + pg.port + "/postgres"); ds.setUser("lingye"); ds.setSocketTimeout(3);

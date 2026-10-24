@@ -575,6 +575,16 @@ final class InvocationService {
         } catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
     }
 
+    /** 已有幂等存储时返回守卫；从未有带键调用（存储尚未建立）时返回 null，不建目录或容量行。 */
+    com.lingye.server.idempotency.InvocationIdempotency existingInvocationIdempotency() {
+        var current = services.invocationIdempotency.get();
+        if (current != null) return current;
+        boolean exists = services.repository instanceof com.lingye.server.store.PostgresCatalogRepository postgres
+                ? com.lingye.server.idempotency.PostgresInvocationIdempotencyStore.initialized(postgres.maintenanceDataSource())
+                : com.lingye.server.idempotency.FileInvocationIdempotencyStore.initialized(services.dataDir.resolve("invocation-idempotency"));
+        return exists ? invocationIdempotency() : null;
+    }
+
     com.lingye.server.idempotency.InvocationIdempotency invocationIdempotency() {
         var current = services.invocationIdempotency.get();
         if (current != null) return current;

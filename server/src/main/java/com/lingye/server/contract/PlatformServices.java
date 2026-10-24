@@ -48,5 +48,7 @@ final class PlatformServices {
     PublishedRouteCache routeCache;
     com.lingye.server.cache.RouteCacheRecoveryCoordinator routeRecovery;
     AtomicReference<com.lingye.server.idempotency.InvocationIdempotency> invocationIdempotency;
+    /** 后台清理过期的已完成幂等记录（每 5 分钟一轮）；只在主实例上启动。 */
+    com.lingye.server.idempotency.IdempotencyRetention idempotencyRetention;
     boolean requireIdempotencyKey;
 }

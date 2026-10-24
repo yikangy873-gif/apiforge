@@ -121,6 +121,8 @@ class InvocationIdempotencyTest {
             public Entry lookup(String scope, String key) { return backing.lookup(scope, key); }
             public void complete(String scope, String key, String owner, int status, String cipher) { throw new IllegalStateException("disk failed"); }
             public void release(String scope, String key, String owner) { backing.release(scope, key, owner); }
+            public int purgeCompleted(long completedBefore, int limit) { return backing.purgeCompleted(completedBefore, limit); }
+            public Usage usage() { return backing.usage(); }
         };
         var service = new InvocationIdempotency(failure, SecretBox.load(dir.resolve("secrets")), limits);
         assertEquals("IDEMPOTENCY_UNKNOWN", assertThrows(RuleException.class, () -> service.execute(SCOPE, KEY, "a", () -> new InvocationIdempotency.StoredResponse(200, "effect happened"))).resolvedCode());

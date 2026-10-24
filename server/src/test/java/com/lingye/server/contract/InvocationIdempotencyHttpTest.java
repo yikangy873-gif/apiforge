@@ -70,9 +70,19 @@ class InvocationIdempotencyHttpTest {
                         assertEquals(200,status.statusCode(),status.body());
                         var body = json.readTree(status.body());
                         assertEquals("completed",body.path("state").asString(),status.body());
+                        assertEquals(body.path("completedAt").asLong()+24L*3_600_000,body.path("expiresAt").asLong(),status.body());
                         assertFalse(body.has("responseBody"));
                     }
                 }
+                var capacity = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+bootPort+"/api/admin/infra/idempotency"))
+                        .timeout(Duration.ofSeconds(5)).GET().build(),HttpResponse.BodyHandlers.ofString());
+                assertEquals(200,capacity.statusCode(),capacity.body());
+                var usage = json.readTree(capacity.body());
+                assertTrue(usage.path("initialized").asBoolean(),capacity.body());
+                assertEquals(3,usage.path("records").asInt(),capacity.body());
+                assertEquals(0,usage.path("unknownRecords").asInt(),capacity.body());
+                assertEquals(24,usage.path("retentionHours").asInt(),capacity.body());
+                assertTrue(usage.path("purge").isObject(),capacity.body());
                 try(var connection=pg.connection();var sql=connection.createStatement();var rows=sql.executeQuery("SELECT n FROM idem_counter WHERE id=1")) {
                     assertTrue(rows.next());assertEquals(3,rows.getInt(1),"Retries must not repeat writes");
                 }

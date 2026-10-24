@@ -111,6 +111,7 @@ public final class Platform implements AutoCloseable {
         com.lingye.server.calllog.CallLogDatabase initializedCallLogDatabase = null;
         PublishedRouteCache initializedRouteCache = null;
         com.lingye.server.cache.RouteCacheRecoveryCoordinator initializedRecovery = null;
+        com.lingye.server.idempotency.IdempotencyRetention initializedRetention = null;
         com.lingye.server.transform.GroovyHttpClient initializedHttp = null;
         try {
             services.groovyHttp = new com.lingye.server.transform.GroovyHttpClient(httpSettings);
@@ -158,7 +159,11 @@ public final class Platform implements AutoCloseable {
             if (repository == null) load();
             else try (var transaction = repository.beginRead()) { store.loadRoot(transaction.read()); transaction.commit(); }
             if (services.routeRecovery != null) services.routeRecovery.start();
+            services.idempotencyRetention = new com.lingye.server.idempotency.IdempotencyRetention(invocation::existingInvocationIdempotency);
+            initializedRetention = services.idempotencyRetention;
+            services.idempotencyRetention.start();
         } catch (RuleException e) {
+            if (initializedRetention != null) initializedRetention.close();
             try { if (initializedRecovery != null) initializedRecovery.close(); } catch (Exception shutdown) { e.addSuppressed(shutdown); }
             if (initializedHttp != null) initializedHttp.close();
             if (initializedCallLogDatabase != null) initializedCallLogDatabase.close();
@@ -167,6 +172,7 @@ public final class Platform implements AutoCloseable {
             if (repository != null) repository.release();
             throw e;
         } catch (Exception e) {
+            if (initializedRetention != null) initializedRetention.close();
             try { if (initializedRecovery != null) initializedRecovery.close(); } catch (Exception shutdown) { e.addSuppressed(shutdown); }
             if (initializedHttp != null) initializedHttp.close();
             if (initializedCallLogDatabase != null) initializedCallLogDatabase.close();
@@ -218,6 +224,8 @@ public final class Platform implements AutoCloseable {
 
     @Override public void close() {
         if (callOwner == null && closed.compareAndSet(false, true)) {
+            // 先停幂等清理：它用元库连接，必须在仓库释放前退出；关闭本身不抛异常。
+            if (services.idempotencyRetention != null) services.idempotencyRetention.close();
             try { if (services.routeRecovery != null) services.routeRecovery.close(); }
             finally {
                 try { services.groovyHttp.close(); }
@@ -1036,8 +1044,40 @@ public final class Platform implements AutoCloseable {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("state", status.state()); result.put("createdAt", status.createdAt());
         result.put("completedAt", status.completedAt()); result.put("httpStatus", status.status());
+        result.put("expiresAt", status.expiresAt());
         result.put("automaticRetryAllowed", false);
         return result;
+    }
+
+    /** 幂等容量与清理状态（管理接口）。从未有带键调用时不建存储，只返回配置；unknown 记录需人工核对，不会自动删除。 */
+    public Map<String, Object> idempotencyStatus() {
+        var guard = invocation.existingInvocationIdempotency();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("initialized", guard != null);
+        if (guard == null) {
+            var limits = com.lingye.server.idempotency.IdempotencyLimits.configured();
+            result.put("retentionHours", limits.retentionHours());
+            result.put("maxRecords", limits.maxRecords()); result.put("maxStoredBytes", limits.maxStoredBytes());
+        } else {
+            var capacity = guard.usage();
+            result.put("retentionHours", capacity.retentionHours());
+            result.put("records", capacity.records()); result.put("maxRecords", capacity.maxRecords());
+            result.put("storedBytes", capacity.storedBytes()); result.put("maxStoredBytes", capacity.maxStoredBytes());
+            result.put("unknownRecords", capacity.unknownRecords()); result.put("oldestUnknownAt", capacity.oldestUnknownAt());
+            result.put("oldestCompletedAt", capacity.oldestCompletedAt());
+        }
+        var run = services.idempotencyRetention == null ? null : services.idempotencyRetention.lastRun();
+        Map<String, Object> purge = new LinkedHashMap<>();
+        purge.put("lastRunAt", run == null ? null : run.at()); purge.put("lastRemoved", run == null ? 0 : run.removed());
+        purge.put("removedTotal", run == null ? 0 : run.removedTotal()); purge.put("lastError", run == null ? null : run.error());
+        result.put("purge", purge);
+        return result;
+    }
+
+    /** 测试用：按给定时刻清理一轮过期幂等记录，返回删除条数。 */
+    int purgeExpiredIdempotency(long nowMillis) {
+        var guard = invocation.existingInvocationIdempotency();
+        return guard == null ? 0 : guard.purgeExpired(nowMillis, System.nanoTime() + 60_000_000_000L);
     }
     public boolean hasPublishedRoute(String method, String rawPath) {
         try { return Boolean.TRUE.equals(invocationOperation(method, rawPath, p -> p.publishedHit(method, rawPath))); }
