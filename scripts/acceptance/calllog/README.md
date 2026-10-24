@@ -24,5 +24,6 @@
 5. 查询：`python3 -I query-bench.py --base http://127.0.0.1:28081 --day <小报文的整天> --payload-day <真实报文那天> --out query.json`
 6. 写入：`java CallLogLoad.java --url=<接口地址> --status=<后端>/api/admin/call-logs --spool=<LINGYE_DATA>/call-log-spool --phases=600x600,2000x600,600x300 --run=burst --out=<目录>`。
    事后按 `user_agent = 'calllog-b4/<run>'` 在日志库里核对条数与重复。
+7. SQL 接口压测：加 `--body=phone`（只发 `{"phone":"138xxxxxxxx"}`，号码在 `--phones` 个内随机），结果见 [SQL 接口并发压测](../../../docs/改造/2026-10-24-SQL接口并发压测验收.md)。
 
 压测发起器和后端在同一台机器上时会争 CPU，延迟数字偏保守；结论只说明这台机器上的表现，不能直接当作生产容量。

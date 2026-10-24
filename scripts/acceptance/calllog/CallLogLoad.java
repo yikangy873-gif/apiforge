@@ -31,6 +31,8 @@ import java.util.regex.Pattern;
  *        --status=http://127.0.0.1:28081/api/admin/call-logs --phases=600x600,2000x600 --run=burst --out=dir
  * phases 为“每秒请求数x秒数”，逗号分隔依次执行。每次运行的请求带 User-Agent “calllog-b4/<run>”，
  * 事后可按 user_agent 在日志库里核对条数。
+ * --body=echo（默认）发约 1.2 KB 的回显请求；--body=phone 只发 {"phone":"138xxxxxxxx"}，号码在 --phones 个之内随机，
+ * 另有约 5% 落在范围外（查无此人），用于 SQL 接口压测。
  */
 public final class CallLogLoad {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"));
@@ -54,6 +56,8 @@ public final class CallLogLoad {
         String run = options.getOrDefault("run", "run-" + System.currentTimeMillis());
         int maxInFlight = Integer.parseInt(options.getOrDefault("max-in-flight", "4000"));
         Path out = Path.of(options.getOrDefault("out", "."));
+        boolean phoneBody = "phone".equals(options.getOrDefault("body", "echo"));
+        int phones = Integer.parseInt(options.getOrDefault("phones", "1000000"));
         Files.createDirectories(out);
         List<Phase> phases = new ArrayList<>();
         for (String part : required(options, "phases").split(",")) {
@@ -114,7 +118,7 @@ public final class CallLogLoad {
                 long sent = System.nanoTime();
                 HttpRequest request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(30))
                         .header("content-type", "application/json").header("user-agent", userAgent)
-                        .POST(HttpRequest.BodyPublishers.ofString(body(i))).build();
+                        .POST(HttpRequest.BodyPublishers.ofString(phoneBody ? phoneBody(phones) : body(i))).build();
                 client.sendAsync(request, HttpResponse.BodyHandlers.discarding()).whenComplete((response, failure) -> {
                     inFlight.decrementAndGet();
                     int status = failure != null ? -1 : response.statusCode();
@@ -215,6 +219,11 @@ public final class CallLogLoad {
         }
         return "{\"seq\":" + seq + ",\"orgId\":\"ORG-" + random.nextInt(1000) + "\",\"phone\":\"138" + String.format("%08d", random.nextInt(100_000_000))
                 + "\",\"page\":1,\"size\":20,\"operator\":\"bench-user\",\"items\":[" + items + "]}";
+    }
+
+    private static String phoneBody(int phones) {
+        int n = 1 + ThreadLocalRandom.current().nextInt(phones + phones / 20);
+        return "{\"phone\":\"138" + String.format("%08d", n) + "\"}";
     }
 
     private static String required(Map<String, String> options, String name) {
