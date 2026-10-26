@@ -64,8 +64,8 @@ class HttpConcurrencyTest {
                 f.release.countDown();
                 assertEquals(200, published.get(3, TimeUnit.SECONDS).statusCode());
                 assertEquals(200, test.get(3, TimeUnit.SECONDS).statusCode());
-                assertPromptStatus(200, call(f.port, "/partner/slow", "POST"));
-                assertPromptStatus(200, call(f.port, f.testPath, "POST"));
+                assertStatusOnceFree(200, f.port, "/partner/slow", "POST", "{}");
+                assertStatusOnceFree(200, f.port, f.testPath, "POST", "{}");
             } finally { f.release.countDown(); }
         }
     }
@@ -75,7 +75,7 @@ class HttpConcurrencyTest {
             f.fail.set(true);
             assertPromptStatus(500, call(f.port, "/partner/slow", "POST"));
             f.fail.set(false);
-            assertPromptStatus(200, call(f.port, "/partner/slow", "POST"));
+            assertStatusOnceFree(200, f.port, "/partner/slow", "POST", "{}");
             assertEquals(2, f.executions.get());
         }
     }
@@ -109,12 +109,12 @@ class HttpConcurrencyTest {
                     socket.getInputStream().readAllBytes(); // incomplete bodies may terminate the transport without JSON
                 }
             }
-            assertPromptStatus(400, call(f.port, "/partner/slow", "POST", "{"));
-            assertPromptStatus(400, call(f.port, f.testPath, "POST", "{"));
-            assertPromptStatus(200, call(f.port, "/partner/slow", "POST"));
-            assertPromptStatus(200, call(f.port, f.testPath, "POST"));
-            assertPromptStatus(200, call(f.port, "/api/apps", "GET"));
-            assertPromptStatus(200, call(f.port, "/api/sql/tables", "POST", "{\"sql\":\"SELECT 1\"}"));
+            assertStatusOnceFree(400, f.port, "/partner/slow", "POST", "{");
+            assertStatusOnceFree(400, f.port, f.testPath, "POST", "{");
+            assertStatusOnceFree(200, f.port, "/partner/slow", "POST", "{}");
+            assertStatusOnceFree(200, f.port, f.testPath, "POST", "{}");
+            assertStatusOnceFree(200, f.port, "/api/apps", "GET", null);
+            assertStatusOnceFree(200, f.port, "/api/sql/tables", "POST", "{\"sql\":\"SELECT 1\"}");
         }
     }
 
@@ -150,6 +150,22 @@ class HttpConcurrencyTest {
         var got = response.get();
         assertEquals(status, got.statusCode(), got.body());
         return got;
+    }
+
+    /**
+     * A permit also covers writing the response, so a client can read the full reply just before that permit returns.
+     * A follow-up on the same lane (limit 1) may therefore briefly see 429; a leaked permit would stay 429 past the window.
+     */
+    private HttpResponse<String> assertStatusOnceFree(int status, int port, String path, String method, String body) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+        while (true) {
+            var response = call(port, path, method, body == null ? "{}" : body);
+            assertTimeoutPreemptively(Duration.ofSeconds(2), () -> { return response.get(); }, "HTTP requests should not queue behind slow SQL");
+            var got = response.get();
+            if (got.statusCode() == 429 && status != 429 && System.nanoTime() < end) { Thread.sleep(10); continue; }
+            assertEquals(status, got.statusCode(), got.body());
+            return got;
+        }
     }
 
     private CompletableFuture<HttpResponse<String>> call(int port, String path, String method) { return call(port, path, method, "{}"); }

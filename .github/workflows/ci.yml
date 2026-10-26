@@ -59,10 +59,10 @@ jobs:
           cache: maven
           cache-dependency-path: server/pom.xml
 
-      - name: 缓存 PostgreSQL 12
+      - name: 恢复 PostgreSQL 12 缓存
         if: matrix.pg == '12'
         id: pg12-cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: /home/runner/pg-12
           key: pg-${{ env.PG12_VERSION }}-${{ runner.os }}-ubuntu-24.04-v1
@@ -79,6 +79,14 @@ jobs:
           ./configure --prefix=/home/runner/pg-12 --without-readline --without-icu > /dev/null
           make -s -j"$(nproc)" > /dev/null
           make -s install > /dev/null
+
+      # 编译完立即保存，后面的测试失败也不影响下次复用（actions/cache 只在整个任务成功时保存）。
+      - name: 保存 PostgreSQL 12 缓存
+        if: matrix.pg == '12' && steps.pg12-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: /home/runner/pg-12
+          key: ${{ steps.pg12-cache.outputs.cache-primary-key }}
 
       - name: 准备 PostgreSQL 与 Redis
         run: |
