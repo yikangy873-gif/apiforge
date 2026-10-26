@@ -123,6 +123,8 @@ class InvocationIdempotencyTest {
             public void release(String scope, String key, String owner) { backing.release(scope, key, owner); }
             public int purgeCompleted(long completedBefore, int limit) { return backing.purgeCompleted(completedBefore, limit); }
             public Usage usage() { return backing.usage(); }
+            public Resolution resolveUnknown(String scope, String key, long createdAt, int status, String cipher) { return backing.resolveUnknown(scope, key, createdAt, status, cipher); }
+            public CapacityLimits reconfigure(CapacityLimits next) { return backing.reconfigure(next); }
         };
         var service = new InvocationIdempotency(failure, SecretBox.load(dir.resolve("secrets")), limits);
         assertEquals("IDEMPOTENCY_UNKNOWN", assertThrows(RuleException.class, () -> service.execute(SCOPE, KEY, "a", () -> new InvocationIdempotency.StoredResponse(200, "effect happened"))).resolvedCode());
@@ -178,10 +180,18 @@ class InvocationIdempotencyTest {
         assertEquals("ok2", service(settings).execute(SCOPE, KEY + "2", "a", () -> new InvocationIdempotency.StoredResponse(200, "ok2")).body());
     }
 
-    @Test void changedCapacityConfigurationFailsClosedInsteadOfResettingRecords() {
+    @Test void changedCapacityConfigurationKeepsStoredCapacityInsteadOfResettingRecords() {
         service(limits).execute(SCOPE, KEY, "a", () -> new InvocationIdempotency.StoredResponse(200, "ok"));
-        assertEquals("IDEMPOTENCY_UNAVAILABLE", assertThrows(RuleException.class, () -> service(new IdempotencyLimits(11, 1024 * 1024, 4096, 250))).resolvedCode());
-        assertTrue(service(limits).execute(SCOPE, KEY, "a", () -> null).replayed());
+        var larger = service(new IdempotencyLimits(11, 2 * 1024 * 1024, 4096, 250));
+        assertTrue(larger.execute(SCOPE, KEY, "a", () -> null).replayed());
+        var usage = larger.usage();
+        assertEquals(10, usage.maxRecords()); assertEquals(1024 * 1024, usage.maxStoredBytes());
+        assertEquals(new InvocationIdempotencyStore.CapacityLimits(11, 2 * 1024 * 1024, 4096), usage.configured());
+        // A process whose own response ceiling exceeds the stored one refuses new keys before any business execution.
+        var bigger = service(new IdempotencyLimits(10, 1024 * 1024, 8192, 250));
+        assertEquals("IDEMPOTENCY_UNAVAILABLE", assertThrows(RuleException.class, () -> bigger.execute(SCOPE, KEY + "2", "a", () -> { fail(); return null; })).resolvedCode());
+        assertTrue(bigger.execute(SCOPE, KEY, "a", () -> null).replayed());
+        assertNull(bigger.lookup(SCOPE, KEY + "2"));
     }
 
     @Test void truncatedCompletedSnapshotNeverLosesTheProtection() throws Exception {

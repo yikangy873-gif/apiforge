@@ -101,6 +101,8 @@ class ContractHttpsServerTest {
                     new Probe("GET", "/api/datasources", null, 200),
                     new Probe("GET", "/api/admin/call-logs", null, 200),
                     new Probe("POST", "/api/admin/invocations/status", "{\"method\":\"POST\",\"path\":\"/api/open/httpsapp/echo\",\"key\":\"missing-key\"}", 200),
+                    new Probe("POST", "/api/admin/invocations/resolve", "{\"method\":\"POST\",\"path\":\"/api/open/httpsapp/echo\",\"key\":\"missing-key\"}", 400),
+                    new Probe("POST", "/api/admin/infra/idempotency/capacity", "{}", 400),
                     new Probe("GET", "/api/sql/agent/status", null, 200),
                     new Probe("GET", "/api/files", null, 503),
                     new Probe("GET", "/api/cache/published/status", null, 200),

@@ -263,4 +263,73 @@ class InvocationIdempotencyPostgresTest {
             }
         }
     }
+
+    @Test void operatorResolvesUnknownClaimsFromAnotherStoreAndKeepsTheQuotaExact() throws Exception {
+        try (var pg = new IsolatedPostgres(dir)) {
+            var ds = migrated(pg);
+            var settings = new IdempotencyLimits(2, 1024 * 1024, 4096, 250);
+            var secrets = SecretBox.load(dir.resolve("secrets"));
+            var caller = new InvocationIdempotency(new PostgresInvocationIdempotencyStore(ds, settings), secrets, settings);
+            var operator = new InvocationIdempotency(new PostgresInvocationIdempotencyStore(ds, settings), secrets, settings);
+            for (String key : new String[]{"pg-lost-0001", "pg-done-0001"})
+                assertThrows(RuleException.class, () -> caller.execute("POST /order caller", key, "payload", () -> { throw new IllegalStateException("crash"); }));
+            assertEquals("IDEMPOTENCY_CAPACITY", assertThrows(RuleException.class, () -> caller.execute("POST /order caller", "pg-new-0001", "payload", () -> { fail(); return null; })).resolvedCode());
+            long lostAt = operator.lookup("POST /order caller", "pg-lost-0001").createdAt();
+            long doneAt = operator.lookup("POST /order caller", "pg-done-0001").createdAt();
+            long later = Math.max(lostAt, doneAt) + 65 * 60_000L;
+
+            assertEquals("IDEMPOTENCY_RESOLVE_TOO_EARLY", assertThrows(RuleException.class, () -> operator.resolveUnknown("POST /order caller", "pg-lost-0001", lostAt, null, lostAt + 1000)).resolvedCode());
+            assertEquals("IDEMPOTENCY_RECORD_CHANGED", assertThrows(RuleException.class, () -> operator.resolveUnknown("POST /order caller", "pg-lost-0001", lostAt + 1, null, later)).resolvedCode());
+            assertNull(operator.resolveUnknown("POST /order caller", "pg-lost-0001", lostAt, null, later));
+            var marker = new InvocationIdempotency.StoredResponse(409, "{\"code\":\"IDEMPOTENCY_RESOLVED_EXECUTED\"}");
+            assertEquals("completed", operator.resolveUnknown("POST /order caller", "pg-done-0001", doneAt, marker, later).state());
+            assertEquals("IDEMPOTENCY_NOT_UNKNOWN", assertThrows(RuleException.class, () -> operator.resolveUnknown("POST /order caller", "pg-done-0001", doneAt, null, later)).resolvedCode());
+            assertBudgetMatchesRows(pg);
+
+            var effects = new AtomicInteger();
+            var replay = caller.execute("POST /order caller", "pg-done-0001", "payload", () -> { effects.incrementAndGet(); return null; });
+            assertTrue(replay.replayed()); assertEquals(409, replay.status()); assertEquals(marker.body(), replay.body());
+            var rerun = caller.execute("POST /order caller", "pg-lost-0001", "payload", () -> { effects.incrementAndGet(); return new InvocationIdempotency.StoredResponse(201, "ran"); });
+            assertFalse(rerun.replayed()); assertEquals(1, effects.get());
+            assertEquals(0, caller.usage().unknownRecords());
+            assertBudgetMatchesRows(pg);
+        }
+    }
+
+    @Test void capacityChangesOnlineForEveryStoreAndKeepsOlderClaimsValid() throws Exception {
+        try (var pg = new IsolatedPostgres(dir)) {
+            var ds = migrated(pg);
+            var old = new IdempotencyLimits(2, 1024 * 1024, 4096, 250);
+            var secrets = SecretBox.load(dir.resolve("secrets"));
+            var a = new InvocationIdempotency(new PostgresInvocationIdempotencyStore(ds, old), secrets, old);
+            var b = new InvocationIdempotency(new PostgresInvocationIdempotencyStore(ds, old), secrets, old);
+            a.execute("scope", "pg-cap-0001", "p", () -> new InvocationIdempotency.StoredResponse(200, "one"));
+            assertThrows(RuleException.class, () -> a.execute("scope", "pg-cap-lost", "p", () -> { throw new IllegalStateException("crash"); }));
+            long lostAt = a.lookup("scope", "pg-cap-lost").createdAt();
+            assertEquals("IDEMPOTENCY_CAPACITY", assertThrows(RuleException.class, () -> b.execute("scope", "pg-cap-0002", "p", () -> { fail(); return null; })).resolvedCode());
+            assertEquals("IDEMPOTENCY_CAPACITY_CONFLICT", assertThrows(RuleException.class, () -> a.reconfigure(new InvocationIdempotencyStore.CapacityLimits(1, 1024 * 1024, 4096))).resolvedCode());
+
+            var raised = new InvocationIdempotencyStore.CapacityLimits(10, 4L * 1024 * 1024, 8192);
+            assertEquals(new InvocationIdempotencyStore.CapacityLimits(2, 1024 * 1024, 4096), a.reconfigure(raised));
+            try (var c = pg.connection(); var statement = c.createStatement(); var rows = statement.executeQuery("SELECT max_records, max_stored_bytes, max_response_bytes FROM ly_invocation_idempotency_budget")) {
+                assertTrue(rows.next()); assertEquals(10, rows.getInt(1)); assertEquals(4L * 1024 * 1024, rows.getLong(2)); assertEquals(8192, rows.getInt(3));
+            }
+            // b keeps its old configuration and process: the next claim already uses the stored capacity.
+            assertFalse(b.execute("scope", "pg-cap-0002", "p", () -> new InvocationIdempotency.StoredResponse(200, "two")).replayed());
+            assertEquals(10, b.usage().maxRecords());
+            var large = new IdempotencyLimits(2, 1024 * 1024, 8192, 250);
+            var upgraded = new InvocationIdempotency(new PostgresInvocationIdempotencyStore(ds, large), secrets, large);
+            String big = "z".repeat(6000);
+            upgraded.execute("scope", "pg-cap-big", "p", () -> new InvocationIdempotency.StoredResponse(200, big));
+            assertEquals(big, b.execute("scope", "pg-cap-big", "p", () -> null).body());
+            assertEquals("unknown", upgraded.lookup("scope", "pg-cap-lost").state());
+            assertBudgetMatchesRows(pg);
+            assertNull(upgraded.resolveUnknown("scope", "pg-cap-lost", lostAt, null, lostAt + 65 * 60_000L));
+            assertBudgetMatchesRows(pg);
+            var tooLarge = new IdempotencyLimits(2, 1024 * 1024, 16384, 250);
+            var refused = new InvocationIdempotency(new PostgresInvocationIdempotencyStore(ds, tooLarge), secrets, tooLarge);
+            assertEquals("IDEMPOTENCY_UNAVAILABLE", assertThrows(RuleException.class, () -> refused.execute("scope", "pg-cap-0003", "p", () -> { fail(); return null; })).resolvedCode());
+            assertNull(refused.lookup("scope", "pg-cap-0003"));
+        }
+    }
 }

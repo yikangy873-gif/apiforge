@@ -1049,6 +1049,62 @@ public final class Platform implements AutoCloseable {
         return result;
     }
 
+    /**
+     * 人工处置一条结果未知（unknown）的幂等记录（管理接口）。调用方头与状态查询相同，用于还原作用域；
+     * createdAt 必须是状态查询看到的认领时间。resolution=not_executed：业务确认未发生，删除记录，同键可重新执行；
+     * executed：业务确认已发生，改为 completed 并保存一条固定的 409 响应，同键重放该响应，过保留期后照常清理。
+     */
+    public Map<String, Object> resolveInvocation(JsonNode request, Map<String, Object> headers) {
+        return resolveInvocation(request, headers, System.currentTimeMillis());
+    }
+
+    /** 测试可指定当前时刻，以覆盖最小处置间隔。 */
+    Map<String, Object> resolveInvocation(JsonNode request, Map<String, Object> headers, long nowMillis) {
+        if (request == null || !request.isObject() || !request.path("method").isTextual() || !request.path("path").isTextual()
+                || !request.path("key").isTextual() || !request.path("createdAt").isIntegralNumber() || !request.path("resolution").isTextual())
+            throw RuleException.bad("需要 method、path、key、resolution 字符串和 createdAt 整数");
+        String resolution = request.path("resolution").asString();
+        if (!"not_executed".equals(resolution) && !"executed".equals(resolution))
+            throw RuleException.bad("resolution 只能是 not_executed 或 executed", "resolution");
+        String scope = com.lingye.server.http.InvocationRequestIdentity.scope(request.path("method").asString(),
+                request.path("path").asString(), headers);
+        com.lingye.server.idempotency.InvocationIdempotency.StoredResponse executed = null;
+        if ("executed".equals(resolution)) {
+            var marker = new RuleException(409, "该请求已人工核对为业务已执行，原响应未保存，请勿重试", null, null, null, null, "IDEMPOTENCY_RESOLVED_EXECUTED");
+            executed = new com.lingye.server.idempotency.InvocationIdempotency.StoredResponse(409, services.mapper.writeValueAsString(failureShell(null, marker)));
+        }
+        var guard = invocation.existingInvocationIdempotency();
+        if (guard == null) throw new RuleException(404, "没有该幂等记录", null, null, null, null, "IDEMPOTENCY_NOT_FOUND");
+        var status = guard.resolveUnknown(scope, request.path("key").asString(), request.path("createdAt").asLong(), executed, nowMillis);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("resolution", resolution);
+        result.put("state", status == null ? "not_found" : status.state());
+        if (status != null) {
+            result.put("createdAt", status.createdAt()); result.put("completedAt", status.completedAt());
+            result.put("httpStatus", status.status()); result.put("expiresAt", status.expiresAt());
+        }
+        return result;
+    }
+
+    /** 在线修改幂等存储的持久化容量（管理接口），所有共享该存储的实例立即生效；之后同步修改各实例环境变量。 */
+    public Map<String, Object> reconfigureIdempotency(JsonNode request) {
+        if (request == null || !request.isObject() || !request.path("maxRecords").isIntegralNumber()
+                || !request.path("maxStoredBytes").isIntegralNumber() || !request.path("maxResponseBytes").isIntegralNumber()
+                || !request.path("maxRecords").canConvertToInt() || !request.path("maxResponseBytes").canConvertToInt()
+                || !request.path("maxStoredBytes").canConvertToLong())
+            throw RuleException.bad("需要 maxRecords、maxStoredBytes、maxResponseBytes 整数");
+        var guard = invocation.existingInvocationIdempotency();
+        if (guard == null) throw new RuleException(409, "幂等存储尚未建立，直接修改环境变量即可", null, null, null, null, "IDEMPOTENCY_NOT_INITIALIZED");
+        var before = guard.reconfigure(new com.lingye.server.idempotency.InvocationIdempotencyStore.CapacityLimits(
+                request.path("maxRecords").asInt(), request.path("maxStoredBytes").asLong(), request.path("maxResponseBytes").asInt()));
+        Map<String, Object> previous = new LinkedHashMap<>();
+        previous.put("maxRecords", before.maxRecords()); previous.put("maxStoredBytes", before.maxStoredBytes());
+        previous.put("maxResponseBytes", before.maxResponseBytes());
+        Map<String, Object> result = idempotencyStatus();
+        result.put("previous", previous);
+        return result;
+    }
+
     /** 幂等容量与清理状态（管理接口）。从未有带键调用时不建存储，只返回配置；unknown 记录需人工核对，不会自动删除。 */
     public Map<String, Object> idempotencyStatus() {
         var guard = invocation.existingInvocationIdempotency();
@@ -1058,13 +1114,24 @@ public final class Platform implements AutoCloseable {
             var limits = com.lingye.server.idempotency.IdempotencyLimits.configured();
             result.put("retentionHours", limits.retentionHours());
             result.put("maxRecords", limits.maxRecords()); result.put("maxStoredBytes", limits.maxStoredBytes());
+            result.put("maxResponseBytes", limits.maxResponseBytes());
         } else {
             var capacity = guard.usage();
             result.put("retentionHours", capacity.retentionHours());
             result.put("records", capacity.records()); result.put("maxRecords", capacity.maxRecords());
             result.put("storedBytes", capacity.storedBytes()); result.put("maxStoredBytes", capacity.maxStoredBytes());
+            result.put("maxResponseBytes", capacity.maxResponseBytes()); result.put("reservationBytes", capacity.reservationBytes());
             result.put("unknownRecords", capacity.unknownRecords()); result.put("oldestUnknownAt", capacity.oldestUnknownAt());
             result.put("oldestCompletedAt", capacity.oldestCompletedAt());
+            var configured = capacity.configured();
+            Map<String, Object> config = new LinkedHashMap<>();
+            config.put("maxRecords", configured.maxRecords()); config.put("maxStoredBytes", configured.maxStoredBytes());
+            config.put("maxResponseBytes", configured.maxResponseBytes());
+            result.put("configured", config);
+            result.put("configMatchesStore", configured.maxRecords() == capacity.maxRecords()
+                    && configured.maxStoredBytes() == capacity.maxStoredBytes() && configured.maxResponseBytes() == capacity.maxResponseBytes());
+            // 本实例单响应上限大于存储时，带键调用在执行前被拒绝（503），需调大存储容量或调低本实例配置。
+            result.put("keyedCallsAccepted", configured.maxResponseBytes() <= capacity.maxResponseBytes());
         }
         var run = services.idempotencyRetention == null ? null : services.idempotencyRetention.lastRun();
         Map<String, Object> purge = new LinkedHashMap<>();

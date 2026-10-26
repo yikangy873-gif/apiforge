@@ -27,7 +27,12 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
     private static final ObjectMapper JSON = new ObjectMapper();
     private final Path directory, snapshot, marker, lockPath;
     private final IdempotencyLimits limits;
-    private record Header(int version, int maxRecords, long maxStoredBytes, int maxResponseBytes, int count, long reservedBytes) {}
+    private record Header(int version, int maxRecords, long maxStoredBytes, int maxResponseBytes, int count, long reservedBytes) {
+        Header totals(int nextCount, long nextBytes) { return new Header(1, maxRecords, maxStoredBytes, maxResponseBytes, nextCount, nextBytes); }
+        CapacityLimits capacity() { return new CapacityLimits(maxRecords, maxStoredBytes, maxResponseBytes); }
+    }
+    /** The header line is a few numbers; anything longer is corruption, read before the persisted line budget is known. */
+    private static final int HEADER_LINE_CHARS = 4096;
     private record Scan(Header header, Entry found) {}
     @FunctionalInterface private interface Operation<T> { T run() throws Exception; }
     @FunctionalInterface private interface Visitor { void accept(Entry entry) throws Exception; }
@@ -55,7 +60,7 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
                 privatePermissions(marker, false); forceDirectory();
                 rewrite(null, null, new Header(1, limits.maxRecords(), limits.maxStoredBytes(), limits.maxResponseBytes(), 0, 0));
             }
-            scan(null, null, null);
+            InvocationIdempotency.warnIfConfigDiffers(limits, scan(null, null, null).header().capacity());
             return null;
         });
     }
@@ -64,10 +69,13 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
         return locked(() -> {
             Scan current = scan(scope, key, null);
             if (current.found() != null) return new Claim(false, current.found());
-            Header header = current.header(); long reservation = limits.reservationBytes();
-            if (header.count() >= limits.maxRecords() || reservation > limits.maxStoredBytes() - header.reservedBytes()) throw InvocationIdempotency.capacity();
+            Header header = current.header();
+            // This process may produce responses up to its own ceiling; the store must be able to keep every one of them.
+            if (limits.maxResponseBytes() > header.maxResponseBytes()) throw InvocationIdempotency.unavailable();
+            long reservation = IdempotencyLimits.reservationBytes(header.maxResponseBytes());
+            if (header.count() >= header.maxRecords() || reservation > header.maxStoredBytes() - header.reservedBytes()) throw InvocationIdempotency.capacity();
             var entry = new Entry(scope, key, fingerprint, UUID.randomUUID().toString(), "unknown", System.currentTimeMillis(), null, null, null, reservation);
-            rewrite(current, entry, new Header(1, header.maxRecords(), header.maxStoredBytes(), header.maxResponseBytes(), header.count() + 1, header.reservedBytes() + reservation));
+            rewrite(current, entry, header.totals(header.count() + 1, header.reservedBytes() + reservation));
             return new Claim(true, entry);
         });
     }
@@ -82,7 +90,7 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
             if (storedBytes > before.reservedBytes() || status < 100 || status > 599) throw new IOException("response reservation exceeded");
             var after = new Entry(scope, key, before.fingerprintHash(), owner, "completed", before.createdAt(), System.currentTimeMillis(), status, cipher, storedBytes);
             Header h = current.header();
-            rewrite(current, after, new Header(1, h.maxRecords(), h.maxStoredBytes(), h.maxResponseBytes(), h.count(), h.reservedBytes() - before.reservedBytes() + storedBytes));
+            rewrite(current, after, h.totals(h.count(), h.reservedBytes() - before.reservedBytes() + storedBytes));
             return null;
         });
     }
@@ -93,7 +101,7 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
             if (before == null || !before.owner().equals(owner) || !"unknown".equals(before.state())) throw new IOException("claim missing");
             Header h = current.header();
             if (h.count() < 1 || h.reservedBytes() < before.reservedBytes()) throw new IOException("budget underflow");
-            rewrite(current, before, new Header(1, h.maxRecords(), h.maxStoredBytes(), h.maxResponseBytes(), h.count() - 1, h.reservedBytes() - before.reservedBytes()), true);
+            rewrite(current, before, h.totals(h.count() - 1, h.reservedBytes() - before.reservedBytes()), true);
             return null;
         });
     }
@@ -111,8 +119,7 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
             Header h = current.header();
             if (h.count() < removed || h.reservedBytes() < selected[1]) throw new IOException("budget underflow");
             int[] skipped = {0};
-            rewrite(current, null, new Header(1, h.maxRecords(), h.maxStoredBytes(), h.maxResponseBytes(), h.count() - removed, h.reservedBytes() - selected[1]),
-                    false, entry -> skipped[0] < removed && expired(entry, completedBefore) && ++skipped[0] > 0);
+            rewrite(current, null, h.totals(h.count() - removed, h.reservedBytes() - selected[1]), false, entry -> skipped[0] < removed && expired(entry, completedBefore) && ++skipped[0] > 0);
             return removed;
         });
     }
@@ -126,7 +133,38 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
                     if (oldest[0] == null || entry.createdAt() < oldest[0]) oldest[0] = entry.createdAt();
                 } else if (oldest[1] == null || entry.completedAt() < oldest[1]) oldest[1] = entry.completedAt();
             });
-            return new Usage(current.header().count(), current.header().reservedBytes(), unknown[0], oldest[0], oldest[1]);
+            return new Usage(current.header().count(), current.header().reservedBytes(), unknown[0], oldest[0], oldest[1], current.header().capacity());
+        });
+    }
+
+    @Override public Resolution resolveUnknown(String scope, String key, long createdAt, int status, String cipher) {
+        return locked(() -> {
+            Scan current = scan(scope, key, null); Entry before = current.found();
+            if (before == null) return Resolution.MISSING;
+            if (!"unknown".equals(before.state())) return Resolution.NOT_UNKNOWN;
+            if (before.createdAt() != createdAt) return Resolution.CHANGED;
+            Header h = current.header();
+            if (cipher == null) {
+                if (h.count() < 1 || h.reservedBytes() < before.reservedBytes()) throw new IOException("budget underflow");
+                rewrite(current, before, h.totals(h.count() - 1, h.reservedBytes() - before.reservedBytes()), true);
+                return Resolution.RESOLVED;
+            }
+            long storedBytes = IdempotencyLimits.RECORD_OVERHEAD + cipher.length();
+            if (storedBytes > before.reservedBytes() || status < 100 || status > 599) throw new IOException("response reservation exceeded");
+            var after = new Entry(scope, key, before.fingerprintHash(), before.owner(), "completed", before.createdAt(), System.currentTimeMillis(), status, cipher, storedBytes);
+            rewrite(current, after, h.totals(h.count(), h.reservedBytes() - before.reservedBytes() + storedBytes));
+            return Resolution.RESOLVED;
+        });
+    }
+
+    @Override public CapacityLimits reconfigure(CapacityLimits next) {
+        return locked(() -> {
+            Scan current = scan(null, null, null); Header h = current.header();
+            InvocationIdempotency.checkCapacityChange(h.capacity(), h.count(), h.reservedBytes(), next);
+            // Same records under the new header. The response ceiling only grows, so every record stays valid;
+            // rewrite still re-checks the totals and the snapshot size against the new header before replacing.
+            rewrite(current, null, new Header(1, next.maxRecords(), next.maxStoredBytes(), next.maxResponseBytes(), h.count(), h.reservedBytes()));
+            return h.capacity();
         });
     }
 
@@ -140,37 +178,42 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
     }
 
     private Scan scan(String scope, String key, Visitor visitor) throws Exception {
-        if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(snapshot, LinkOption.NOFOLLOW_LINKS)
-                || Files.size(snapshot) > limits.maxStoredBytes() + 4096) throw new IOException("snapshot missing or oversized");
+        if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(snapshot, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("snapshot missing");
         try (BufferedReader reader = Files.newBufferedReader(snapshot, StandardCharsets.UTF_8)) {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            String line = line(reader); update(digest, line);
+            String line = line(reader, HEADER_LINE_CHARS); update(digest, line);
             Header header = JSON.readValue(line, Header.class);
-            if (header.version() != 1 || header.maxRecords() != limits.maxRecords() || header.maxStoredBytes() != limits.maxStoredBytes()
-                    || header.maxResponseBytes() != limits.maxResponseBytes() || header.count() < 0 || header.count() > limits.maxRecords()
-                    || header.reservedBytes() < 0 || header.reservedBytes() > limits.maxStoredBytes()) throw new IOException("snapshot header invalid");
+            // The persisted header, not this process's configuration, defines the capacity of the store.
+            if (header.version() != 1 || !IdempotencyLimits.validCapacity(header.maxRecords(), header.maxStoredBytes(), header.maxResponseBytes())
+                    || header.count() < 0 || header.count() > header.maxRecords()
+                    || header.reservedBytes() < 0 || header.reservedBytes() > header.maxStoredBytes()) throw new IOException("snapshot header invalid");
+            if (Files.size(snapshot) > header.maxStoredBytes() + 4096) throw new IOException("snapshot oversized");
+            int lineChars = maxLineChars(header);
             Entry found = null; long reserved = 0; var identities = new HashSet<String>();
             for (int index = 0; index < header.count(); index++) {
-                line = line(reader); update(digest, line); Entry entry = JSON.readValue(line, Entry.class); validate(entry);
+                line = line(reader, lineChars); update(digest, line); Entry entry = JSON.readValue(line, Entry.class); validate(entry, header);
                 if (!identities.add(entry.scopeHash() + entry.keyHash())) throw new IOException("duplicate key");
                 reserved = Math.addExact(reserved, entry.reservedBytes());
                 if (entry.scopeHash().equals(scope) && entry.keyHash().equals(key)) found = entry;
                 if (visitor != null) visitor.accept(entry);
             }
-            if (reserved != header.reservedBytes() || !line(reader).equals("sha256:" + HexFormat.of().formatHex(digest.digest())) || reader.read() != -1)
+            if (reserved != header.reservedBytes() || !line(reader, HEADER_LINE_CHARS).equals("sha256:" + HexFormat.of().formatHex(digest.digest())) || reader.read() != -1)
                 throw new IOException("incomplete or corrupt snapshot");
             return new Scan(header, found);
         }
     }
 
-    private void validate(Entry e) throws IOException {
+    /** Records never exceed the persisted response ceiling: it only grows, so older claims reserved less. */
+    private static void validate(Entry e, Header header) throws IOException {
         if (e == null || !hash(e.scopeHash()) || !hash(e.keyHash()) || !hash(e.fingerprintHash()) || e.owner() == null
                 || !e.owner().matches("[0-9a-f-]{36}") || e.createdAt() <= 0) throw new IOException("record identity invalid");
         if ("unknown".equals(e.state())) {
-            if (e.completedAt() != null || e.status() != null || e.responseCipher() != null || e.reservedBytes() != limits.reservationBytes()) throw new IOException("claim invalid");
+            if (e.completedAt() != null || e.status() != null || e.responseCipher() != null || e.reservedBytes() <= IdempotencyLimits.RECORD_OVERHEAD
+                    || e.reservedBytes() > IdempotencyLimits.reservationBytes(header.maxResponseBytes())) throw new IOException("claim invalid");
         } else if ("completed".equals(e.state())) {
             if (e.completedAt() == null || e.status() == null || e.status() < 100 || e.status() > 599 || e.responseCipher() == null
-                    || e.responseCipher().length() > IdempotencyLimits.cipherBytes(limits.maxResponseBytes())
+                    || e.responseCipher().length() > IdempotencyLimits.cipherBytes(header.maxResponseBytes())
                     || e.reservedBytes() != IdempotencyLimits.RECORD_OVERHEAD + e.responseCipher().length()) throw new IOException("result invalid");
         } else throw new IOException("record state invalid");
     }
@@ -187,7 +230,7 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
 
     /** {@code drop} removes further existing entries; the written entries must add up to the new header. */
     private void rewrite(Scan previous, Entry replacement, Header header, boolean remove, Predicate<Entry> drop) throws Exception {
-        if (replacement != null && !remove) validate(replacement);
+        if (replacement != null && !remove) validate(replacement, header);
         Path temporary = directory.resolve("records.next");
         if (Files.isSymbolicLink(temporary)) throw new IOException("invalid temporary file");
         try {
@@ -211,7 +254,7 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
             }
             // Never replace a valid snapshot with one whose header disagrees with its records: that would fail closed later.
             if (written[0] != header.count() || written[1] != header.reservedBytes()) throw new IOException("snapshot totals mismatch");
-            if (Files.size(temporary) > limits.maxStoredBytes() + 4096) throw new IOException("snapshot exceeds disk budget");
+            if (Files.size(temporary) > header.maxStoredBytes() + 4096) throw new IOException("snapshot exceeds disk budget");
             try (FileChannel file = FileChannel.open(temporary, StandardOpenOption.WRITE)) { file.force(true); }
             Files.move(temporary, snapshot, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             forceDirectory();
@@ -223,11 +266,13 @@ public final class FileInvocationIdempotencyStore implements InvocationIdempoten
     }
     private static void update(MessageDigest digest, String value) { digest.update(value.getBytes(StandardCharsets.UTF_8)); digest.update((byte)'\n'); }
 
-    private String line(BufferedReader reader) throws IOException {
+    private static int maxLineChars(Header header) { return (int) IdempotencyLimits.reservationBytes(header.maxResponseBytes()); }
+
+    private static String line(BufferedReader reader, int maxChars) throws IOException {
         StringBuilder text = new StringBuilder();
         for (int ch; (ch = reader.read()) != -1;) {
             if (ch == '\n') return text.toString();
-            if (text.length() >= limits.maxLineChars()) throw new IOException("record line too large");
+            if (text.length() >= maxChars) throw new IOException("record line too large");
             text.append((char)ch);
         }
         throw new IOException("truncated snapshot");

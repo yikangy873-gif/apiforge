@@ -32,6 +32,13 @@ public class AdminCompatController {
         return platform.invocationStatus(body, com.lingye.server.openapi.OpenInvokeController.headers(request));
     }
 
+    /** 人工核对后处置一条结果未知的幂等记录；调用方头与状态查询相同。 */
+    @PostMapping("/api/admin/invocations/resolve")
+    public Map<String, Object> resolveInvocation(@RequestBody JsonNode body,
+            jakarta.servlet.http.HttpServletRequest request) {
+        return platform.resolveInvocation(body, com.lingye.server.openapi.OpenInvokeController.headers(request));
+    }
+
     @PostMapping("/api/sql/analyze")
     public com.lingye.server.sql.SqlAnalysis.Analysis analyzeSql(@RequestBody JsonNode body) {
         return platform.analyzeSql(body);

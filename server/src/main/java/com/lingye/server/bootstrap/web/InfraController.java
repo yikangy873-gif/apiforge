@@ -6,7 +6,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 /**
  * 基础设施信息（数据目录、对外端口）。
@@ -48,5 +51,11 @@ public class InfraController {
     @GetMapping("/api/admin/infra/idempotency")
     public Map<String, Object> idempotency() {
         return platform.idempotencyStatus();
+    }
+
+    /** 在线修改幂等存储容量；所有实例立即按新容量准入，环境变量只用于新建存储。 */
+    @PostMapping("/api/admin/infra/idempotency/capacity")
+    public Map<String, Object> idempotencyCapacity(@RequestBody JsonNode body) {
+        return platform.reconfigureIdempotency(body);
     }
 }

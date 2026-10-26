@@ -83,6 +83,27 @@ class InvocationIdempotencyHttpTest {
                 assertEquals(0,usage.path("unknownRecords").asInt(),capacity.body());
                 assertEquals(24,usage.path("retentionHours").asInt(),capacity.body());
                 assertTrue(usage.path("purge").isObject(),capacity.body());
+                assertTrue(usage.path("configMatchesStore").asBoolean(),capacity.body());
+                assertTrue(usage.path("keyedCallsAccepted").asBoolean(),capacity.body());
+                // Raised through one entry, the other entry sees the new stored capacity without a restart.
+                long raisedBytes=usage.path("maxStoredBytes").asLong()*2;
+                var raise = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+bootPort+"/api/admin/infra/idempotency/capacity"))
+                        .header("Content-Type","application/json").timeout(Duration.ofSeconds(5))
+                        .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("maxRecords",usage.path("maxRecords").asInt()+5,
+                                "maxStoredBytes",raisedBytes,"maxResponseBytes",usage.path("maxResponseBytes").asInt())))).build(),HttpResponse.BodyHandlers.ofString());
+                assertEquals(200,raise.statusCode(),raise.body());
+                assertEquals(usage.path("maxRecords").asInt(),json.readTree(raise.body()).path("previous").path("maxRecords").asInt(),raise.body());
+                var after = json.readTree(http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+mainPort+"/api/admin/infra/idempotency"))
+                        .timeout(Duration.ofSeconds(5)).GET().build(),HttpResponse.BodyHandlers.ofString()).body());
+                assertEquals(raisedBytes,after.path("maxStoredBytes").asLong(),after.toString());
+                assertFalse(after.path("configMatchesStore").asBoolean(),after.toString());
+                assertEquals(usage.path("maxStoredBytes").asLong(),after.path("configured").path("maxStoredBytes").asLong(),after.toString());
+                var settled = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+mainPort+"/api/admin/invocations/resolve"))
+                        .header("Content-Type","application/json").timeout(Duration.ofSeconds(5))
+                        .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("method","POST","path","/api/open/idem/idem-post",
+                                "key","http-POST-00001","createdAt",1L,"resolution","not_executed")))).build(),HttpResponse.BodyHandlers.ofString());
+                assertEquals(409,settled.statusCode(),settled.body());
+                assertEquals("IDEMPOTENCY_NOT_UNKNOWN",json.readTree(settled.body()).path("code").asString(),settled.body());
                 try(var connection=pg.connection();var sql=connection.createStatement();var rows=sql.executeQuery("SELECT n FROM idem_counter WHERE id=1")) {
                     assertTrue(rows.next());assertEquals(3,rows.getInt(1),"Retries must not repeat writes");
                 }
