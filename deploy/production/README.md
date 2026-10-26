@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | SQL 工作台 | `frontend`，构建后为静态文件 | 源码和锁文件已有，生产静态服务及代理配置待完成 |
 | 平台后端 | Java 21，Spring Boot `LingyeApplication` → Platform（单入口） | 普通 JAR + 运行依赖；完整 Docker / Compose 待完成 |
-| 平台元库 | PostgreSQL 独立库 | V1–V9 Flyway 迁移，23 张表 |
+| 平台元库 | PostgreSQL 独立库 | V1–V11 Flyway 迁移，23 张表 |
 | 公共 Agent | 独立 Java 21 / Spring Boot | [现有 Compose](../agent-service/compose.yaml)，单实例 |
 | 模型管理台 | `agent-console` 静态文件 + Nginx | 包含在现有 Agent Compose 中 |
 | Agent 专库 | PostgreSQL 独立库、账号与主密钥 | V1–V2 Flyway 迁移，1 张文档表 |
@@ -32,7 +32,7 @@ Compose 的 dotenv 只提供变量插值，**写进 env 文件不等于变量已
 1. 在目标环境建立专属角色、空元库和空 Agent 专库，分配持久目录/卷。建库入口见[数据库迁移说明](../database/README.md)。
 2. 仅新环境生成并托管两套独立主密钥，准备数据库密码与精确白名单；恢复已有环境则使用对应原主密钥。
 3. 完成平台容器化及入口验收后，再启动平台单实例，由 Flyway 自动建表；Agent 按[现有部署手册](../agent-service/README.md)启动单实例。不要先手工建所有表后再让 Flyway 接管。
-4. 使用[只读检查 SQL](../database/inspect.sql)核对迁移历史与中文注释：平台版本到 V9，Agent 到 V2。
+4. 使用[只读检查 SQL](../database/inspect.sql)核对迁移历史与中文注释：平台版本到 V11，Agent 到 V2；启用日志库时 `call_log` 迁移历史到 V4。
 5. 若启用 Redis，在开放流量前重建发布路由缓存并检查状态；若启用独立 Agent，先验收会话登录和授权配置，真实模型测试另用明确获准的连接。
 6. 检查管理读取、配置身份、数据源及获准的验收接口，通过后才开放上游入口。健康检查不能替代真实业务和权限验收。
 

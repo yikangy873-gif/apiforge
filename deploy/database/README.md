@@ -2,7 +2,7 @@
 
 | 存储 | 建库资料 | 迁移唯一来源 | 当前目标 |
 | --- | --- | --- | --- |
-| 平台元库 | [平台建库参考](init-platform.sql) | [平台迁移目录](../../server/src/main/resources/db/migration) | V1–V9；23 张表 |
+| 平台元库 | [平台建库参考](init-platform.sql) | [平台迁移目录](../../server/src/main/resources/db/migration) | V1–V11；23 张表 |
 | 公共 Agent 专库 | [现有 Agent 建库脚本](../agent-service/init-database.sql) | [Agent 迁移目录](../../agent-service/src/main/resources/db/migration) | V1–V2；1 张表 |
 | 调用日志（元库同库 `call_log` 模式） | 随平台元库，无需单独建库 | [日志迁移目录](../../server/src/main/resources/db/calllog) | V1–V4；启用 `LINGYE_CALL_LOG_STORE=postgres` 时由后端独立的 Flyway 迁移，见[调用日志运维手册](../production/调用日志运维手册.md) |
 | 外接业务库 | 由业务库维护方提供 | 不纳入本项目 Flyway | 不随平台升级执行其 DDL |
@@ -43,7 +43,7 @@ JSON 迁移的 dry-run 会初始化目标 schema，并在事务内写入/回读�
 
 使用 [inspect.sql](inspect.sql)，分别连接两套数据库执行。脚本显示数据库、Flyway 版本/校验和、注释覆盖及缺失项，不读取配置正文、密码密文或模型信息。
 
-- 平台预期：历史到 V9，23 张项目表、216 个字段均有注释。
+- 平台预期：历史到 V11，23 张项目表、216 个字段均有注释。
 - Agent 预期：历史到 V2，1 张项目表、4 个字段均有注释。
 - Flyway `success` 全部为 true，缺失注释查询为空。
 - 空库无 `flyway_schema_history` 时脚本应报错，不能误判为已迁移。
