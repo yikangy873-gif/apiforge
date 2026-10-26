@@ -22,6 +22,8 @@
 | V7 | `V7__route_cache_recovery.sql` | 已发布路由缓存同步意图表 `ly_route_cache_sync`（含中文注释） |
 | V8 | `V8__invocation_idempotency.sql` | 业务调用幂等容量账本及记录表（含中文注释） |
 | V9 | `V9__endpoint_transport.sql` | `ly_endpoint_revision`、`ly_endpoint_draft_state` 增加发布协议 `transport`（https/http/both，默认 https，含中文注释） |
+| V10 | `V10__invocation_idempotency_retention.sql` | 幂等记录两个部分索引（按完成时间清理过期 completed、统计 unknown）及注释更新，不改数据 |
+| V11 | `V11__invocation_idempotency_capacity.sql` | 幂等容量在线迁移与 unknown 人工处置的注释更新，不改表结构和数据 |
 
 Agent 专库 V1 为 `V1__shared_agent.sql`，创建 `agent_documents` 及索引；V2 为 `V2__schema_comments.sql`，补充 1 表、4 字段及 2 个索引的中文注释。
 
