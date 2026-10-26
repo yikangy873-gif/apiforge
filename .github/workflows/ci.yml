@@ -26,16 +26,29 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # 运行机预装 PostgreSQL 16（服务未启动）；测试只用它的 initdb / pg_ctl 起临时集群。生产 12.16 的复跑仍在本机用 12.22 做。
+  # 运行机预装 PostgreSQL 16（服务未启动）；测试只用它的 initdb / pg_ctl 起临时集群。后端另按生产大版本跑一遍 12，见 backend 矩阵。
   LINGYE_PG_BIN: /usr/lib/postgresql/16/bin
   # 本机习惯 LC_ALL=C；Linux 上 C 会让 Java 按 ASCII 处理文件路径，中文文件名会出错，所以用 C.UTF-8。
   LC_ALL: C.UTF-8
+  # 生产为 12.16；apt 源已不再提供 12，按本机同样参数从源码编译 12.22（12 的最后一个小版本）并缓存。
+  PG12_VERSION: '12.22'
+  PG12_SHA256: 8df3c0474782589d3c6f374b5133b1bd14d168086edbc13c6e72e67dd4527a3b
 
 jobs:
   backend:
-    name: 后端
+    name: 后端（PostgreSQL ${{ matrix.pg }}）
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pg: '16'
+            pg-bin: /usr/lib/postgresql/16/bin
+          - pg: '12'
+            pg-bin: /home/runner/pg-12/bin
+    env:
+      LINGYE_PG_BIN: ${{ matrix.pg-bin }}
     steps:
       - uses: actions/checkout@v7
 
@@ -46,12 +59,34 @@ jobs:
           cache: maven
           cache-dependency-path: server/pom.xml
 
+      - name: 缓存 PostgreSQL 12
+        if: matrix.pg == '12'
+        id: pg12-cache
+        uses: actions/cache@v6
+        with:
+          path: /home/runner/pg-12
+          key: pg-${{ env.PG12_VERSION }}-${{ runner.os }}-ubuntu-24.04-v1
+
+      - name: 编译 PostgreSQL 12
+        if: matrix.pg == '12' && steps.pg12-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o pg.tar.bz2 "https://ftp.postgresql.org/pub/source/v$PG12_VERSION/postgresql-$PG12_VERSION.tar.bz2"
+          echo "$PG12_SHA256  pg.tar.bz2" | sha256sum -c -
+          tar -xjf pg.tar.bz2
+          cd "postgresql-$PG12_VERSION"
+          ./configure --prefix=/home/runner/pg-12 --without-readline --without-icu > /dev/null
+          make -s -j"$(nproc)" > /dev/null
+          make -s install > /dev/null
+
       - name: 准备 PostgreSQL 与 Redis
         run: |
           if [ ! -x "$LINGYE_PG_BIN/initdb" ]; then
             sudo apt-get update && sudo apt-get install -y postgresql-16
           fi
-          "$LINGYE_PG_BIN/pg_ctl" --version
+          # 确认实际跑的是矩阵指定的大版本，避免路径错了悄悄退回 16。
+          "$LINGYE_PG_BIN/pg_ctl" --version | tee /dev/stderr | grep -q " ${{ matrix.pg }}\."
           # 缓存恢复测试自己起 redis-server，只要可执行文件；装完停掉系统服务。
           sudo apt-get install -y --no-install-recommends redis-server
           sudo systemctl stop redis-server || true
@@ -66,7 +101,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: backend-surefire
+          name: backend-surefire-pg${{ matrix.pg }}
           path: server/target/surefire-reports
           retention-days: 7
 
