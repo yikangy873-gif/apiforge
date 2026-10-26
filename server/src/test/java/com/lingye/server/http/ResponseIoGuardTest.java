@@ -96,6 +96,41 @@ class ResponseIoGuardTest {
         }
     }
 
+    @Test void expiryWakesAWriterThatRetriedAndWaitedAgainBeforeItsConnectionClosed() throws Exception {
+        // Tomcat's blocking write swallows an interrupt, retries and waits again with its own (10s) timeout;
+        // only a write on the closed connection ends it. Close here after the writer has parked again.
+        try (var guard = guard(20, 1)) {
+            var closed = new AtomicBoolean(); var attempts = new AtomicInteger();
+            var finished = new CountDownLatch(1); var leftInterrupted = new AtomicBoolean(true);
+            Object writable = new Object();
+            Thread writer = Thread.ofPlatform().start(() -> {
+                Thread self = Thread.currentThread();
+                try (var scope = guard.scope(() -> {
+                    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                    while ((attempts.get() < 2 || self.getState() != Thread.State.TIMED_WAITING) && System.nanoTime() < end) Thread.onSpinWait();
+                    closed.set(true);
+                })) {
+                    scope.armWrite();
+                    while (!closed.get()) {
+                        attempts.incrementAndGet();
+                        synchronized (writable) {
+                            try { writable.wait(5_000); }
+                            catch (InterruptedException spurious) { /* Tomcat continues the write loop. */ }
+                        }
+                    }
+                } catch (IOException error) { throw new AssertionError(error); }
+                leftInterrupted.set(Thread.currentThread().isInterrupted());
+                finished.countDown();
+            });
+            try {
+                assertTrue(finished.await(1, TimeUnit.SECONDS), "an expired write must not sleep out the container timeout");
+                assertTrue(attempts.get() >= 2, "the writer must have retried before the connection closed");
+                assertFalse(leftInterrupted.get());
+            } finally { writer.interrupt(); writer.join(); }
+            assertEquals(0, guard.activeCount()); assertEquals(0, guard.queuedTimeouts());
+        }
+    }
+
     @Test void stopWakesArmedIoButDoesNotStartADeadlineForUnarmedBusinessWork() throws Exception {
         var guard = guard(60_000, 2);
         var entered = new CountDownLatch(1); var finished = new CountDownLatch(1);

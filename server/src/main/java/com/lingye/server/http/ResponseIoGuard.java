@@ -133,6 +133,9 @@ public final class ResponseIoGuard implements AutoCloseable {
             owner.interrupt();
             try { abort.run(); }
             catch (RuntimeException ignored) { /* Still wake the request and let its normal finally release resources. */ }
+            // Tomcat's blocking I/O treats an interrupt as spurious: it retries and waits again with its own timeout.
+            // If that retry ran before the close above, wake it once more so it fails on the closed connection.
+            owner.interrupt();
         }
 
         @Override public synchronized void close() {
