@@ -88,11 +88,11 @@ class MetadataSourceIsolationTest {
                 assertFalse(error.getMessage().contains("first-password"));
             } finally { blocker.rollback(); }
             assertEquals(id, platform.metadataSource(id).id());
-            try (var statement = blocker.createStatement(); var rows = statement.executeQuery(
-                    "SELECT count(*) FROM pg_stat_activity WHERE application_name='lingye-metadata-source'")) {
-                assertTrue(rows.next());
-                assertEquals(0, rows.getInt(1), "metadata source connections must close after failure and success");
-            }
+            // 客户端关闭后服务端进程异步退出，pg_stat_activity 可能短暂仍列出；泄漏的连接会一直在。
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            int open;
+            while ((open = metadataConnections(blocker)) > 0 && System.nanoTime() < end) Thread.sleep(20);
+            assertEquals(0, open, "metadata source connections must close after failure and success");
         }
     }
 
@@ -152,5 +152,16 @@ class MetadataSourceIsolationTest {
         return json.createObjectNode().put("name", "metadata-fixture").put("dbType", "PostgreSQL")
                 .put("host", "127.0.0.1").put("port", 5432).put("database", "postgres")
                 .put("schema", "public").put("username", "fixture_reader").put("password", password);
+    }
+
+    private static int metadataConnections(Connection connection) throws Exception {
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery(
+                "SELECT count(*) FROM pg_stat_activity WHERE application_name='lingye-metadata-source'")) {
+            assertTrue(rows.next());
+            return rows.getInt(1);
+        } finally {
+            // 活动统计在一个事务内只取一次快照，每次查完结束事务才能看到最新状态。
+            if (!connection.getAutoCommit()) connection.rollback();
+        }
     }
 }

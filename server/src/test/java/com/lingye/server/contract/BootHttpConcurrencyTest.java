@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import tools.jackson.databind.ObjectMapper;
+import static com.lingye.server.support.PermitRelease.afterRelease;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BootHttpConcurrencyTest {
@@ -44,7 +45,7 @@ class BootHttpConcurrencyTest {
                 }
                 first.setSoTimeout(4000);
                 first.getInputStream().readAllBytes(); // incomplete admitted body must release its permit
-                assertEquals(200, prompt(call(port, "/api/apps", "GET", null)).statusCode());
+                assertEquals(200, afterRelease(() -> prompt(call(port, "/api/apps", "GET", null))).statusCode());
             }
         }
     }
@@ -91,9 +92,9 @@ class BootHttpConcurrencyTest {
                     blocker.createStatement().execute("SELECT pg_advisory_unlock(784249)");
                     assertEquals(200, published.get(3, TimeUnit.SECONDS).statusCode());
                     assertEquals(200, test.get(3, TimeUnit.SECONDS).statusCode());
-                    assertEquals(400, prompt(call(port, "/partner/slow", "POST", "{")).statusCode());
-                    assertEquals(200, prompt(call(port, "/partner/slow", "POST", "{}")).statusCode());
-                    assertEquals(200, prompt(call(port, testPath, "POST", "{}")).statusCode());
+                    assertEquals(400, afterRelease(() -> prompt(call(port, "/partner/slow", "POST", "{"))).statusCode());
+                    assertEquals(200, afterRelease(() -> prompt(call(port, "/partner/slow", "POST", "{}"))).statusCode());
+                    assertEquals(200, afterRelease(() -> prompt(call(port, testPath, "POST", "{}"))).statusCode());
                 } finally { blocker.createStatement().execute("SELECT pg_advisory_unlock_all()"); }
             }
         }

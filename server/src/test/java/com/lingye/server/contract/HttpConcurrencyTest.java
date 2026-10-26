@@ -1,5 +1,6 @@
 package com.lingye.server.contract;
 
+import com.lingye.server.support.PermitRelease;
 import com.lingye.server.support.TestServer;
 import com.lingye.server.datasource.ConnectionTester;
 import com.lingye.server.datasource.VersionRegistry;
@@ -148,24 +149,15 @@ class HttpConcurrencyTest {
     private HttpResponse<String> assertPromptStatus(int status, CompletableFuture<HttpResponse<String>> response) throws Exception {
         assertTimeoutPreemptively(Duration.ofSeconds(2), () -> { return response.get(); }, "HTTP requests should not queue behind slow SQL");
         var got = response.get();
-        assertEquals(status, got.statusCode(), got.body());
+        if (status >= 0) assertEquals(status, got.statusCode(), got.body());
         return got;
     }
 
-    /**
-     * A permit also covers writing the response, so a client can read the full reply just before that permit returns.
-     * A follow-up on the same lane (limit 1) may therefore briefly see 429; a leaked permit would stay 429 past the window.
-     */
+    /** Same-lane follow-up after a completed reply; see {@link PermitRelease}. */
     private HttpResponse<String> assertStatusOnceFree(int status, int port, String path, String method, String body) throws Exception {
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
-        while (true) {
-            var response = call(port, path, method, body == null ? "{}" : body);
-            assertTimeoutPreemptively(Duration.ofSeconds(2), () -> { return response.get(); }, "HTTP requests should not queue behind slow SQL");
-            var got = response.get();
-            if (got.statusCode() == 429 && status != 429 && System.nanoTime() < end) { Thread.sleep(10); continue; }
-            assertEquals(status, got.statusCode(), got.body());
-            return got;
-        }
+        var got = PermitRelease.afterRelease(() -> assertPromptStatus(-1, call(port, path, method, body == null ? "{}" : body)));
+        assertEquals(status, got.statusCode(), got.body());
+        return got;
     }
 
     private CompletableFuture<HttpResponse<String>> call(int port, String path, String method) { return call(port, path, method, "{}"); }
