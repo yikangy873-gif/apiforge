@@ -1,11 +1,11 @@
-# Lingye (灵页)
+# APIForge (接口工坊)
 
 **Turn PostgreSQL SQL into testable, publishable HTTP APIs.**
 
-[![Unit tests and build](https://github.com/yikangy873-gif/lingye-api-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/yikangy873-gif/lingye-api-factory/actions/workflows/ci.yml)
-[![Smoke tests](https://github.com/yikangy873-gif/lingye-api-factory/actions/workflows/e2e-smoke.yml/badge.svg)](https://github.com/yikangy873-gif/lingye-api-factory/actions/workflows/e2e-smoke.yml)
+[![Unit tests and build](https://github.com/yikangy873-gif/apiforge/actions/workflows/ci.yml/badge.svg)](https://github.com/yikangy873-gif/apiforge/actions/workflows/ci.yml)
+[![Smoke tests](https://github.com/yikangy873-gif/apiforge/actions/workflows/e2e-smoke.yml/badge.svg)](https://github.com/yikangy873-gif/apiforge/actions/workflows/e2e-smoke.yml)
 
-Lingye is a SQL-to-HTTP interface factory. You configure PostgreSQL SQL as versioned HTTP APIs, test them safely, publish an immutable snapshot, and invoke that snapshot. An AI SQL Agent can draft an interface from real table schemas and a business description. Optional Groovy scripts transform the response or express constrained business logic. Model configuration lives in a standalone Agent service, isolated from business databases.
+APIForge is a SQL-to-HTTP interface factory. You configure PostgreSQL SQL as versioned HTTP APIs, test them safely, publish an immutable snapshot, and invoke that snapshot. An AI SQL Agent can draft an interface from real table schemas and a business description. Optional Groovy scripts transform the response or express constrained business logic. Model configuration lives in a standalone Agent service, isolated from business databases.
 
 This repository is intended for local development and acceptance. It is **not** a production multi-user deployment.
 
@@ -13,7 +13,7 @@ This repository is intended for local development and acceptance. It is **not** 
 
 ## Why it exists
 
-Exposing database operations as HTTP APIs usually means writing a new service for every query, then wiring tests, versioning, and a release path by hand. Lingye keeps that work in one workbench: bind named parameters (no string-concatenated SQL), run a test inside a rolled-back transaction, and only then publish a snapshot that callers hit. The SQL Agent may propose a draft; it does not save, test, execute, or publish on its own.
+Exposing database operations as HTTP APIs usually means writing a new service for every query, then wiring tests, versioning, and a release path by hand. APIForge keeps that work in one workbench: bind named parameters (no string-concatenated SQL), run a test inside a rolled-back transaction, and only then publish a snapshot that callers hit. The SQL Agent may propose a draft; it does not save, test, execute, or publish on its own.
 
 ## Architecture
 
@@ -143,7 +143,7 @@ Contributor-oriented handoff notes: [AGENTS.md](AGENTS.md), [feature list](docs/
 ## Current status and limitations
 
 - The workbench runs in a local single-user development mode. Unified login, real tenant authorization, publication review, and a production multi-user deployment are not in place.
-- The Lingye Vue file-generation Agent is a separate capability and is **not wired yet**. The Vue workbench is not that Agent.
+- The APIForge Vue file-generation Agent is a separate capability and is **not wired yet**. The Vue workbench is not that Agent.
 - The shared Agent service supports a **single instance** only. Memory queues and admin sessions are not multi-replica safe. A restart marks unfinished tasks as `interrupted` and does not replay model calls.
 - SQL Agent proposals are a restricted read-only subset. The hand-authored SQL workbench is broader; do not treat Agent limits as platform-wide limits.
 - Platform-wide Docker / Compose packaging is not implemented. Existing Agent container materials still need verification on a target Docker host.
@@ -158,13 +158,13 @@ Contributor-oriented handoff notes: [AGENTS.md](AGENTS.md), [feature list](docs/
 
 ## 中文说明
 
-**灵页**是一个 SQL 到 HTTP 的接口工厂：把 PostgreSQL SQL 配置成可测试、可发布、可调用的 HTTP 接口。SQL Agent 可根据真实表结构和业务描述生成接口草稿；Groovy 用于响应转换或在受限环境中编写业务逻辑。模型配置在独立的公共 Agent 服务中，与业务数据库隔离。
+**APIForge（接口工坊）**是一个 SQL 到 HTTP 的接口工厂：把 PostgreSQL SQL 配置成可测试、可发布、可调用的 HTTP 接口。SQL Agent 可根据真实表结构和业务描述生成接口草稿；Groovy 用于响应转换或在受限环境中编写业务逻辑。模型配置在独立的公共 Agent 服务中，与业务数据库隔离。
 
 本仓库面向本机开发与验收，**不是**生产环境的多用户部署。
 
 ### 它解决什么问题
 
-为每条查询单独写一个服务，再手工补测试、版本和发布路径，成本很高。灵页把这条链路收进同一个工作台：命名参数绑定（不把请求值拼进 SQL），在回滚事务中测试，确认后再发布不可变快照，调用方只打这份快照。SQL Agent 可以提出草稿，但不会自行保存、测试、执行或发布。
+为每条查询单独写一个服务，再手工补测试、版本和发布路径，成本很高。APIForge 把这条链路收进同一个工作台：命名参数绑定（不把请求值拼进 SQL），在回滚事务中测试，确认后再发布不可变快照，调用方只打这份快照。SQL Agent 可以提出草稿，但不会自行保存、测试、执行或发布。
 
 ### 系统架构
 
@@ -201,7 +201,7 @@ bash scripts/start-frontend.sh
 ### 当前状态与限制
 
 - 工作台仍是本机单用户开发模式；统一登录、真实租户授权、发布审核和生产多用户部署尚未完成。
-- 灵页 Vue 文件生成 Agent **尚未接入**。不要把工作台的 Vue 前端误称为 Vue Agent。
+- APIForge 的 Vue 文件生成 Agent **尚未接入**。不要把工作台的 Vue 前端误称为 Vue Agent。
 - 公共 Agent 只支持**单实例**；内存队列和管理会话不支持多副本。重启会把未完成任务标为 `interrupted`，不会自动重放模型调用。
 - SQL Agent 只覆盖受限的只读子集；手工 SQL 工作台的范围更宽，不要把 Agent 限制写成整个平台的限制。
 - 平台级 Docker / Compose 尚未实现；现有 Agent 容器资料仍需在目标环境实跑验证。
