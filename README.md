@@ -4,12 +4,39 @@
 
 [![Unit tests and build](https://github.com/yikangy873-gif/apiforge/actions/workflows/ci.yml/badge.svg)](https://github.com/yikangy873-gif/apiforge/actions/workflows/ci.yml)
 [![Smoke tests](https://github.com/yikangy873-gif/apiforge/actions/workflows/e2e-smoke.yml/badge.svg)](https://github.com/yikangy873-gif/apiforge/actions/workflows/e2e-smoke.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-APIForge is a SQL-to-HTTP interface factory. You configure PostgreSQL SQL as versioned HTTP APIs, test them safely, publish an immutable snapshot, and invoke that snapshot. An AI SQL Agent can draft an interface from real table schemas and a business description. Optional Groovy scripts transform the response or express constrained business logic. Model configuration lives in a standalone Agent service, isolated from business databases.
+[English](#why-it-exists) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Getting Started](#getting-started) · [中文说明](#中文说明)
+
+APIForge is a SQL-to-HTTP interface factory. You configure PostgreSQL SQL as versioned HTTP APIs, test them safely inside rolled-back transactions, publish an immutable snapshot, and invoke that snapshot. An AI SQL Agent can draft an interface from real table schemas and a business description. Optional Groovy scripts transform the response or express constrained business logic. Model configuration lives in a standalone Agent service, isolated from business databases.
 
 This repository is intended for local development and acceptance. It is **not** a production multi-user deployment.
 
-[中文说明](#中文说明)
+### Highlights
+
+- **Safe by construction** — Named parameter binding (never string-concatenated SQL), mandatory rolled-back test proof before publishing, immutable release snapshots, and optional `Idempotency-Key` protection for write calls.
+- **SQL + Groovy + Flow** — Author pure SQL queries, SQL + sandboxed Groovy response transforms, Groovy-only handlers, or same-database multi-step SQL/assertion workflows.
+- **Schema-aware SQL Agent** — Generates read-only SQL proposals from selected PostgreSQL metadata and JSON examples in an isolated service; never reads business rows or database passwords, and never auto-saves or auto-publishes.
+- **Operational guardrails** — Optional Redis published-route caching, optional public-only HTTP/HTTPS listeners (`18090` / `18443`) where management/Agent/file routes return `404`, and formal invocation audit logs with masked payloads.
+
+## Screenshots
+
+| Workbench: SQL + Groovy Editor | Transactional Test Workbench (Auto Rollback) |
+| :---: | :---: |
+| ![SQL and Groovy Editor](docs/assets/editor-sql-groovy.png) | ![Transactional Test Workbench](docs/assets/test-workbench.png) |
+| **Version Snapshots & Rollback** | **Formal Call Logs & Audit Center** |
+| ![Version Management and Publishing](docs/assets/version-publish.png) | ![Formal Call Logs](docs/assets/call-logs.png) |
+
+<details>
+<summary>More screenshots: App endpoints list, table schema context, datasources &amp; standalone Agent console</summary>
+
+| Application Endpoints | Schema Context & Parameter Binding |
+| :---: | :---: |
+| ![Application Endpoints](docs/assets/app-endpoints.png) | ![Table Schema Context and Parameters](docs/assets/editor-schema-params.png) |
+| **PostgreSQL Datasources** | **Standalone Agent & Model Console** |
+| ![Datasources Management](docs/assets/datasources.png) | ![Agent Console](docs/assets/agent-console.png) |
+
+</details>
 
 ## Why it exists
 
@@ -106,25 +133,36 @@ Optional public ports (`LINGYE_HTTPS_*`, default 18443; `LINGYE_PUBLIC_HTTP_*`, 
 | `deploy/` | [Deployment notes](deploy/README.md): Agent single-instance Docker / Compose, database checks, production upgrade notes. Platform containerization and target-environment verification are still outstanding. |
 | `scripts/` | Local start, runtime discovery, migration, and acceptance helpers |
 | `e2e/` | Playwright smoke and lifecycle tests against an isolated local stack |
-| `docs/` | [Documentation index](docs/README.md): current status, feature list, runbook, and design contracts |
+| `docs/` | [Documentation index](docs/README.md): current status, feature list, runbook, screenshots (`docs/assets/`), and design contracts |
 | `tasks/` | Early collaboration archive, not the current development queue |
 
 ## Getting started
 
 Prerequisites: Java 21, Maven 3.9+, Node.js and npm. A local demo database or the Agent service also needs PostgreSQL 16 server tools (`pg_ctl`, `initdb`, `psql`).
 
-From the repository root:
+### 1. Quick start (file catalog mode — no metadata database needed)
+
+From the repository root, you can start the workbench and backend immediately in file-catalog mode:
+
+```bash
+LINGYE_ENV_FILE=/dev/null LINGYE_CATALOG_MODE=file bash scripts/start-backend.sh
+bash scripts/start-frontend.sh
+```
+
+Or use the default scripts (which read `scripts/run/catalog.env` if present, otherwise fall back to file mode):
 
 ```bash
 bash scripts/start-backend.sh
 bash scripts/start-frontend.sh
 ```
 
-On macOS, `bash scripts/mac-up.sh` wraps the same scripts and can start a demo PostgreSQL cluster. Set `LINGYE_SKIP_DEMO_DB=1` to skip the demo cluster and use a datasource you already have.
+On macOS, `bash scripts/mac-up.sh` wraps the same scripts and can start a demo PostgreSQL cluster (`pgdemo/`). Set `LINGYE_SKIP_DEMO_DB=1` to skip the demo cluster and use a datasource you already have.
+
+### 2. Standalone Agent service (optional, for AI SQL Agent)
 
 The Agent service is started separately; it does not share the business database or the business start scripts. See [agent-service/README.md](agent-service/README.md). The model console can be skipped with `AGENT_SKIP_CONSOLE=1` when model admin is used from the workbench.
 
-Default local ports after a successful start:
+### 3. Default local ports & quick API call
 
 | Role | Address |
 | --- | --- |
@@ -134,7 +172,36 @@ Default local ports after a successful start:
 | Agent API | `http://127.0.0.1:18180` |
 | Agent PostgreSQL | `127.0.0.1:18432` |
 
-A listening port or a historical PID is not proof of service identity or code version. Confirm process identity, working directory, and the running artifact before restarting anything. The full runbook, configuration, and troubleshooting are in [docs/本机启动说明.md](docs/本机启动说明.md). A local acceptance snapshot of these ports is recorded in [本机已启动.md](本机已启动.md); treat it as a snapshot, not a live status page.
+Once you create an app (e.g. `staff_directory`), configure an endpoint (e.g. `POST /staff/by-state`), pass a transactional test, and publish `v1`, invoke the published snapshot directly:
+
+```bash
+curl -sS -X POST http://127.0.0.1:18080/api/open/staff_directory/staff/by-state \
+  -H 'Content-Type: application/json' \
+  -d '{"state":"A"}'
+```
+
+### 4. Local verification & tests
+
+```bash
+# Workbench unit tests & production build
+cd frontend && npm test && npm run build
+
+# Agent console unit tests & production build
+cd agent-console && npm test && npm run build
+
+# Business backend tests (uses isolated temp PostgreSQL clusters; set LINGYE_PG_BIN if needed)
+cd server && LC_ALL=C mvn test
+
+# Agent service tests & deployment checks
+mvn -B -ntp -f agent-service/pom.xml verify
+python3 agent-service/scripts/check-deployment.py
+python3 agent-service/scripts/test-dev-script.py
+
+# Isolated browser smoke & lifecycle tests (starts its own temporary backend/frontend)
+cd e2e && npx playwright test
+```
+
+A listening port or a historical PID is not proof of service identity or code version. Confirm process identity, working directory, and the running artifact before restarting anything. The full runbook, isolated preview environment setup, configuration, and troubleshooting are in [docs/本机启动说明.md](docs/本机启动说明.md). A local acceptance snapshot of these ports is recorded in [本机已启动.md](本机已启动.md); treat it as a snapshot, not a live status page.
 
 Secrets, master keys, catalog credentials, and runtime env files stay in protected, gitignored local directories (`data/`, `scripts/run/`, `agent-service/.local/`, and similar). Do not commit them or paste them into logs.
 
@@ -158,9 +225,35 @@ Contributor-oriented handoff notes: [AGENTS.md](AGENTS.md), [feature list](docs/
 
 ## 中文说明
 
-**APIForge（接口工坊）**是一个 SQL 到 HTTP 的接口工厂：把 PostgreSQL SQL 配置成可测试、可发布、可调用的 HTTP 接口。SQL Agent 可根据真实表结构和业务描述生成接口草稿；Groovy 用于响应转换或在受限环境中编写业务逻辑。模型配置在独立的公共 Agent 服务中，与业务数据库隔离。
+**APIForge（接口工坊）** 是一个 SQL 到 HTTP 的接口工厂：把 PostgreSQL SQL 配置成可测试、可发布、可调用的 HTTP 接口。SQL Agent 可根据真实表结构和业务描述生成接口草稿；Groovy 用于响应转换或在受限环境中编写业务逻辑。模型配置在独立的公共 Agent 服务中，与业务数据库隔离。
 
 本仓库面向本机开发与验收，**不是**生产环境的多用户部署。
+
+### 核心特性一览
+
+- **安全底线内建：** 命名参数绑定（不把请求值拼接进 SQL）、发布前强制校验匹配当前修订与数据源的事务回滚测试证明、不可变线上快照，以及面向写接口的可选 `Idempotency-Key` 幂等保护。
+- **SQL + Groovy + 流程编排：** 支持纯 SQL、SQL + 受限 Groovy 返回转换、纯 Groovy 脚本处理，以及同库事务下的多步骤 SQL / 断言流程。
+- **表结构感知的 SQL Agent：** 在独立服务中基于真实 PostgreSQL 表结构快照与 JSON 示例生成只读 SQL 提案；绝不读取业务数据行或数据库密码，也不会自动保存、执行或发布。
+- **运行与审计防护：** 支持可选的 Redis 已发布路由快照缓存、可选的纯对外业务端口（`18090` / `18443`，管理/Agent/文件/actuator 路径一律 404），以及带脱敏报文与耗时统计的正式调用审计日志。
+
+### 界面预览
+
+| 接口工作台：SQL 与 Groovy 编排 | 事务回滚测试工作台 |
+| :---: | :---: |
+| ![SQL 与 Groovy 编辑工作台](docs/assets/editor-sql-groovy.png) | ![事务回滚测试工作台](docs/assets/test-workbench.png) |
+| **版本快照与回退发布** | **正式调用日志与审计中心** |
+| ![版本管理与发布](docs/assets/version-publish.png) | ![正式调用日志](docs/assets/call-logs.png) |
+
+<details>
+<summary>展开查看更多界面：应用接口列表、表结构上下文与参数绑定、数据源管理、公共 Agent 管理台</summary>
+
+| 应用与接口列表 | 表结构上下文与参数绑定 |
+| :---: | :---: |
+| ![应用接口列表](docs/assets/app-endpoints.png) | ![表结构上下文与参数绑定](docs/assets/editor-schema-params.png) |
+| **PostgreSQL 数据源管理** | **独立公共 Agent 管理台** |
+| ![数据源管理](docs/assets/datasources.png) | ![公共 Agent 管理台](docs/assets/agent-console.png) |
+
+</details>
 
 ### 它解决什么问题
 
@@ -168,11 +261,11 @@ Contributor-oriented handoff notes: [AGENTS.md](AGENTS.md), [feature list](docs/
 
 ### 系统架构
 
-组件关系与默认本机端口见上方架构图。业务后端（`server/`，Java 21 / Spring Boot，唯一入口 `LingyeApplication` → `Platform`，默认 `127.0.0.1:18080`）负责目录、执行与发布。工作台（`frontend/`，Vue 3，默认 `127.0.0.1:5173`）通过 Vite 代理访问管理 API。公共 Agent（`agent-service/`，默认 `127.0.0.1:18180`）只生成并做静态校验，不连接业务库、不执行生成的 SQL；配套管理台在 `127.0.0.1:5180`，工作台内也可做本机模型管理。元数据目录由 `LINGYE_CATALOG_MODE` 选择 PostgreSQL 元库或文件目录；业务数据源、元库、Agent 专库和各自的主密钥相互独立。这些地址是本机开发默认值，不是对外托管产品。
+组件关系与默认本机端口见上方 [Architecture](#architecture) 架构图。业务后端（`server/`，Java 21 / Spring Boot，唯一入口 `LingyeApplication` → `Platform`，默认 `127.0.0.1:18080`）负责目录、执行与发布。工作台（`frontend/`，Vue 3，默认 `127.0.0.1:5173`）通过 Vite 代理访问管理 API。公共 Agent（`agent-service/`，默认 `127.0.0.1:18180`）只生成并做静态校验，不连接业务库、不执行生成的 SQL；配套管理台在 `127.0.0.1:5180`，工作台内也可做本机模型管理。元数据目录由 `LINGYE_CATALOG_MODE` 选择 PostgreSQL 元库或文件目录；业务数据源、元库、Agent 专库和各自的主密钥相互独立。这些地址是本机开发默认值，不是对外托管产品。
 
 ### 接口生命周期
 
-见上方生命周期图。保存只更新当前草稿，**不会**自动下线或覆盖已发布版本。测试与历史试运行都会回滚。发布必须提交 `expectedRevisionId`，且测试证明须匹配当前修订和数据源配置。只有发布成功才会归档不可变快照并切换正式入口。回退只把历史恢复为新的未测试草稿，线上版本保持不变，直到再次测试并发布。Agent 的 `ready` 只表示静态校验通过，`runtimeVerified` 仍为 `false`。
+流程见上方 [Interface lifecycle](#interface-lifecycle) 图。保存只更新当前草稿，**不会**自动下线或覆盖已发布版本。测试与历史试运行都会回滚。发布必须提交 `expectedRevisionId`，且测试证明须匹配当前修订和数据源配置。只有发布成功才会归档不可变快照并切换正式入口。回退只把历史恢复为新的未测试草稿，线上版本保持不变，直到再次测试并发布。Agent 的 `ready` 只表示静态校验通过，`runtimeVerified` 仍为 `false`。
 
 ### 核心能力
 
@@ -189,14 +282,28 @@ Contributor-oriented handoff notes: [AGENTS.md](AGENTS.md), [feature list](docs/
 
 ### 本机运行
 
-完整步骤、配置和排障见 [本机启动说明](docs/本机启动说明.md)。公共 Agent 的启动与备份见 [agent-service/README.md](agent-service/README.md)。密钥和运行配置只放在被 Git 忽略的受保护本地目录，不要写入仓库或日志。
+完整步骤、隔离预览环境配置和排障见 [本机启动说明](docs/本机启动说明.md)。公共 Agent 的启动与备份见 [agent-service/README.md](agent-service/README.md)。密钥和运行配置只放在被 Git 忽略的受保护本地目录，不要写入仓库或日志。
+
+若只想快速本地试用，可使用**文件目录模式**（无需先准备元数据 PostgreSQL）：
 
 ```bash
-bash scripts/start-backend.sh
+LINGYE_ENV_FILE=/dev/null LINGYE_CATALOG_MODE=file bash scripts/start-backend.sh
 bash scripts/start-frontend.sh
 ```
 
+macOS 也可使用 `bash scripts/mac-up.sh` 一键拉起演示库（`pgdemo/`）、后端和工作台前端（设置 `LINGYE_SKIP_DEMO_DB=1` 可跳过演示库）。
+
 默认本机入口：工作台 `http://127.0.0.1:5173`，后端 `http://127.0.0.1:18080`，模型管理台 `http://127.0.0.1:5180`，Agent API `http://127.0.0.1:18180`。端口或历史 PID 不能证明服务身份或代码版本。
+
+接口发布后即可直接用 HTTP 调用（例如已发布的 `staff_directory` 应用下 `/staff/by-state`）：
+
+```bash
+curl -sS -X POST http://127.0.0.1:18080/api/open/staff_directory/staff/by-state \
+  -H 'Content-Type: application/json' \
+  -d '{"state":"A"}'
+```
+
+常用测试与构建命令见上方 [Local verification & tests](#4-local-verification--tests)。
 
 ### 当前状态与限制
 
