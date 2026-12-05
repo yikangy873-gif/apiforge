@@ -1406,16 +1406,16 @@ onBeforeUnmount(() => {
         <table class="call-logs-table">
           <thead>
             <tr>
-              <th style="width: 165px">调用时间</th>
-              <th style="width: 140px">应用</th>
-              <th style="width: 160px">接口名称</th>
+              <th style="width: 150px">调用时间</th>
+              <th style="width: 112px">应用</th>
+              <th style="width: 132px">接口名称</th>
               <th>请求方法 / 完整路径</th>
-              <th style="width: 90px">发布版本</th>
-              <th style="width: 90px">结果</th>
-              <th style="width: 80px">状态码</th>
-              <th style="width: 104px">耗时</th>
-              <th style="width: 130px">客户端</th>
-              <th style="width: 72px; text-align: center">操作</th>
+              <th style="width: 72px">发布版本</th>
+              <th style="width: 70px">结果</th>
+              <th style="width: 66px">状态码</th>
+              <th style="width: 72px">耗时</th>
+              <th style="width: 100px">客户端</th>
+              <th style="width: 66px; text-align: center">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -2620,14 +2620,14 @@ onBeforeUnmount(() => {
   background: #f8fafc;
   color: #475569;
   font-weight: 600;
-  padding: 10px 14px;
+  padding: 10px 10px;
   border-bottom: 1px solid #e2e8f0;
   white-space: nowrap;
   box-shadow: 0 1px 0 #e2e8f0;
 }
 
 .call-logs-table td {
-  padding: 11px 14px;
+  padding: 11px 10px;
   border-bottom: 1px solid #f1f5f9;
   color: #1e293b;
   vertical-align: middle;
@@ -2682,6 +2682,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .path-mono {
@@ -2691,6 +2692,10 @@ onBeforeUnmount(() => {
   padding: 2px 6px;
   border-radius: 4px;
   color: #334155;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
 }
 
 .rev-badge {

@@ -5,6 +5,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/runtime.sh"
+if [[ "$(uname -s)" == "Darwin" && -z "${LC_ALL:-}" ]]; then
+  # macOS CoreFoundation aborts postgres startup with "multithreaded" when LC_ALL is unset.
+  export LC_ALL=C
+fi
 PGDATA="${LINGYE_PGDATA:-$ROOT/pgdemo/data}"
 lingye_pg_bin
 LOG="${LINGYE_PG_LOG:-$ROOT/pgdemo/server.log}"

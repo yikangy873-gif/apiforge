@@ -544,16 +544,16 @@ defineExpose({
         <table class="modern-ds-table">
           <thead>
             <tr>
-              <th style="min-width: 170px">数据源名称</th>
-              <th style="width: 110px">数据库类型</th>
-              <th style="min-width: 250px">连接地址与库</th>
-              <th style="width: 170px">
+              <th style="min-width: 145px">数据源名称</th>
+              <th style="width: 100px">数据库类型</th>
+              <th style="min-width: 205px">连接地址与库</th>
+              <th style="width: 160px">
                 <span class="th-with-hint" title="反映最近一次保存时的连接验证结果，非后台心跳探活">
                   连接验证状态 <Info :size="11" />
                 </span>
               </th>
-              <th style="min-width: 210px">关联被引用接口</th>
-              <th style="width: 100px; min-width: 100px; text-align: right">操作</th>
+              <th style="min-width: 175px">关联被引用接口</th>
+              <th style="width: 90px; min-width: 90px; text-align: right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -1150,7 +1150,7 @@ defineExpose({
 
 .modern-ds-table th {
   text-align: left;
-  padding: 12px 16px;
+  padding: 12px 14px;
   font-size: 12px;
   font-weight: 600;
   color: #64748b;
@@ -1166,7 +1166,7 @@ defineExpose({
 }
 
 .modern-ds-table td {
-  padding: 13px 16px;
+  padding: 12px 14px;
   border-bottom: 1px solid #f1f5f9;
   color: #1e293b;
   vertical-align: middle;
@@ -1231,6 +1231,7 @@ defineExpose({
 
 .conn-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 12px;
@@ -1258,6 +1259,7 @@ defineExpose({
   font-size: 12px;
   font-weight: 600;
   color: #334155;
+  word-break: break-all;
 }
 
 .schema-tag {
@@ -1286,6 +1288,7 @@ defineExpose({
   padding: 3px 8px;
   border-radius: 12px;
   border: 1px solid transparent;
+  white-space: nowrap;
 }
 
 .ds-status-pill.connected {
